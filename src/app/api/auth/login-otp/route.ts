@@ -3,30 +3,35 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { resolveCollegeFromEmail } from '@/lib/college/resolve-college';
 import { verifyEmailVerificationOTP } from '@/lib/auth/emailVerification';
-import { createSession, setSessionCookie } from '@/lib/auth/session';
-import { checkRateLimit, getClientIp } from '@/lib/auth/rateLimit';
-import { UserRole, MembershipStatus } from '@prisma/client';
+import { createSession, getSessionCookieOptions, SESSION_COOKIE_NAME } from '@/lib/auth/session';
+import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { UserRole, MembershipStatus, UserStatus } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const loginOtpSchema = z.object({
-  email: z.string().email('Valid institutional email required').toLowerCase().trim(),
-  otp: z.string().min(6, 'Verification code must be 6 digits').max(10).trim(),
+  email: z.string().trim().email('Valid institutional email required').toLowerCase(),
+  otp: z.string().trim().regex(/^\d{6}$/, 'Verification code must be 6 digits'),
   collegeId: z.string().optional(),
 });
 
 export async function POST(req: Request) {
   try {
     const ip = getClientIp(req);
-    const rate = checkRateLimit(`login-otp:${ip}`, 10, 5 * 60 * 1000);
-    if (!rate.allowed) {
+    const ipRate = await checkDistributedRateLimit(`login-otp:ip:${ip}`, 15, 5 * 60 * 1000);
+    if (!ipRate.allowed) {
       return NextResponse.json(
-        { error: 'Too many login attempts. Please wait a few minutes before trying again.' },
-        { status: 429 }
+        {
+          error: ipRate.unavailable
+            ? 'Verification service temporarily unavailable. Please try again shortly.'
+            : 'Too many login attempts. Please wait a few minutes before trying again.',
+        },
+        { status: ipRate.unavailable ? 503 : 429 }
       );
     }
 
-    const body = await req.json().catch(() => ({}));
+    const body = await req.json().catch(() => null);
     const result = loginOtpSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -36,6 +41,18 @@ export async function POST(req: Request) {
     }
 
     const { email, otp, collegeId } = result.data;
+
+    const emailRate = await checkDistributedRateLimit(`login-otp:email:${email}`, 8, 10 * 60 * 1000);
+    if (!emailRate.allowed) {
+      return NextResponse.json(
+        {
+          error: emailRate.unavailable
+            ? 'Verification service temporarily unavailable. Please try again shortly.'
+            : 'Too many verification attempts for this email. Please wait a few minutes.',
+        },
+        { status: emailRate.unavailable ? 503 : 429 }
+      );
+    }
 
     // 1. Authoritative Server-Side Institutional Domain Resolution
     const resolution = await resolveCollegeFromEmail(email);
@@ -50,14 +67,38 @@ export async function POST(req: Request) {
     if (collegeId && collegeId !== targetCollegeId) {
       return NextResponse.json(
         {
-          error: `Email domain "@${resolution.domain}" is assigned to ${resolution.collegeName}. You cannot manually select or assign a different college.`,
+          error: `Email domain "@${resolution.domain}" belongs to ${resolution.collegeName}. You cannot select a different institution.`,
         },
         { status: 400 }
       );
     }
 
-    // 2. Validate OTP (supports permitted sandbox OTP 123456 or real cryptographic token)
-    const otpResult = await verifyEmailVerificationOTP(email, otp, targetCollegeId);
+    // 2. Check existing user BEFORE OTP verification for admin-only restriction
+    const preLookupUser = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, role: true, status: true },
+    });
+
+    const isAdminRole =
+      preLookupUser &&
+      (preLookupUser.role === UserRole.PLATFORM_ADMIN ||
+        preLookupUser.role === UserRole.COLLEGE_ADMIN ||
+        preLookupUser.role === UserRole.COLLEGE_MODERATOR);
+
+    if (isAdminRole) {
+      return NextResponse.json(
+        {
+          error:
+            'Administrative accounts must sign in with password credentials through the dedicated administrator login portal.',
+        },
+        { status: 403 }
+      );
+    }
+
+    // 3. Validate cryptographic OTP bound to email and college
+    const otpResult = await verifyEmailVerificationOTP(email, otp, targetCollegeId, {
+      allowSandbox: true,
+    });
     if (!otpResult.success) {
       return NextResponse.json(
         { error: otpResult.error || 'Invalid or expired verification code.' },
@@ -65,7 +106,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // 3. User Lookup & Admin Protection
+    // 4. User Lookup or Auto-Registration (Student only)
     let user = await prisma.user.findUnique({
       where: { email },
       include: {
@@ -77,83 +118,106 @@ export async function POST(req: Request) {
     });
 
     if (user) {
-      if (user.status === 'SUSPENDED') {
+      if (user.status !== UserStatus.ACTIVE) {
         return NextResponse.json(
-          { error: 'Your account has been suspended. Please contact institutional support.' },
+          { error: 'Your account is suspended or inactive. Please contact institutional support.' },
           { status: 403 }
         );
       }
 
-      const isSandboxUsed = Boolean(otpResult.isSandbox || otpResult.tokenRecord?.isSandbox);
-      // Security rule: Sandbox verification MUST NEVER grant administrator privileges
+      // CRITICAL: Never reactivate SUSPENDED or REJECTED memberships via OTP!
+      const existingMembership = user.memberships.find((m) => m.collegeId === targetCollegeId);
       if (
-        isSandboxUsed &&
-        (user.role === UserRole.PLATFORM_ADMIN ||
-          user.role === UserRole.COLLEGE_ADMIN ||
-          user.role === UserRole.COLLEGE_MODERATOR)
+        existingMembership &&
+        (existingMembership.status === MembershipStatus.SUSPENDED ||
+          existingMembership.status === MembershipStatus.REJECTED)
       ) {
         return NextResponse.json(
           {
             error:
-              'Sandbox OTP verification cannot be used for administrative accounts. Please use the dedicated admin login portal.',
+              'Your campus membership has been suspended or declined by your institution. Please contact your campus administrator.',
           },
           { status: 403 }
         );
       }
 
-      // Update emailVerified timestamp and last login
-      user = await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          emailVerified: user.emailVerified || new Date(),
-          lastLoginAt: new Date(),
-        },
-        include: {
-          studentProfile: true,
-          memberships: {
-            include: { college: true },
-          },
-        },
-      });
-
-      // Ensure verified membership exists for this college
-      const hasMembership = user.memberships.some(
-        (m) => m.collegeId === targetCollegeId && m.status === MembershipStatus.VERIFIED
-      );
-
-      if (!hasMembership) {
-        const existingMembership = user.memberships.find((m) => m.collegeId === targetCollegeId);
-        if (existingMembership) {
-          await prisma.collegeMembership.update({
-            where: { id: existingMembership.id },
+      user = await prisma.$transaction(async (tx) => {
+        if (!existingMembership) {
+          await tx.collegeMembership.create({
             data: {
-              status: MembershipStatus.VERIFIED,
-              verifiedAt: new Date(),
-            },
-          });
-        } else {
-          await prisma.collegeMembership.create({
-            data: {
-              userId: user.id,
+              userId: user!.id,
               collegeId: targetCollegeId,
               status: MembershipStatus.VERIFIED,
               verifiedAt: new Date(),
               verificationMethod: otpResult.isSandbox ? 'SANDBOX_OTP' : 'EMAIL_OTP',
+              verifiedBy: 'SYSTEM_OTP_VERIFICATION',
+            },
+          });
+        } else if (existingMembership.status === MembershipStatus.PENDING) {
+          await tx.collegeMembership.update({
+            where: { id: existingMembership.id },
+            data: {
+              status: MembershipStatus.VERIFIED,
+              verifiedAt: new Date(),
+              verificationMethod: otpResult.isSandbox ? 'SANDBOX_OTP' : 'EMAIL_OTP',
+              verifiedBy: 'SYSTEM_OTP_VERIFICATION',
             },
           });
         }
-      }
+
+        const updatedUser = await tx.user.update({
+          where: { id: user!.id },
+          data: {
+            emailVerified: user!.emailVerified || new Date(),
+            lastLoginAt: new Date(),
+          },
+          include: {
+            studentProfile: true,
+            memberships: {
+              include: { college: true },
+            },
+          },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            actorId: updatedUser.id,
+            collegeId: targetCollegeId,
+            action: 'USER_LOGIN_OTP',
+            resourceType: 'USER',
+            resourceId: updatedUser.id,
+            ipAddress: ip,
+            metadata: JSON.stringify({
+              emailDomain: resolution.domain,
+              isSandbox: Boolean(otpResult.isSandbox),
+            }),
+          },
+        });
+
+        return updatedUser;
+      });
     } else {
-      // 4. Auto-register new student user on verified institutional OTP
+      // Check platform openRegistration setting before auto-registering new student
+      const regSetting = await prisma.platformSetting.findUnique({
+        where: { key: 'openRegistration' },
+      });
+      if (regSetting && regSetting.value === 'false') {
+        return NextResponse.json(
+          { error: 'New student registration is currently closed by the platform administrator.' },
+          { status: 403 }
+        );
+      }
+
       user = await prisma.$transaction(async (tx) => {
         const newUser = await tx.user.create({
           data: {
             name: email.split('@')[0],
             email,
             role: UserRole.STUDENT,
-            status: 'ACTIVE',
+            status: UserStatus.ACTIVE,
             emailVerified: new Date(),
             isOnboarded: false,
+            lastLoginAt: new Date(),
           },
           include: {
             studentProfile: true,
@@ -170,6 +234,7 @@ export async function POST(req: Request) {
             status: MembershipStatus.VERIFIED,
             verifiedAt: new Date(),
             verificationMethod: otpResult.isSandbox ? 'SANDBOX_OTP' : 'EMAIL_OTP',
+            verifiedBy: 'SYSTEM_OTP_VERIFICATION',
           },
         });
 
@@ -180,6 +245,7 @@ export async function POST(req: Request) {
             action: 'STUDENT_REGISTERED_VIA_OTP',
             resourceType: 'USER',
             resourceId: newUser.id,
+            ipAddress: ip,
             metadata: JSON.stringify({
               emailDomain: resolution.domain,
               isSandbox: Boolean(otpResult.isSandbox),
@@ -192,20 +258,18 @@ export async function POST(req: Request) {
     }
 
     // 5. Create Session & Set Cookie
-    const { token, expiresAt } = await createSession(user.id);
-    await setSessionCookie(token, expiresAt);
+    const { token, expiresAt } = await createSession(user.id, req);
 
-    // 6. Determine Redirection
-    let redirectTo = '/dashboard';
-    if (!user.isOnboarded || !user.studentProfile?.isOnboardingDone) {
-      redirectTo = '/onboarding/student';
-    } else {
-      redirectTo = '/dashboard';
-    }
+    const isOnboarded = Boolean(user.isOnboarded || user.studentProfile?.isOnboardingDone);
+    const redirectTo = isOnboarded
+      ? resolution.slug
+        ? `/campus/${resolution.slug}/dashboard`
+        : '/dashboard'
+      : '/onboarding/student';
 
     const response = NextResponse.json({
       success: true,
-      message: 'Signed in successfully. Welcome to LostLink!',
+      message: 'Signed in successfully.',
       redirectTo,
       user: {
         id: user.id,
@@ -214,22 +278,14 @@ export async function POST(req: Request) {
         role: user.role,
         image: user.image,
         emailVerified: user.emailVerified,
-        isOnboarded: Boolean(user.isOnboarded || user.studentProfile?.isOnboardingDone),
+        isOnboarded,
         collegeId: targetCollegeId,
         collegeName: resolution.collegeName,
         collegeSlug: resolution.slug,
       },
     });
 
-    response.cookies.set('lostlink_session', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      expires: expiresAt,
-      maxAge: 7 * 24 * 60 * 60,
-    });
-
+    response.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(expiresAt));
     return response;
   } catch (error) {
     console.error('Error during OTP login:', error);

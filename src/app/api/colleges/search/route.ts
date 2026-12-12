@@ -1,33 +1,41 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { CollegeStatus, ItemStatus, MembershipStatus } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    const rate = await checkDistributedRateLimit(`college-search:${ip}`, 60, 60 * 1000, {
+      failClosed: false,
+    });
+    if (!rate.allowed) {
+      return NextResponse.json({ error: 'Too many requests. Please slow down.' }, { status: 429 });
+    }
+
     const { searchParams } = new URL(req.url);
-    const q = searchParams.get('q')?.trim() || '';
-    const country = searchParams.get('country')?.trim() || '';
-    const state = searchParams.get('state')?.trim() || '';
-    const city = searchParams.get('city')?.trim() || '';
+    const q = (searchParams.get('q')?.trim() || '').slice(0, 100);
+    const country = (searchParams.get('country')?.trim() || '').slice(0, 80);
+    const state = (searchParams.get('state')?.trim() || '').slice(0, 80);
+    const city = (searchParams.get('city')?.trim() || '').slice(0, 80);
     const id = searchParams.get('id')?.trim() || '';
+    const slug = searchParams.get('slug')?.trim() || '';
     const sort = searchParams.get('sort')?.trim() || 'name_asc';
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(searchParams.get('limit') || '12', 10) || 12));
     const skip = (page - 1) * limit;
 
-    // Public search only returns active, non-archived institutions
-    const where: any = {
+    const where: Record<string, any> = {
       status: CollegeStatus.ACTIVE,
       isArchived: false,
     };
 
-    if (id) {
-      where.id = id;
-    }
+    if (id) where.id = id;
+    if (slug) where.slug = { equals: slug, mode: 'insensitive' };
 
-    // Location filters (case-insensitive)
     if (country && country !== 'ALL') {
       where.country = { equals: country, mode: 'insensitive' };
     }
@@ -38,7 +46,6 @@ export async function GET(req: NextRequest) {
       where.city = { equals: city, mode: 'insensitive' };
     }
 
-    // Keyword search (name, abbreviation/shortName, slug, city, state)
     if (q) {
       where.OR = [
         { name: { contains: q, mode: 'insensitive' } },
@@ -49,8 +56,7 @@ export async function GET(req: NextRequest) {
       ];
     }
 
-    // Determine sorting order
-    let orderBy: any = { name: 'asc' };
+    let orderBy: Record<string, any> = { name: 'asc' };
     if (sort === 'name_desc') {
       orderBy = { name: 'desc' };
     } else if (sort === 'newest') {
@@ -89,11 +95,12 @@ export async function GET(req: NextRequest) {
               name: true,
               code: true,
               addressLabel: true,
+              lostFoundDeskRoom: true,
             },
           },
           _count: {
             select: {
-              items: { where: { status: ItemStatus.OPEN } },
+              items: { where: { status: ItemStatus.OPEN, isArchived: false } },
               memberships: { where: { status: MembershipStatus.VERIFIED } },
             },
           },
@@ -139,6 +146,7 @@ export async function GET(req: NextRequest) {
       },
       filters: {
         q,
+        slug: slug || null,
         country: country || null,
         state: state || null,
         city: city || null,
@@ -153,4 +161,3 @@ export async function GET(req: NextRequest) {
     );
   }
 }
-

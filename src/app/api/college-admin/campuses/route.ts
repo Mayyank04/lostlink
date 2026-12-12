@@ -1,17 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, requireCollegeAdmin, errorResponse, AuthError } from '@/lib/auth/tenant';
-import { MembershipStatus } from '@prisma/client';
+import {
+  requireAuth,
+  resolveAuthorizedAdminCollegeId,
+  errorResponse,
+  AuthError,
+} from '@/lib/auth/tenant';
 import { z } from 'zod';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 const createCampusSchema = z.object({
   collegeId: z.string().optional(),
-  name: z.string().min(2, 'Campus name must be at least 2 characters'),
-  code: z.string().min(2).max(20).transform((c) => c.toUpperCase().replace(/\s+/g, '-')),
-  addressLabel: z.string().min(3, 'Address label is required'),
-  lostFoundDeskRoom: z.string().optional(),
-  operatingHours: z.string().optional(),
-  contactEmail: z.string().email().optional(),
+  name: z.string().trim().min(2, 'Campus name must be at least 2 characters'),
+  code: z
+    .string()
+    .trim()
+    .min(2)
+    .max(20)
+    .transform((c) => c.toUpperCase().replace(/\s+/g, '-')),
+  addressLabel: z.string().trim().min(3, 'Address label is required'),
+  lostFoundDeskRoom: z.string().trim().optional(),
+  operatingHours: z.string().trim().optional(),
+  contactEmail: z.string().email().optional().or(z.literal('')),
 });
 
 export async function GET(req: NextRequest) {
@@ -19,26 +31,22 @@ export async function GET(req: NextRequest) {
     const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
 
-    let collegeId = searchParams.get('collegeId');
-    if (user.role !== 'PLATFORM_ADMIN' || !collegeId) {
-      const membership = user.memberships.find((m) => m.status === MembershipStatus.VERIFIED) || user.memberships[0];
-      if (!membership) {
-        throw new AuthError('No college association found for this administrator', 403);
-      }
-      collegeId = membership.collegeId;
+    let collegeId = resolveAuthorizedAdminCollegeId(user, searchParams.get('collegeId'));
+    if (!collegeId) {
+      const firstCollege = await prisma.college.findFirst({
+        where: { isArchived: false },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      });
+      if (!firstCollege) throw new AuthError('No college found', 404);
+      collegeId = firstCollege.id;
     }
-
-    requireCollegeAdmin(user, collegeId);
 
     const campuses = await prisma.campus.findMany({
       where: { collegeId },
       include: {
-        locations: {
-          orderBy: { name: 'asc' },
-        },
-        _count: {
-          select: { items: true },
-        },
+        locations: { orderBy: { name: 'asc' } },
+        _count: { select: { items: true } },
       },
       orderBy: { name: 'asc' },
     });
@@ -59,19 +67,16 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const parsed = createCampusSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: 'Validation failed', details: parsed.error.flatten() }, { status: 400 });
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Validation failed', details: parsed.error.flatten() },
+        { status: 400 }
+      );
     }
 
-    let collegeId = parsed.data.collegeId;
-    if (user.role !== 'PLATFORM_ADMIN' || !collegeId) {
-      const membership = user.memberships.find((m) => m.status === MembershipStatus.VERIFIED) || user.memberships[0];
-      if (!membership) {
-        throw new AuthError('No college association found for this administrator', 403);
-      }
-      collegeId = membership.collegeId;
+    let collegeId = resolveAuthorizedAdminCollegeId(user, parsed.data.collegeId);
+    if (!collegeId) {
+      throw new AuthError('collegeId is required for Platform Admin campus creation.', 400);
     }
-
-    requireCollegeAdmin(user, collegeId);
 
     const existingCode = await prisma.campus.findUnique({
       where: {
@@ -102,7 +107,6 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      // Automatically create a default main location for this new campus
       await tx.campusLocation.create({
         data: {
           campusId: newCampus.id,

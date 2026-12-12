@@ -1,28 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
-import { CollegeStatus } from '@prisma/client';
+import { CollegeStatus, DomainStatus } from '@prisma/client';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 export async function POST(
   req: NextRequest,
-  { params }: { params: { id: string } | Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
-    const { id } = await Promise.resolve(params);
+    const { id } = await params;
 
     let reason = 'Application rejected by platform administration';
     try {
       const body = await req.json();
-      if (body.reason) reason = body.reason.trim();
+      if (typeof body?.reason === 'string' && body.reason.trim()) {
+        reason = body.reason.trim();
+      }
     } catch {
       // Body optional
     }
 
-    const college = await prisma.college.findUnique({
-      where: { id },
-    });
+    const college = await prisma.college.findUnique({ where: { id } });
     if (!college) {
       return NextResponse.json({ error: 'College not found' }, { status: 404 });
     }
@@ -37,6 +40,14 @@ export async function POST(
         },
       });
 
+      await tx.collegeEmailDomain.updateMany({
+        where: { collegeId: id },
+        data: {
+          verificationStatus: DomainStatus.REJECTED,
+          verifiedAt: null,
+        },
+      });
+
       await tx.auditLog.create({
         data: {
           actorId: user.id,
@@ -44,16 +55,23 @@ export async function POST(
           action: 'REJECT_COLLEGE',
           resourceType: 'COLLEGE',
           resourceId: col.id,
-          metadata: JSON.stringify({ reason, rejectedBy: user.email, timestamp: new Date().toISOString() }),
+          metadata: JSON.stringify({
+            reason,
+            rejectedBy: user.email,
+            timestamp: new Date().toISOString(),
+          }),
         },
       });
 
       return col;
     });
 
-    return NextResponse.json({ message: `College "${updated.name}" rejected`, college: updated });
+    return NextResponse.json({
+      success: true,
+      message: `College "${updated.name}" rejected`,
+      college: updated,
+    });
   } catch (error) {
     return errorResponse(error);
   }
 }
-

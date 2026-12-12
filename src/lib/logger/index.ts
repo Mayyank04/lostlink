@@ -1,6 +1,8 @@
+import crypto from 'crypto';
+
 /**
- * Enterprise Redaction Logger
- * Sanitizes sensitive fields (passwords, tokens, OTPs, session cookies, auth headers) before output
+ * Structured Redaction Logger
+ * Sanitizes secrets, tokens, OTPs, cookies, connection strings, and student PII before output.
  */
 
 const SENSITIVE_KEYS = new Set([
@@ -9,50 +11,75 @@ const SENSITIVE_KEYS = new Set([
   'token',
   'sessiontoken',
   'secret',
-  'auth_secret',
-  'session_secret',
+  'authsecret',
+  'sessionsecret',
+  'nextauthsecret',
+  'otphmacsecret',
+  'evidenceencryptionkey',
   'code',
   'otp',
   'codehash',
   'rawotp',
+  'handovercode',
+  'exchangeotp',
+  'qrtoken',
+  'qrtokenhash',
   'authorization',
   'cookie',
-  'set-cookie',
+  'setcookie',
   'apikey',
+  'apikeyhash',
+  'xcampusworkerkey',
   'accesskey',
   'secretaccesskey',
+  'servicerolekey',
+  'privateevidence',
+  'encryptedevidence',
+  'privateevidencereference',
+  'studentidentifier',
+  'studentidnumber',
+  'phone',
+  'phonenumber',
 ]);
 
-/**
- * Deeply redacts sensitive fields from objects or JSON-serializable payloads
- */
-export function redactSensitiveData<T>(data: T): T {
+export function createRequestId(): string {
+  return crypto.randomBytes(6).toString('hex');
+}
+
+function redactInner<T>(data: T, seen: WeakSet<object>): T {
   if (data === null || data === undefined) return data;
 
   if (typeof data === 'string') {
-    // Redact bearer tokens
     let sanitized = data.replace(/Bearer\s+[a-zA-Z0-9._-]+/gi, 'Bearer [REDACTED]');
-    // Redact passwords in connection strings
-    sanitized = sanitized.replace(/(:\/\/[^:]+:)([^@]+)(@)/g, '$1[REDACTED]$3');
+    sanitized = sanitized.replace(/(:\/\/[^:\s]+:)([^@\s]+)(@)/g, '$1[REDACTED]$3');
+    sanitized = sanitized.replace(/\bre_[a-zA-Z0-9_]{10,}\b/g, '[REDACTED_RESEND_KEY]');
     return sanitized as unknown as T;
   }
 
   if (Array.isArray(data)) {
-    return data.map((item) => redactSensitiveData(item)) as unknown as T;
+    if (seen.has(data)) return '[Circular]' as unknown as T;
+    seen.add(data);
+    return data.map((item) => redactInner(item, seen)) as unknown as T;
   }
 
   if (typeof data === 'object') {
-    const result: Record<string, any> = {};
-    for (const [key, value] of Object.entries(data as Record<string, any>)) {
-      const lower = key.toLowerCase().replace(/[^a-z]/g, '');
-      if (SENSITIVE_KEYS.has(lower)) {
+    if (seen.has(data as object)) return '[Circular]' as unknown as T;
+    seen.add(data as object);
+
+    if (data instanceof Error) {
+      return {
+        name: data.name,
+        message: redactInner(data.message, seen),
+      } as unknown as T;
+    }
+
+    const result: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+      const normalizedKey = key.toLowerCase().replace(/[^a-z]/g, '');
+      if (SENSITIVE_KEYS.has(normalizedKey)) {
         result[key] = '[REDACTED]';
-      } else if (typeof value === 'object' && value !== null) {
-        result[key] = redactSensitiveData(value);
-      } else if (typeof value === 'string') {
-        result[key] = redactSensitiveData(value);
       } else {
-        result[key] = value;
+        result[key] = redactInner(value, seen);
       }
     }
     return result as T;
@@ -61,32 +88,43 @@ export function redactSensitiveData<T>(data: T): T {
   return data;
 }
 
+export function redactSensitiveData<T>(data: T): T {
+  return redactInner(data, new WeakSet<object>());
+}
+
+function writeStructuredLog(
+  level: 'info' | 'warn' | 'error',
+  message: string,
+  meta?: unknown,
+  requestId?: string
+) {
+  const entry = {
+    timestamp: new Date().toISOString(),
+    level,
+    ...(requestId ? { requestId } : {}),
+    message: redactSensitiveData(message),
+    ...(meta !== undefined ? { meta: redactSensitiveData(meta) } : {}),
+  };
+
+  if (level === 'error') {
+    console.error(JSON.stringify(entry));
+  } else if (level === 'warn') {
+    console.warn(JSON.stringify(entry));
+  } else {
+    console.log(JSON.stringify(entry));
+  }
+}
+
 export const logger = {
-  info(message: string, meta?: any) {
-    if (meta !== undefined) {
-      console.log(`[INFO] ${message}`, redactSensitiveData(meta));
-    } else {
-      console.log(`[INFO] ${message}`);
-    }
+  info(message: string, meta?: unknown, requestId?: string) {
+    writeStructuredLog('info', message, meta, requestId);
   },
 
-  warn(message: string, meta?: any) {
-    if (meta !== undefined) {
-      console.warn(`[WARN] ${message}`, redactSensitiveData(meta));
-    } else {
-      console.warn(`[WARN] ${message}`);
-    }
+  warn(message: string, meta?: unknown, requestId?: string) {
+    writeStructuredLog('warn', message, meta, requestId);
   },
 
-  error(message: string, error?: any) {
-    if (error !== undefined) {
-      if (error instanceof Error) {
-        console.error(`[ERROR] ${message}: ${error.message}`);
-      } else {
-        console.error(`[ERROR] ${message}`, redactSensitiveData(error));
-      }
-    } else {
-      console.error(`[ERROR] ${message}`);
-    }
+  error(message: string, error?: unknown, requestId?: string) {
+    writeStructuredLog('error', message, error, requestId);
   },
 };

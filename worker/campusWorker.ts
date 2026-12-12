@@ -2,7 +2,11 @@ import http from 'http';
 import { evaluateItemMatch, MATCH_CONFIG } from '../src/lib/matching/matchEngine';
 
 const PUBLIC_API_URL = (process.env.PUBLIC_API_URL || 'http://localhost:3000').replace(/\/$/, '');
-const CAMPUS_WORKER_KEY = process.env.CAMPUS_WORKER_KEY || 'll_camp_live_apex_edge_secret_key_2026';
+const CAMPUS_WORKER_KEY = process.env.CAMPUS_WORKER_KEY || '';
+if (!CAMPUS_WORKER_KEY) {
+  console.error('[CampusWorker] FATAL: CAMPUS_WORKER_KEY environment variable is required. Provision a key using: npx tsx scripts/provision-campus-key.ts');
+  process.exit(1);
+}
 const WORKER_ID = process.env.WORKER_ID || 'worker-apex-edge-01';
 const POLL_INTERVAL_MS = parseInt(process.env.POLL_INTERVAL_MS || '2500', 10);
 const HEARTBEAT_INTERVAL_MS = parseInt(process.env.HEARTBEAT_INTERVAL_MS || '10000', 10);

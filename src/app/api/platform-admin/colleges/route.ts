@@ -1,8 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
+import { PUBLIC_EMAIL_PROVIDERS } from '@/lib/college/resolve-college';
+import { getAppBaseUrl } from '@/lib/config/env';
+import { sendAdminInvitationEmail } from '@/lib/email/provider';
+import { logger } from '@/lib/logger';
 import { CollegeStatus, UserRole, MembershipStatus, DomainStatus } from '@prisma/client';
 import { z } from 'zod';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 const domainRegex = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/i;
 
@@ -14,7 +22,10 @@ const createCollegeSchema = z.object({
     .trim()
     .toLowerCase()
     .min(2, 'Slug must be at least 2 characters')
-    .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'Slug must only contain lowercase alphanumeric characters and single hyphens'),
+    .regex(
+      /^[a-z0-9]+(-[a-z0-9]+)*$/,
+      'Slug must only contain lowercase alphanumeric characters and single hyphens'
+    ),
   institutionType: z.string().default('University'),
   website: z.string().url('Valid website URL required').optional().or(z.literal('')),
   emailDomains: z
@@ -29,6 +40,9 @@ const createCollegeSchema = z.object({
         .refine((val) => domainRegex.test(val), {
           message: 'Must be a valid domain format without protocol or @ (e.g. "iilm.edu" or "students.iilm.edu")',
         })
+        .refine((val) => !PUBLIC_EMAIL_PROVIDERS.has(val), {
+          message: 'Public consumer email domains (such as gmail.com) cannot be registered as institutional domains',
+        })
     )
     .min(1, 'At least one institutional email domain is required'),
   city: z.string().trim().min(2, 'City is required'),
@@ -36,7 +50,10 @@ const createCollegeSchema = z.object({
   country: z.string().default('United States'),
   address: z.string().optional().nullable(),
   logoUrl: z.string().optional().nullable(),
-  primaryColor: z.string().regex(/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/, 'Must be a valid hex color').default('#0F766E'),
+  primaryColor: z
+    .string()
+    .regex(/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/, 'Must be a valid hex color')
+    .default('#0F766E'),
   contactEmail: z.string().email('Valid contact email required').optional().or(z.literal('')),
   contactPhone: z.string().optional().nullable(),
   initialCampus: z
@@ -76,11 +93,11 @@ export async function GET(req: NextRequest) {
     const city = searchParams.get('city');
     const institutionType = searchParams.get('institutionType');
     const domainVerificationStatus = searchParams.get('domainVerificationStatus');
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1'));
-    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '20')));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '20', 10)));
     const skip = (page - 1) * limit;
 
-    const where: any = { isArchived: false };
+    const where: Record<string, unknown> = { isArchived: false };
     if (status && status !== 'ALL') {
       where.status = status as CollegeStatus;
     }
@@ -165,24 +182,36 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const validated = createCollegeSchema.parse(body);
 
-    // Normalize slug and domains
     const slug = validated.slug.trim().toLowerCase();
-    const emailDomains = validated.emailDomains.map((d) => d.trim().toLowerCase().replace(/^@/, ''));
+    const emailDomains = Array.from(
+      new Set(validated.emailDomains.map((d) => d.trim().toLowerCase().replace(/^@/, '')))
+    );
 
-    // Check slug uniqueness
-    const existing = await prisma.college.findUnique({
-      where: { slug },
-    });
-    if (existing) {
+    const [existingSlug, existingDomains] = await Promise.all([
+      prisma.college.findUnique({ where: { slug } }),
+      prisma.collegeEmailDomain.findMany({
+        where: { domain: { in: emailDomains } },
+        include: { college: { select: { name: true } } },
+      }),
+    ]);
+
+    if (existingSlug) {
       return NextResponse.json(
         { error: `A college with slug "${slug}" already exists. Please choose a unique identifier.` },
         { status: 409 }
       );
     }
 
-    // Atomic transaction creating college, campus, location, and optional admin
+    if (existingDomains.length > 0) {
+      return NextResponse.json(
+        {
+          error: `Domain "${existingDomains[0].domain}" is already registered to ${existingDomains[0].college.name}.`,
+        },
+        { status: 409 }
+      );
+    }
+
     const result = await prisma.$transaction(async (tx) => {
-      // 1. Create College
       const college = await tx.college.create({
         data: {
           name: validated.name.trim(),
@@ -205,41 +234,34 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      // 1b. Upsert CollegeEmailDomain records
+      const domainStatus =
+        validated.domainVerificationStatus === 'VERIFIED'
+          ? DomainStatus.VERIFIED
+          : validated.domainVerificationStatus === 'REJECTED'
+          ? DomainStatus.REJECTED
+          : DomainStatus.PENDING_VERIFICATION;
+
       for (let i = 0; i < emailDomains.length; i++) {
-        const dom = emailDomains[i];
-        await tx.collegeEmailDomain.upsert({
-          where: { domain: dom },
-          update: {
+        await tx.collegeEmailDomain.create({
+          data: {
             collegeId: college.id,
-            verificationStatus:
-              validated.domainVerificationStatus === 'VERIFIED'
-                ? DomainStatus.VERIFIED
-                : DomainStatus.PENDING_VERIFICATION,
-            verifiedAt: validated.domainVerificationStatus === 'VERIFIED' ? new Date() : null,
-            verificationSource: 'Provisioned by Platform Super-Admin',
-            isPrimary: i === 0,
-          },
-          create: {
-            collegeId: college.id,
-            domain: dom,
-            verificationStatus:
-              validated.domainVerificationStatus === 'VERIFIED'
-                ? DomainStatus.VERIFIED
-                : DomainStatus.PENDING_VERIFICATION,
-            verifiedAt: validated.domainVerificationStatus === 'VERIFIED' ? new Date() : null,
-            verificationSource: 'Provisioned by Platform Super-Admin',
+            domain: emailDomains[i],
+            verificationStatus: domainStatus,
+            verifiedAt: domainStatus === DomainStatus.VERIFIED ? new Date() : null,
+            verificationSource: 'Provisioned by Platform Administrator',
             isPrimary: i === 0,
           },
         });
       }
 
-      // 2. Create Initial Campus
       const initialCampusObj = typeof validated.initialCampus === 'object' ? validated.initialCampus : null;
-      const campusName = initialCampusObj?.name || (typeof validated.initialCampus === 'string' ? validated.initialCampus : 'Main Campus');
+      const campusName =
+        initialCampusObj?.name ||
+        (typeof validated.initialCampus === 'string' ? validated.initialCampus : 'Main Campus');
       const campusCode = initialCampusObj?.code || 'MAIN';
       const addressLabel = initialCampusObj?.addressLabel || `${validated.name} - ${campusName}`;
-      const locationName = initialCampusObj?.initialLocationName || 'Main Security Office & Lost/Found Desk';
+      const locationName =
+        initialCampusObj?.initialLocationName || 'Main Security Office & Lost/Found Desk';
 
       const campus = await tx.campus.create({
         data: {
@@ -254,7 +276,6 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      // 3. Create Initial Primary Campus Location
       await tx.campusLocation.create({
         data: {
           campusId: campus.id,
@@ -267,17 +288,15 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      // 4. Assign College Admin if provided
-      let assignedAdmin = null;
+      let assignedAdmin: { id: string; email: string; name: string } | null = null;
+      let createdInvitation: { email: string; token: string; role: UserRole } | null = null;
       const targetAdminEmail = validated.adminEmail || validated.collegeAdmin?.email;
+
       if (targetAdminEmail) {
         const adminEmail = targetAdminEmail.trim().toLowerCase();
-        let targetUser = await tx.user.findUnique({
-          where: { email: adminEmail },
-        });
+        let targetUser = await tx.user.findUnique({ where: { email: adminEmail } });
 
         if (targetUser) {
-          // Update user role to COLLEGE_ADMIN if currently STUDENT
           if (targetUser.role === UserRole.STUDENT) {
             targetUser = await tx.user.update({
               where: { id: targetUser.id },
@@ -285,23 +304,22 @@ export async function POST(req: NextRequest) {
             });
           }
 
-          // Upsert college membership
           await tx.collegeMembership.upsert({
             where: { userId_collegeId: { userId: targetUser.id, collegeId: college.id } },
-            update: { status: MembershipStatus.VERIFIED, verifiedBy: user.email },
+            update: { status: MembershipStatus.VERIFIED, verifiedBy: user.email, verifiedAt: new Date() },
             create: {
               userId: targetUser.id,
               collegeId: college.id,
               status: MembershipStatus.VERIFIED,
               verifiedBy: user.email,
+              verifiedAt: new Date(),
               verificationMethod: 'SUPER_ADMIN_ASSIGNMENT',
             },
           });
 
           assignedAdmin = { id: targetUser.id, email: targetUser.email, name: targetUser.name };
         } else {
-          // Create admin invitation
-          const token = `inv_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+          const token = `inv_${crypto.randomBytes(24).toString('hex')}`;
           await tx.collegeAdminInvitation.create({
             data: {
               collegeId: college.id,
@@ -310,13 +328,13 @@ export async function POST(req: NextRequest) {
               role: UserRole.COLLEGE_ADMIN,
               invitedBy: user.email,
               status: 'PENDING',
-              expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000), // 14 days
+              expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
             },
           });
+          createdInvitation = { email: adminEmail, token, role: UserRole.COLLEGE_ADMIN };
         }
       }
 
-      // 5. Create Audit Log
       await tx.auditLog.create({
         data: {
           actorId: user.id,
@@ -330,35 +348,52 @@ export async function POST(req: NextRequest) {
             emailDomains: college.emailDomains,
             initialCampus: campus.name,
             assignedAdmin,
+            invitedAdminEmail: createdInvitation?.email || null,
             timestamp: new Date().toISOString(),
           }),
         },
       });
 
-      return { college, campus, assignedAdmin };
+      return { college, campus, assignedAdmin, createdInvitation };
     });
+
+    let emailDispatched = false;
+    if (result.createdInvitation) {
+      try {
+        const baseUrl = getAppBaseUrl(req);
+        const inviteUrl = `${baseUrl}/auth/accept-invite?token=${encodeURIComponent(result.createdInvitation.token)}`;
+        await sendAdminInvitationEmail({
+          to: result.createdInvitation.email,
+          collegeName: result.college.name,
+          role: result.createdInvitation.role,
+          inviteUrl,
+          invitedBy: user.email,
+          expiresInDays: 14,
+        });
+        emailDispatched = true;
+      } catch (emailErr) {
+        logger.warn('[PlatformAdmin] College created but invitation email dispatch failed', {
+          collegeId: result.college.id,
+          error: emailErr instanceof Error ? emailErr.message : String(emailErr),
+        });
+      }
+    }
 
     return NextResponse.json(
       {
+        success: true,
         message: `College "${result.college.name}" created successfully`,
         college: result.college,
         campus: result.campus,
         assignedAdmin: result.assignedAdmin,
+        emailDispatched,
       },
       { status: 201 }
     );
-  } catch (error: any) {
-    if (error instanceof z.ZodError) {
+  } catch (error: unknown) {
+    if (error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'P2002') {
       return NextResponse.json(
-        { error: error.issues[0]?.message || 'Validation failed', details: error.issues },
-        { status: 400 }
-      );
-    }
-    // Handle Prisma unique constraint violation (P2002)
-    if (error?.code === 'P2002') {
-      const target = Array.isArray(error.meta?.target) ? error.meta.target.join(', ') : 'identifier';
-      return NextResponse.json(
-        { error: `An institution with this ${target} already exists. Please choose a unique value.` },
+        { error: 'An institution with this slug or domain already exists. Please choose unique values.' },
         { status: 409 }
       );
     }

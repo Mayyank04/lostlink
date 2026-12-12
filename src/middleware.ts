@@ -1,83 +1,171 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { jwtVerify } from 'jose';
+import { validateCsrfOrigin } from '@/lib/auth/csrf';
 
 const SESSION_COOKIE_NAME = 'lostlink_session';
 
-function getSecretKey(): Uint8Array {
+const PLACEHOLDER_FRAGMENTS = [
+  'dev_secret',
+  'generate_a_random',
+  'change_me',
+  'replace_with',
+];
+
+function getMiddlewareSecretKey(): Uint8Array | null {
   const secret =
     process.env.AUTH_SECRET ||
     process.env.SESSION_SECRET ||
-    process.env.NEXTAUTH_SECRET ||
-    'dev_secret_lostlink_session_key_32_bytes_min_12345';
-  return new TextEncoder().encode(secret.padEnd(32, '!'));
+    process.env.NEXTAUTH_SECRET;
+
+  if (process.env.NODE_ENV === 'production') {
+    if (
+      !secret ||
+      secret.trim().length < 32 ||
+      PLACEHOLDER_FRAGMENTS.some((frag) => secret.toLowerCase().includes(frag))
+    ) {
+      // Fail closed in production — NEVER use a development fallback secret
+      return null;
+    }
+    return new TextEncoder().encode(secret.trim());
+  }
+
+  const effectiveSecret =
+    secret && secret.trim().length >= 32
+      ? secret.trim()
+      : 'dev_only_local_auth_secret_key_not_for_production_use_32bytes';
+
+  return new TextEncoder().encode(effectiveSecret);
+}
+
+function getAuthenticatedRedirectUrl(
+  req: NextRequest,
+  user: { role?: string; isOnboarded?: boolean }
+): URL {
+  const role = (user.role || '').toUpperCase();
+  if (role === 'PLATFORM_ADMIN') {
+    return new URL('/platform-admin', req.url);
+  }
+  if (role === 'COLLEGE_ADMIN' || role === 'COLLEGE_MODERATOR') {
+    return new URL('/college-admin', req.url);
+  }
+  if (user.isOnboarded === false) {
+    return new URL('/onboarding/student', req.url);
+  }
+  return new URL('/dashboard', req.url);
 }
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
-  // Skip static assets, api routes, and Next.js internal files
+  // 1. Skip static assets and Next.js internals
   if (
     pathname.startsWith('/_next') ||
-    pathname.startsWith('/api') ||
     pathname.startsWith('/static') ||
-    pathname.includes('.')
+    pathname === '/favicon.ico' ||
+    pathname === '/robots.txt' ||
+    pathname === '/sitemap.xml'
   ) {
     return NextResponse.next();
   }
 
+  // 2. Enforce CSRF origin validation on state-changing API requests
+  if (pathname.startsWith('/api')) {
+    const isMachineRoute =
+      pathname.startsWith('/api/hybrid/') ||
+      pathname.startsWith('/api/cron/');
+
+    if (!isMachineRoute) {
+      const csrfCheck = validateCsrfOrigin(req);
+      if (!csrfCheck.valid) {
+        return NextResponse.json(
+          { error: 'Cross-origin request rejected by security policy.' },
+          { status: 403 }
+        );
+      }
+    }
+    return NextResponse.next();
+  }
+
+  // Skip public files with extensions
+  if (pathname.includes('.')) {
+    return NextResponse.next();
+  }
+
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
-
   let sessionUser: { role?: string; userId?: string; isOnboarded?: boolean } | null = null;
+
   if (token) {
-    try {
-      const secret = getSecretKey();
-      const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] });
-      sessionUser = payload as any;
-    } catch {
-      sessionUser = null;
+    const secret = getMiddlewareSecretKey();
+    if (secret) {
+      try {
+        const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] });
+        sessionUser = payload as { role?: string; userId?: string; isOnboarded?: boolean };
+      } catch {
+        sessionUser = null;
+      }
     }
   }
 
-  // Helper to determine destination for authenticated user
-  const getAuthenticatedRedirectUrl = (user: { role?: string; isOnboarded?: boolean }) => {
-    const role = (user.role || '').toUpperCase();
-    if (role === 'PLATFORM_ADMIN') {
-      return new URL('/platform-admin', req.url);
-    }
-    if (role === 'COLLEGE_ADMIN' || role === 'COLLEGE_MODERATOR') {
-      return new URL('/college-admin', req.url);
-    }
-    // Student: check if onboarding completed
-    if (user.isOnboarded === false) {
-      return new URL('/onboarding/student', req.url);
-    }
-    return new URL('/dashboard', req.url);
-  };
-
-  // 1. Root page "/" handling
+  // 3. Public landing page "/" renders for all visitors (authenticated users get direct dashboard CTAs)
   if (pathname === '/') {
-    if (!sessionUser) {
-      return NextResponse.redirect(new URL('/login', req.url));
-    }
-    return NextResponse.redirect(getAuthenticatedRedirectUrl(sessionUser));
+    return NextResponse.next();
   }
 
-  // 2. Unauthenticated users visiting protected student pages -> redirect to /login
+  // 4. Protected application routes require authentication
+  const isAdminLoginPath =
+    pathname === '/college-admin/login' || pathname === '/platform-admin/login';
+
   const isProtectedPath =
-    pathname.startsWith('/dashboard') ||
-    pathname.startsWith('/campus/') ||
-    pathname.startsWith('/report/') ||
-    pathname.startsWith('/onboarding') ||
-    pathname === '/profile';
+    !isAdminLoginPath &&
+    (pathname.startsWith('/dashboard') ||
+      pathname.startsWith('/campus/') ||
+      pathname.startsWith('/discover') ||
+      pathname.startsWith('/items/') ||
+      pathname.startsWith('/report/') ||
+      pathname.startsWith('/matches') ||
+      pathname.startsWith('/claims') ||
+      pathname.startsWith('/messages') ||
+      pathname.startsWith('/notifications') ||
+      pathname.startsWith('/onboarding') ||
+      pathname.startsWith('/profile') ||
+      pathname.startsWith('/settings') ||
+      pathname.startsWith('/admin') ||
+      pathname.startsWith('/college-admin') ||
+      pathname.startsWith('/platform-admin'));
 
   if (isProtectedPath && !sessionUser) {
+    if (pathname.startsWith('/platform-admin')) {
+      return NextResponse.redirect(new URL('/platform-admin/login', req.url));
+    }
+    if (pathname.startsWith('/college-admin') || pathname.startsWith('/admin')) {
+      return NextResponse.redirect(new URL('/college-admin/login', req.url));
+    }
     const loginUrl = new URL('/login', req.url);
-    loginUrl.searchParams.set('from', pathname);
+    if (pathname.startsWith('/') && !pathname.startsWith('//')) {
+      loginUrl.searchParams.set('from', pathname);
+    }
     return NextResponse.redirect(loginUrl);
   }
 
-  // 3. Authenticated users visiting auth entry points -> redirect to dashboard/onboarding
+  // 5. Role guards on admin consoles
+  if (sessionUser) {
+    const role = (sessionUser.role || '').toUpperCase();
+    if (pathname.startsWith('/platform-admin') && !isAdminLoginPath && role !== 'PLATFORM_ADMIN') {
+      return NextResponse.redirect(getAuthenticatedRedirectUrl(req, sessionUser));
+    }
+    if (
+      (pathname.startsWith('/college-admin') || pathname.startsWith('/admin')) &&
+      !isAdminLoginPath &&
+      role !== 'COLLEGE_ADMIN' &&
+      role !== 'COLLEGE_MODERATOR' &&
+      role !== 'PLATFORM_ADMIN'
+    ) {
+      return NextResponse.redirect(getAuthenticatedRedirectUrl(req, sessionUser));
+    }
+  }
+
+  // 6. Authenticated users visiting login/register entry points redirect to their portal
   const isAuthEntryPoint =
     pathname === '/login' ||
     pathname === '/auth/login' ||
@@ -85,22 +173,14 @@ export async function middleware(req: NextRequest) {
     pathname === '/auth/register';
 
   if (isAuthEntryPoint && sessionUser) {
-    return NextResponse.redirect(getAuthenticatedRedirectUrl(sessionUser));
+    return NextResponse.redirect(getAuthenticatedRedirectUrl(req, sessionUser));
   }
 
-  // 4. All other pages (including /auth/verify-college, /colleges, etc., or unknown pages) pass through
   return NextResponse.next();
 }
 
 export const config = {
   matcher: [
-    /*
-     * Match all request paths except:
-     * - _next/static (static files)
-     * - _next/image (image optimization files)
-     * - favicon.ico (favicon file)
-     * - public files (images, svg, etc.)
-     */
     '/((?!_next/static|_next/image|favicon.ico|uploads/).*)',
   ],
 };

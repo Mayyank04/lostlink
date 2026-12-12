@@ -2,30 +2,36 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import { checkDistributedRateLimit } from '@/lib/auth/rateLimit';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const reportMessageSchema = z.object({
-  reason: z.string().min(5, 'Please provide a reason for reporting this message'),
+const reportSchema = z.object({
+  reason: z.string().trim().min(5, 'Please provide a brief reason for reporting this message').max(500),
 });
 
 export async function POST(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
-    const { id } = params;
+    const { id } = await params;
+
+    const rate = await checkDistributedRateLimit(`msg-report:${user.id}`, 10, 15 * 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: 'Too many message reports. Please wait before submitting another.' },
+        { status: rate.unavailable ? 503 : 429 }
+      );
+    }
 
     const message = await prisma.message.findUnique({
       where: { id },
       include: {
         conversation: {
-          include: {
-            participants: true,
-            claim: { include: { item: true } },
-            item: true,
-          },
+          include: { participants: true, item: { select: { collegeId: true } } },
         },
       },
     });
@@ -37,49 +43,72 @@ export async function POST(
     const isParticipant = message.conversation.participants.some((p) => p.userId === user.id);
     if (!isParticipant) {
       return NextResponse.json(
-        { error: 'You can only report messages from conversations you are in' },
+        { error: 'You are not authorized to report messages outside your conversations.' },
         { status: 403 }
       );
     }
 
-    const body = await req.json();
-    const result = reportMessageSchema.safeParse(body);
-    if (!result.success) {
-      return NextResponse.json({ error: result.error.issues[0]?.message || 'Invalid input' }, { status: 400 });
+    if (message.senderId === user.id) {
+      return NextResponse.json(
+        { error: 'You cannot report your own message.' },
+        { status: 400 }
+      );
     }
 
-    const { reason } = result.data;
+    const body = await req.json().catch(() => null);
+    const parsed = reportSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Report reason is required' },
+        { status: 400 }
+      );
+    }
 
-    const report = await prisma.messageReport.create({
-      data: {
-        messageId: message.id,
-        reporterId: user.id,
-        reason,
-        status: 'PENDING',
-      },
+    const existing = await prisma.messageReport.findFirst({
+      where: { messageId: id, reporterId: user.id },
+      select: { id: true },
     });
+    if (existing) {
+      return NextResponse.json(
+        { error: 'You have already reported this message for moderation review.' },
+        { status: 409 }
+      );
+    }
 
-    const collegeId = message.conversation.claim?.item.collegeId || message.conversation.item?.collegeId || null;
-
-    if (collegeId) {
-      await prisma.auditLog.create({
+    const report = await prisma.$transaction(async (tx) => {
+      const created = await tx.messageReport.create({
         data: {
-          actorId: user.id,
-          collegeId,
-          action: 'MESSAGE_REPORTED',
-          resourceType: 'MESSAGE',
-          resourceId: message.id,
-          metadata: JSON.stringify({ reason }),
+          messageId: id,
+          reporterId: user.id,
+          reason: parsed.data.reason,
+          status: 'PENDING',
         },
       });
-    }
 
-    return NextResponse.json({
-      message: 'Message report submitted to university moderator team',
-      report,
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          collegeId:
+            message.conversation.collegeId || message.conversation.item?.collegeId || null,
+          action: 'MESSAGE_REPORTED',
+          resourceType: 'MESSAGE',
+          resourceId: id,
+          metadata: JSON.stringify({ reportId: created.id }),
+        },
+      });
+
+      return created;
     });
+
+    return NextResponse.json(
+      {
+        success: true,
+        message: 'Message reported to campus moderators for review.',
+        reportId: report.id,
+      },
+      { status: 201 }
+    );
   } catch (error) {
     return errorResponse(error);
   }
 }
-

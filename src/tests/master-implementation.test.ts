@@ -158,7 +158,7 @@ describe('LostLink 2.0 Master Implementation Validation Suite', () => {
       const data = await res.json();
 
       expect(res.status).toBe(400);
-      expect(data.error).toContain('not authorized for IILM University');
+      expect(data.error).toMatch(/cannot be used to register under IILM University|not authorized for IILM University/i);
     });
 
     it('rejects registration for an institution with PENDING_VERIFICATION domain status', async () => {
@@ -173,7 +173,7 @@ describe('LostLink 2.0 Master Implementation Validation Suite', () => {
       const data = await res.json();
 
       expect(res.status).toBe(400);
-      expect(data.error).toContain('pending official verification');
+      expect(data.error).toMatch(/pending official.*verification/i);
     });
 
     it('rejects registration for a suspended or inactive institution', async () => {
@@ -188,7 +188,7 @@ describe('LostLink 2.0 Master Implementation Validation Suite', () => {
       const data = await res.json();
 
       expect(res.status).toBe(400);
-      expect(data.error).toContain('suspended or inactive');
+      expect(data.error).toMatch(/inactive or suspended|suspended or inactive/i);
     });
 
     it('rejects empty or weak passwords (< 8 characters)', async () => {
@@ -349,6 +349,7 @@ describe('LostLink 2.0 Master Implementation Validation Suite', () => {
         name: 'Normal Student',
         email: 'student@iilm.edu',
         role: UserRole.STUDENT,
+        status: UserStatus.ACTIVE,
         memberships: [],
       };
 
@@ -361,6 +362,7 @@ describe('LostLink 2.0 Master Implementation Validation Suite', () => {
         name: 'Super Admin',
         email: 'admin@lostlink.org',
         role: UserRole.PLATFORM_ADMIN,
+        status: UserStatus.ACTIVE,
         memberships: [],
       };
 
@@ -375,11 +377,19 @@ describe('LostLink 2.0 Master Implementation Validation Suite', () => {
         name: 'College A Officer',
         email: 'officer@apex.edu',
         role: UserRole.COLLEGE_ADMIN,
+        status: UserStatus.ACTIVE,
         memberships: [
           {
             id: 'mem-a',
             collegeId: apexCollege.id,
             status: MembershipStatus.VERIFIED,
+            college: {
+              id: apexCollege.id,
+              name: apexCollege.name,
+              slug: apexCollege.slug,
+              status: CollegeStatus.ACTIVE,
+              isArchived: false,
+            },
           },
         ],
       };

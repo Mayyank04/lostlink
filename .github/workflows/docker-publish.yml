@@ -1,9 +1,6 @@
-name: Docker Multi-Arch Build & Publish
+name: Docker Multi-Arch Build & Publish (Optional Self-Hosted Mode)
 
 on:
-  push:
-    tags:
-      - 'v*.*.*'
   workflow_dispatch:
     inputs:
       tag:

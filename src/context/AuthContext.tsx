@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { User, UserRole } from '@/types/user';
 import { College, Campus } from '@/types/college';
 import { MOCK_COLLEGES } from '@/data/colleges';
@@ -16,6 +16,18 @@ import {
   resetDemoStore,
 } from '@/lib/storage/localStore';
 
+const EMPTY_COLLEGE: College = {
+  id: '',
+  name: 'Select Institution',
+  shortName: 'Campus',
+  slug: '',
+  domain: '',
+  city: '',
+  state: '',
+  country: '',
+  campuses: [],
+};
+
 interface AuthContextType {
   user: User | null;
   role: UserRole;
@@ -23,90 +35,104 @@ interface AuthContextType {
   activeCampus: Campus | null;
   allColleges: College[];
   isDemoMode: boolean;
+  isLoadingSession: boolean;
   serverAuthenticated: boolean;
   switchUser: (userId: string) => void | Promise<void>;
   switchRole: (role: UserRole) => void;
   switchCollege: (collegeId: string) => void;
   switchCampus: (campusId: string) => void;
   loginAs: (email: string) => boolean;
-  login: (email: string, password: string) => Promise<{ success: boolean; error?: string; user?: any; redirectTo?: string }>;
-  loginWithOtp: (email: string, otp: string) => Promise<{ success: boolean; error?: string; user?: any; redirectTo?: string }>;
-  sendOtp: (email: string) => Promise<{ success: boolean; error?: string; sandboxMode?: boolean; sandboxOtp?: string; college?: any }>;
+  login: (
+    email: string,
+    password: string
+  ) => Promise<{ success: boolean; error?: string; user?: any; redirectTo?: string }>;
+  loginWithOtp: (
+    email: string,
+    otp: string
+  ) => Promise<{ success: boolean; error?: string; user?: any; redirectTo?: string }>;
+  sendOtp: (email: string) => Promise<{
+    success: boolean;
+    error?: string;
+    sandboxMode?: boolean;
+    sandboxOtp?: string;
+    college?: any;
+  }>;
   register: (data: {
     name: string;
     email: string;
     password: string;
     collegeId?: string;
     studentId?: string;
-  }) => Promise<{ success: boolean; error?: string; user?: any }>;
-  logout: () => void | Promise<void>;
+    manualVerification?: boolean;
+  }) => Promise<{ success: boolean; error?: string; user?: any; membershipStatus?: string }>;
+  logout: (options?: { redirectTo?: string | null }) => Promise<void>;
   resetDemoData: () => void;
   refreshUser: () => Promise<boolean>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const IS_DEMO_ALLOWED =
+  process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const isDemoAllowed = process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [collegesList, setCollegesList] = useState<College[]>(MOCK_COLLEGES);
-  const [activeCollege, setActiveCollege] = useState<College>(MOCK_COLLEGES[0]);
-  const [activeCampus, setActiveCampus] = useState<Campus | null>(MOCK_COLLEGES[0].campuses[0]);
+  const [collegesList, setCollegesList] = useState<College[]>(
+    IS_DEMO_ALLOWED ? MOCK_COLLEGES : []
+  );
+  const [activeCollege, setActiveCollege] = useState<College>(
+    IS_DEMO_ALLOWED ? MOCK_COLLEGES[0] : EMPTY_COLLEGE
+  );
+  const [activeCampus, setActiveCampus] = useState<Campus | null>(
+    IS_DEMO_ALLOWED ? MOCK_COLLEGES[0].campuses[0] : null
+  );
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [serverAuthenticated, setServerAuthenticated] = useState(false);
-  const [isInitialized, setIsInitialized] = useState(false);
+  const [isLoadingSession, setIsLoadingSession] = useState(true);
 
-  // Checks genuine server session via /api/auth/me
-  const checkServerSession = async (): Promise<boolean> => {
+  const checkServerSession = useCallback(async (knownColleges?: College[]): Promise<boolean> => {
     try {
       const res = await fetch('/api/auth/me', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (data.user) {
           const u = data.user;
-          const userCollegeMembership = u.memberships?.[0];
-          const membershipCollege = userCollegeMembership?.college;
+          const verifiedMembership =
+            u.memberships?.find((m: { status: string }) => m.status === 'VERIFIED') ||
+            u.memberships?.[0];
+          const membershipCollege = verifiedMembership?.college;
+          const catalog = knownColleges || [];
 
-          let foundCollege: College;
+          let foundCollege: College = EMPTY_COLLEGE;
           if (membershipCollege) {
+            const enrichedFromCatalog = catalog.find((c) => c.id === membershipCollege.id);
+            const resolvedCampuses: Campus[] =
+              membershipCollege.campuses?.length > 0
+                ? membershipCollege.campuses
+                : enrichedFromCatalog?.campuses || [];
+
             foundCollege = {
               id: membershipCollege.id,
               name: membershipCollege.name,
-              shortName: (membershipCollege as any).shortName || membershipCollege.name,
+              shortName: membershipCollege.shortName || membershipCollege.name,
               slug: membershipCollege.slug,
-              domain: (membershipCollege as any).domain || '',
+              domain: membershipCollege.emailDomains?.[0] || membershipCollege.domain || '',
               logoUrl: membershipCollege.logoUrl,
               city: membershipCollege.city || '',
               state: membershipCollege.state || '',
-              country: 'India',
-              campuses: (membershipCollege as any).campuses || [
-                {
-                  id: `${membershipCollege.slug}-main`,
-                  name: `${membershipCollege.name} Main Campus`,
-                  code: membershipCollege.slug,
-                  city: membershipCollege.city || '',
-                  address: '',
-                  lostFoundOffice: {
-                    room: 'Campus Security & Lost Property Desk',
-                    contactEmail: `lostfound@${membershipCollege.slug}.edu`,
-                    operatingHours: '9:00 AM – 5:00 PM',
-                  },
-                  locations: [],
-                },
-              ],
+              country: membershipCollege.country || '',
+              campuses: resolvedCampuses,
             };
-          } else {
+          } else if (catalog.length > 0) {
             foundCollege =
-              collegesList.find((c) => c.id === userCollegeMembership?.collegeId) ||
-              collegesList[0] ||
-              MOCK_COLLEGES[0];
+              catalog.find((c) => c.id === verifiedMembership?.collegeId) || catalog[0];
           }
 
           setCurrentUser({
             id: u.id,
             name: u.name,
             email: u.email,
-            avatarUrl: u.image || u.studentProfile?.avatarUrl || undefined,
+            avatarUrl: u.image || u.avatarUrl || u.studentProfile?.avatarUrl || undefined,
             role: (u.role === 'PLATFORM_ADMIN'
               ? 'platform_admin'
               : u.role === 'COLLEGE_ADMIN'
@@ -116,14 +142,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               : 'student') as UserRole,
             collegeId: foundCollege.id,
             campusId: foundCollege.campuses[0]?.id,
-            studentIdNumber: u.studentProfile?.studentIdNumber || userCollegeMembership?.studentIdentifier || undefined,
+            studentIdNumber:
+              u.studentProfile?.studentIdNumber ||
+              verifiedMembership?.studentIdentifier ||
+              undefined,
             department: u.studentProfile?.department || u.department || undefined,
-            graduationYear: u.studentProfile ? u.studentProfile.admissionYear + 4 : u.gradYear || undefined,
+            graduationYear: u.studentProfile
+              ? u.studentProfile.admissionYear + 4
+              : u.gradYear || undefined,
             phone: u.studentProfile?.phoneNumber || u.phone || undefined,
             isVerified: Boolean(u.emailVerified),
             isOnboarded: Boolean(u.isOnboarded || u.studentProfile?.isOnboardingDone),
             studentProfile: u.studentProfile || null,
-            joinedAt: new Date().toISOString(),
+            joinedAt: u.createdAt || new Date().toISOString(),
           });
           setActiveCollege(foundCollege);
           setActiveCampus(foundCollege.campuses[0] || null);
@@ -132,30 +163,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return true;
         }
       }
-    } catch (e) {
-      console.warn('Could not verify server session:', e);
+    } catch {
+      // Session unauthenticated or transient network issue
     }
     setServerAuthenticated(false);
     return false;
-  };
+  }, []);
 
   useEffect(() => {
-    initStore();
-    setIsInitialized(true);
+    let active = true;
+
+    if (IS_DEMO_ALLOWED) {
+      initStore();
+    } else if (typeof window !== 'undefined') {
+      // Clear any leftover local demo session artifacts outside demo mode
+      clearActiveUserAndCollege();
+    }
 
     const updateFromStorage = () => {
-      if (!isDemoAllowed) {
-        return;
-      }
+      if (!IS_DEMO_ALLOWED) return;
       const uId = getActiveUserId();
       const cId = getActiveCollegeId();
-      if (!uId) {
-        return;
-      }
+      if (!uId) return;
 
       const foundUser = MOCK_USERS.find((u) => u.id === uId);
       if (!foundUser) return;
-      const foundCollege = collegesList.find((c) => c.id === cId) || MOCK_COLLEGES.find((c) => c.id === cId) || MOCK_COLLEGES[0];
+      const foundCollege =
+        MOCK_COLLEGES.find((c) => c.id === cId) || MOCK_COLLEGES[0];
 
       setCurrentUser(foundUser);
       setActiveCollege(foundCollege);
@@ -169,19 +203,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
 
-    // Load dynamic active colleges from PostgreSQL database
-    fetch('/api/colleges')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.colleges && data.colleges.length > 0) {
-          setCollegesList(data.colleges);
+    const bootstrap = async () => {
+      let loadedColleges: College[] = [];
+      try {
+        const res = await fetch('/api/colleges', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.colleges) && data.colleges.length > 0) {
+            loadedColleges = data.colleges;
+            if (active) {
+              setCollegesList(loadedColleges);
+            }
+          }
         }
-      })
-      .catch(() => {});
+      } catch {
+        // Ignore transient directory error
+      }
 
-    checkServerSession().then((hasServerSession) => {
+      const hasServerSession = await checkServerSession(loadedColleges);
+      if (!active) return;
+
       if (!hasServerSession) {
-        if (isDemoAllowed) {
+        if (loadedColleges.length > 0) {
+          setActiveCollege(loadedColleges[0]);
+          setActiveCampus(loadedColleges[0].campuses?.[0] || null);
+        }
+        if (IS_DEMO_ALLOWED) {
           const uId = getActiveUserId();
           if (uId) {
             updateFromStorage();
@@ -195,17 +242,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setServerAuthenticated(false);
         }
       }
-    });
 
-    const unsubscribe = subscribeToStore(updateFromStorage);
-    return () => unsubscribe();
-  }, []);
+      setIsLoadingSession(false);
+    };
+
+    bootstrap();
+
+    const unsubscribe = IS_DEMO_ALLOWED ? subscribeToStore(updateFromStorage) : () => {};
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [checkServerSession]);
 
   const switchUser = async (userId: string) => {
-    if (!isDemoAllowed) {
-      console.warn('Identity switching is disabled in production.');
-      return;
-    }
+    if (!IS_DEMO_ALLOWED) return;
     const targetUser = MOCK_USERS.find((u) => u.id === userId);
     if (!targetUser) return;
 
@@ -213,37 +264,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setActiveCollegeId(targetUser.collegeId);
     setCurrentUser(targetUser);
 
-    const targetCollege = collegesList.find((c) => c.id === targetUser.collegeId) || MOCK_COLLEGES.find((c) => c.id === targetUser.collegeId) || MOCK_COLLEGES[0];
+    const targetCollege =
+      collegesList.find((c) => c.id === targetUser.collegeId) ||
+      MOCK_COLLEGES.find((c) => c.id === targetUser.collegeId) ||
+      EMPTY_COLLEGE;
     setActiveCollege(targetCollege);
     if (targetUser.campusId) {
       const camp = targetCollege.campuses?.find((c) => c.id === targetUser.campusId);
       setActiveCampus(camp || targetCollege.campuses?.[0] || null);
     }
-
-    // Attempt real backend authentication for seed personas
-    try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: targetUser.email, password: 'Password123!' }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.user) {
-          await checkServerSession();
-          return;
-        }
-      }
-    } catch {
-      // Offline fallback
-    }
-
-    // Fallback to local demo mode if backend is unreachable
     setIsDemoMode(true);
     setServerAuthenticated(false);
   };
 
   const switchRole = (newRole: UserRole) => {
+    if (!IS_DEMO_ALLOWED) return;
     const roleUser = MOCK_USERS.find((u) => u.role === newRole);
     if (roleUser) {
       switchUser(roleUser.id);
@@ -251,10 +286,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const switchCollege = (collegeId: string) => {
-    const col = collegesList.find((c) => c.id === collegeId) || MOCK_COLLEGES.find((c) => c.id === collegeId);
+    const col = collegesList.find((c) => c.id === collegeId);
     if (col) {
       setActiveCollege(col);
-      setActiveCollegeId(col.id);
+      if (IS_DEMO_ALLOWED) {
+        setActiveCollegeId(col.id);
+      }
       setActiveCampus(col.campuses?.[0] || null);
     }
   };
@@ -267,10 +304,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const loginAs = (email: string) => {
-    if (!isDemoAllowed) {
-      console.warn('loginAs simulation is disabled in production.');
-      return false;
-    }
+    if (!IS_DEMO_ALLOWED) return false;
     const found = MOCK_USERS.find((u) => u.email.toLowerCase() === email.toLowerCase());
     if (found) {
       switchUser(found.id);
@@ -279,7 +313,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return false;
   };
 
-  const login = async (email: string, password: string): Promise<{ success: boolean; error?: string; user?: any; redirectTo?: string }> => {
+  const login = async (email: string, password: string) => {
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
@@ -289,13 +323,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const data = await res.json();
       if (!res.ok) {
-        return { success: false, error: data.error || 'Login failed' };
+        return { success: false, error: data.error || 'Sign-in failed' };
       }
 
-      await checkServerSession();
+      await checkServerSession(collegesList);
       return { success: true, user: data.user, redirectTo: data.redirectTo };
     } catch {
-      return { success: false, error: 'Network error connecting to backend authentication server' };
+      return { success: false, error: 'Network error connecting to authentication service' };
     }
   };
 
@@ -317,7 +351,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         college: data.college,
       };
     } catch {
-      return { success: false, error: 'Network error connecting to authentication server' };
+      return { success: false, error: 'Network error connecting to authentication service' };
     }
   };
 
@@ -332,10 +366,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!res.ok) {
         return { success: false, error: data.error || 'Verification failed' };
       }
-      await checkServerSession();
+      await checkServerSession(collegesList);
       return { success: true, user: data.user, redirectTo: data.redirectTo };
     } catch {
-      return { success: false, error: 'Network error connecting to authentication server' };
+      return { success: false, error: 'Network error connecting to authentication service' };
     }
   };
 
@@ -345,7 +379,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     password: string;
     collegeId?: string;
     studentId?: string;
-  }): Promise<{ success: boolean; error?: string; user?: any }> => {
+    manualVerification?: boolean;
+  }) => {
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
@@ -358,27 +393,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { success: false, error: resData.error || 'Registration failed' };
       }
 
-      await checkServerSession();
-      return { success: true, user: resData.user };
+      await checkServerSession(collegesList);
+      return {
+        success: true,
+        user: resData.user,
+        membershipStatus: resData.membershipStatus,
+      };
     } catch {
-      return { success: false, error: 'Network error connecting to backend' };
+      return { success: false, error: 'Network error connecting to authentication service' };
     }
   };
 
-  const logout = async () => {
+  const logout = async (options?: { redirectTo?: string | null }) => {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
-    } catch {}
+    } catch {
+      // Proceed with local cleanup even if network fails
+    }
     clearActiveUserAndCollege();
     setCurrentUser(null);
     setServerAuthenticated(false);
     setIsDemoMode(false);
-    if (typeof window !== 'undefined') {
-      window.location.href = '/login';
+    if (typeof window !== 'undefined' && options?.redirectTo !== null) {
+      window.location.href = options?.redirectTo ?? '/login';
     }
   };
 
   const resetDemoData = () => {
+    if (!IS_DEMO_ALLOWED) return;
     resetDemoStore();
   };
 
@@ -391,6 +433,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         activeCampus,
         allColleges: collegesList,
         isDemoMode,
+        isLoadingSession,
         serverAuthenticated,
         switchUser,
         switchRole,
@@ -403,7 +446,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         register,
         logout,
         resetDemoData,
-        refreshUser: checkServerSession,
+        refreshUser: () => checkServerSession(collegesList),
       }}
     >
       {children}

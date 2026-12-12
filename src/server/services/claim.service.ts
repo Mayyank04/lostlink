@@ -1,10 +1,29 @@
+import crypto from 'crypto';
 import { claimRepository, ClaimFilters } from '../repositories/claim.repository';
-import { itemRepository } from '../repositories/item.repository';
 import { AuthenticatedUser } from '@/lib/auth/session';
-import { requireCollegeMembership, requireCollegeAdmin } from '@/lib/auth/tenant';
+import {
+  requireCollegeMembership,
+  isCollegeAdminFor,
+  getAdminCollegeIds,
+} from '@/lib/auth/tenant';
+import { encryptEvidence } from '@/lib/crypto/evidenceEncryption';
+import { validateSafeUrl } from '@/lib/security/ssrf';
 import { NotFoundError, AuthorizationError, ConflictError, ValidationError } from '@/lib/errors';
-import { ClaimStatus, ItemStatus } from '@prisma/client';
+import { ClaimStatus, ItemStatus, UserRole } from '@prisma/client';
 import { prisma } from '@/lib/db';
+
+const ACTIVE_CLAIM_STATUSES: ClaimStatus[] = [
+  ClaimStatus.PENDING,
+  ClaimStatus.UNDER_REVIEW,
+  ClaimStatus.APPROVED,
+  ClaimStatus.HANDOVER_PENDING,
+];
+
+const REVIEWABLE_CLAIM_STATUSES = new Set<ClaimStatus>([
+  ClaimStatus.PENDING,
+  ClaimStatus.UNDER_REVIEW,
+  ClaimStatus.DISPUTED,
+]);
 
 export interface SubmitClaimInput {
   itemId: string;
@@ -16,13 +35,27 @@ export interface SubmitClaimInput {
 
 export const claimService = {
   async getClaims(user: AuthenticatedUser, filters: ClaimFilters) {
-    if (user.role === 'STUDENT') {
-      filters.claimantId = user.id;
+    const scopedFilters: ClaimFilters = { ...filters };
+
+    if (user.role === UserRole.STUDENT) {
+      scopedFilters.claimantId = user.id;
+    } else if (user.role !== UserRole.PLATFORM_ADMIN) {
+      const adminCollegeIds = getAdminCollegeIds(user);
+      if (adminCollegeIds.length === 0) {
+        throw new AuthorizationError('Active verified college administration membership required.');
+      }
+      if (scopedFilters.collegeId) {
+        if (!adminCollegeIds.includes(scopedFilters.collegeId)) {
+          throw new AuthorizationError('Cross-institution claim access is prohibited.');
+        }
+      } else {
+        scopedFilters.collegeIds = adminCollegeIds;
+      }
     }
 
     const [claims, total] = await Promise.all([
-      claimRepository.findMany(filters),
-      claimRepository.count(filters),
+      claimRepository.findMany(scopedFilters),
+      claimRepository.count(scopedFilters),
     ]);
     return { claims, total };
   },
@@ -35,7 +68,7 @@ export const claimService = {
 
     const isClaimant = claim.claimantId === user.id;
     const isReporter = claim.item.reporterId === user.id;
-    const isAdmin = user.role === 'PLATFORM_ADMIN' || user.role === 'COLLEGE_ADMIN';
+    const isAdmin = isCollegeAdminFor(user, claim.item.collegeId);
 
     if (!isClaimant && !isReporter && !isAdmin) {
       throw new AuthorizationError('Unauthorized to inspect this claim');
@@ -47,47 +80,123 @@ export const claimService = {
   async submitClaim(user: AuthenticatedUser, input: SubmitClaimInput) {
     const item = await prisma.item.findUnique({
       where: { id: input.itemId },
-      include: { reporter: true },
+      include: { reporter: { select: { id: true, name: true } } },
     });
-    if (!item) {
+
+    if (!item || item.isArchived) {
       throw new NotFoundError('Item not found');
     }
 
+    // STRICT TENANT ISOLATION: Claimant must be a verified member of item.collegeId
+    requireCollegeMembership(user, item.collegeId);
+
     if (item.reporterId === user.id) {
-      throw new ValidationError('Self-claim prohibited: You cannot claim an item you reported found yourself.');
+      throw new ValidationError('Self-claim prohibited: You cannot claim an item you reported yourself.');
     }
 
-    if (item.status === ItemStatus.RETURNED || item.status === ItemStatus.CLOSED) {
-      throw new ValidationError('This item has already been marked as returned or closed.');
+    if (
+      item.status === ItemStatus.RETURNED ||
+      item.status === ItemStatus.CLOSED ||
+      item.status === ItemStatus.RESOLVED
+    ) {
+      throw new ValidationError('This item has already been returned or closed.');
     }
 
-    const existingActiveClaim = await prisma.claim.findFirst({
-      where: {
-        itemId: input.itemId,
-        claimantId: user.id,
-        status: { in: [ClaimStatus.PENDING, ClaimStatus.UNDER_REVIEW, ClaimStatus.APPROVED, ClaimStatus.HANDOVER_PENDING] },
-      },
+    if (input.linkedLostItemId) {
+      const linked = await prisma.item.findUnique({
+        where: { id: input.linkedLostItemId },
+        select: { id: true, reporterId: true, collegeId: true },
+      });
+      if (!linked || linked.collegeId !== item.collegeId || linked.reporterId !== user.id) {
+        throw new ValidationError('Linked lost report must belong to you and the same institution.');
+      }
+    }
+
+    let safeEvidenceFileUrl: string | null = null;
+    if (input.evidenceFileUrl) {
+      const check = validateSafeUrl(input.evidenceFileUrl, {
+        allowedProtocols: ['https:', 'http:'],
+        allowRelative: true,
+      });
+      if (!check.safe) {
+        throw new ValidationError('Invalid ownership evidence file URL.');
+      }
+      safeEvidenceFileUrl = check.normalizedUrl || input.evidenceFileUrl;
+    }
+
+    // Enforce maxClaimsPerStudent platform setting
+    let maxActiveClaims = 5;
+    try {
+      const setting = await prisma.platformSetting.findUnique({
+        where: { key: 'maxClaimsPerStudent' },
+      });
+      const parsed = Number(setting?.value);
+      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 50) {
+        maxActiveClaims = parsed;
+      }
+    } catch {
+      // Fallback to default
+    }
+
+    const referenceNumber = `CLM-${new Date().getFullYear()}-${crypto.randomInt(100000, 1000000)}`;
+    const encryptedProofPayload = encryptEvidence({
+      ...(input.evidenceDetails || {}),
+      ...(safeEvidenceFileUrl ? { evidenceFileUrl: safeEvidenceFileUrl } : {}),
     });
 
-    if (existingActiveClaim) {
-      throw new ConflictError('You already have an active claim pending review for this item.');
-    }
-
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-    const referenceNumber = `CLM-${new Date().getFullYear()}-${randomSuffix}`;
-
     return prisma.$transaction(async (tx) => {
+      const existingActiveClaim = await tx.claim.findFirst({
+        where: {
+          itemId: input.itemId,
+          claimantId: user.id,
+          status: { in: ACTIVE_CLAIM_STATUSES },
+        },
+        select: { id: true },
+      });
+
+      if (existingActiveClaim) {
+        throw new ConflictError('You already have an active claim pending review for this item.');
+      }
+
+      const studentActiveCount = await tx.claim.count({
+        where: {
+          claimantId: user.id,
+          status: { in: ACTIVE_CLAIM_STATUSES },
+        },
+      });
+      if (studentActiveCount >= maxActiveClaims) {
+        throw new ValidationError(
+          `You have reached the maximum of ${maxActiveClaims} concurrent active claims.`
+        );
+      }
+
       const claim = await tx.claim.create({
         data: {
           referenceNumber,
           itemId: input.itemId,
           claimantId: user.id,
           linkedLostItemId: input.linkedLostItemId || null,
-          additionalProofNotes: input.verificationNotes,
-          privateEvidenceReference: JSON.stringify(input.evidenceDetails || {}),
+          additionalProofNotes: input.verificationNotes.trim(),
+          privateEvidenceReference: encryptedProofPayload,
           status: ClaimStatus.PENDING,
         },
       });
+
+      // Attach any private StoredFile reference to this claim for access-control enforcement
+      if (safeEvidenceFileUrl && safeEvidenceFileUrl.includes('key=')) {
+        try {
+          const parsedUrl = new URL(safeEvidenceFileUrl, 'http://localhost');
+          const key = parsedUrl.searchParams.get('key');
+          if (key) {
+            await tx.storedFile.updateMany({
+              where: { objectKey: key, uploaderId: user.id },
+              data: { claimId: claim.id, status: 'ATTACHED' },
+            });
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
 
       await tx.claimStatusHistory.create({
         data: {
@@ -95,7 +204,7 @@ export const claimService = {
           fromStatus: ClaimStatus.PENDING,
           toStatus: ClaimStatus.PENDING,
           actorId: user.id,
-          notes: 'Claim initiated by student with private ownership evidence.',
+          notes: 'Claim initiated by student with encrypted ownership evidence.',
         },
       });
 
@@ -109,7 +218,7 @@ export const claimService = {
           userId: item.reporterId,
           type: 'claim_received',
           title: 'Ownership Claim Submitted',
-          message: `${user.name} submitted an ownership claim for "${item.name}". Please review verification evidence.`,
+          message: `A student submitted an ownership claim for "${item.name}". Please review verification details.`,
           resourceId: claim.id,
           linkUrl: `/claims/${claim.id}`,
         },
@@ -120,7 +229,7 @@ export const claimService = {
           userId: user.id,
           type: 'claim_received',
           title: `Claim Submitted (${referenceNumber})`,
-          message: `Your ownership claim for "${item.name}" has been logged and is awaiting moderation review.`,
+          message: `Your ownership claim for "${item.name}" has been logged and is awaiting review.`,
           resourceId: claim.id,
           linkUrl: `/claims/${claim.id}`,
         },
@@ -152,20 +261,29 @@ export const claimService = {
     }
 
     const isFinder = claim.item.reporterId === user.id;
-    const isCollegeAdmin = user.role === 'PLATFORM_ADMIN' || user.role === 'COLLEGE_ADMIN';
+    const isAdmin = isCollegeAdminFor(user, claim.item.collegeId);
 
-    if (!isFinder && !isCollegeAdmin) {
-      throw new AuthorizationError('Only the finder or campus administrator can review claims.');
+    if (!isFinder && !isAdmin) {
+      throw new AuthorizationError('Only the finder or a verified campus administrator can review claims.');
     }
 
-    const newClaimStatus = decision.status === 'APPROVED' ? ClaimStatus.APPROVED : ClaimStatus.REJECTED;
-    const newItemStatus = decision.status === 'APPROVED' ? ItemStatus.CLAIM_PENDING : ItemStatus.OPEN;
+    if (!REVIEWABLE_CLAIM_STATUSES.has(claim.status)) {
+      throw new ValidationError(
+        `Cannot transition claim from ${claim.status} to ${decision.status}.`
+      );
+    }
+
+    const newClaimStatus =
+      decision.status === 'APPROVED' ? ClaimStatus.APPROVED : ClaimStatus.REJECTED;
 
     return prisma.$transaction(async (tx) => {
       const updated = await tx.claim.update({
         where: { id: claimId },
         data: {
           status: newClaimStatus,
+          reviewedBy: user.id,
+          reviewedAt: new Date(),
+          rejectionReason: decision.status === 'REJECTED' ? decision.reviewNotes || null : null,
           statusHistory: {
             create: {
               fromStatus: claim.status,
@@ -177,19 +295,53 @@ export const claimService = {
         },
       });
 
-      await tx.item.update({
-        where: { id: claim.itemId },
-        data: { status: newItemStatus },
-      });
+      if (decision.status === 'APPROVED') {
+        await tx.item.update({
+          where: { id: claim.itemId },
+          data: { status: ItemStatus.CLAIM_PENDING },
+        });
+      } else {
+        const remainingActive = await tx.claim.count({
+          where: {
+            itemId: claim.itemId,
+            id: { not: claimId },
+            status: { in: ACTIVE_CLAIM_STATUSES },
+          },
+        });
+
+        if (
+          remainingActive === 0 &&
+          claim.item.status !== ItemStatus.RETURNED &&
+          claim.item.status !== ItemStatus.CLOSED
+        ) {
+          await tx.item.update({
+            where: { id: claim.itemId },
+            data: { status: ItemStatus.OPEN },
+          });
+        }
+      }
 
       await tx.notification.create({
         data: {
           userId: claim.claimantId,
           type: decision.status === 'APPROVED' ? 'claim_approved' : 'claim_rejected',
           title: `Claim ${decision.status === 'APPROVED' ? 'Approved' : 'Declined'}`,
-          message: decision.reviewNotes || `Your claim for "${claim.item.name}" was ${decision.status.toLowerCase()}.`,
+          message:
+            decision.reviewNotes ||
+            `Your claim for "${claim.item.name}" was ${decision.status.toLowerCase()}.`,
           resourceId: claim.id,
           linkUrl: `/claims/${claim.id}`,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          collegeId: claim.item.collegeId,
+          action: `CLAIM_${decision.status}`,
+          resourceType: 'CLAIM',
+          resourceId: claim.id,
+          metadata: JSON.stringify({ fromStatus: claim.status, toStatus: newClaimStatus }),
         },
       });
 

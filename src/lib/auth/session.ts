@@ -2,32 +2,20 @@ import { cookies } from 'next/headers';
 import { SignJWT, jwtVerify } from 'jose';
 import crypto from 'crypto';
 import { prisma } from '@/lib/db';
-import { UserRole, MembershipStatus, UserStatus } from '@prisma/client';
+import { getAuthSecret } from '@/lib/config/env';
+import { authConfig } from '@/lib/config/auth';
+import { getClientIp } from './rateLimit';
+import { CollegeStatus, UserRole, MembershipStatus, UserStatus } from '@prisma/client';
 
-const SESSION_COOKIE_NAME = 'lostlink_session';
-const SESSION_DURATION_DAYS = 7;
-const SESSION_DURATION_SECONDS = SESSION_DURATION_DAYS * 24 * 60 * 60;
+export const SESSION_COOKIE_NAME = authConfig.cookieName;
 
 function getSecretKey(): Uint8Array {
-  const secret =
-    process.env.AUTH_SECRET ||
-    process.env.SESSION_SECRET ||
-    process.env.NEXTAUTH_SECRET;
-
-  if (process.env.NODE_ENV === 'production') {
-    if (!secret || secret.trim().length < 32 || secret.includes('dev_secret') || secret.includes('generate_a_random')) {
-      throw new Error(
-        'CRITICAL SECURITY CONFIGURATION ERROR: AUTH_SECRET or SESSION_SECRET must be configured with a random string of at least 32 characters in production environments.'
-      );
-    }
-  }
-
-  const effectiveSecret = secret || 'dev_secret_lostlink_session_key_32_bytes_min_12345';
-  return new TextEncoder().encode(effectiveSecret.padEnd(32, '!'));
+  return new TextEncoder().encode(getAuthSecret());
 }
 
 export interface SessionPayload {
   sessionId: string;
+  sessionToken: string;
   userId: string;
   email: string;
   role: UserRole;
@@ -46,6 +34,7 @@ export interface AuthenticatedUser {
   department?: string | null;
   gradYear?: number | null;
   isOnboarded?: boolean;
+  mustChangePassword?: boolean;
   studentProfile?: {
     id: string;
     studentIdNumber: string | null;
@@ -73,23 +62,46 @@ export interface AuthenticatedUser {
       logoUrl: string | null;
       city: string | null;
       state: string | null;
+      status: CollegeStatus;
+      isArchived: boolean;
     };
   }[];
 }
 
+export function getSessionCookieOptions(expiresAt: Date) {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax' as const,
+    path: '/',
+    expires: expiresAt,
+    maxAge: authConfig.sessionDurationSeconds,
+  };
+}
+
 /**
- * Creates a database session and returns the signed JWT token
+ * Creates a database-backed session and returns the signed HS256 JWT token.
  */
-export async function createSession(userId: string): Promise<{ token: string; expiresAt: Date }> {
+export async function createSession(
+  userId: string,
+  req?: Request
+): Promise<{ token: string; expiresAt: Date }> {
   const secret = getSecretKey();
   const sessionToken = crypto.randomBytes(32).toString('hex');
-  const expiresAt = new Date(Date.now() + SESSION_DURATION_SECONDS * 1000);
+  const durationSeconds = authConfig.sessionDurationSeconds;
+  const durationDays = authConfig.sessionDurationDays;
+  const expiresAt = new Date(Date.now() + durationSeconds * 1000);
+
+  const ipAddress = req ? getClientIp(req) : null;
+  const userAgent = req ? (req.headers.get('user-agent') || '').slice(0, 255) : null;
 
   const dbSession = await prisma.session.create({
     data: {
       sessionToken,
       userId,
       expiresAt,
+      ipAddress,
+      userAgent,
     },
     include: {
       user: true,
@@ -106,61 +118,113 @@ export async function createSession(userId: string): Promise<{ token: string; ex
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
-    .setExpirationTime(`${SESSION_DURATION_DAYS}d`)
+    .setExpirationTime(`${durationDays}d`)
     .sign(secret);
 
   return { token, expiresAt };
 }
 
 /**
- * Sets the session cookie on Next.js Response / cookie store
+ * Re-signs the current user's session cookie with fresh DB claims (e.g. after onboarding completion)
+ * while preserving the underlying database session record so concurrent tabs remain valid.
+ */
+export async function refreshSessionCookie(
+  userId: string,
+  req?: Request
+): Promise<{ token: string; expiresAt: Date }> {
+  const secret = getSecretKey();
+  const durationDays = authConfig.sessionDurationDays;
+  const oldToken = await extractTokenFromRequest(req);
+
+  if (oldToken) {
+    try {
+      const { payload } = await jwtVerify(oldToken, secret, { algorithms: ['HS256'] });
+      const existingSessionToken = (payload as Record<string, unknown>).sessionToken;
+      if (typeof existingSessionToken === 'string' && existingSessionToken) {
+        const dbSession = await prisma.session.findUnique({
+          where: { sessionToken: existingSessionToken },
+          include: { user: true },
+        });
+        if (dbSession && dbSession.userId === userId && dbSession.expiresAt > new Date()) {
+          const refreshedToken = await new SignJWT({
+            sessionId: dbSession.id,
+            sessionToken: dbSession.sessionToken,
+            userId: dbSession.userId,
+            email: dbSession.user.email,
+            role: dbSession.user.role,
+            isOnboarded: Boolean(dbSession.user.isOnboarded),
+          })
+            .setProtectedHeader({ alg: 'HS256' })
+            .setIssuedAt()
+            .setExpirationTime(`${durationDays}d`)
+            .sign(secret);
+
+          return { token: refreshedToken, expiresAt: dbSession.expiresAt };
+        }
+      }
+    } catch {
+      // Fall back to issuing a fresh session below
+    }
+  }
+
+  return createSession(userId, req);
+}
+
+/**
+ * Sets the HTTP-only session cookie via Next.js async cookies() store.
  */
 export async function setSessionCookie(token: string, expiresAt: Date) {
   try {
-    const cookieStore = cookies();
-    cookieStore.set(SESSION_COOKIE_NAME, token, {
+    const cookieStore = await cookies();
+    cookieStore.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(expiresAt));
+  } catch (error) {
+    console.warn('[Session] Failed to set cookie in current context:', error);
+  }
+}
+
+/**
+ * Clears the session cookie with matching security attributes.
+ */
+export async function clearSessionCookie() {
+  try {
+    const cookieStore = await cookies();
+    cookieStore.set(SESSION_COOKIE_NAME, '', {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      expires: expiresAt,
-      maxAge: SESSION_DURATION_SECONDS,
+      expires: new Date(0),
+      maxAge: 0,
     });
   } catch (error) {
-    console.warn('Failed to set cookie in current context:', error);
+    console.warn('[Session] Failed to clear cookie in current context:', error);
   }
 }
 
 /**
- * Clears the session cookie
- */
-export async function clearSessionCookie() {
-  try {
-    const cookieStore = cookies();
-    cookieStore.delete(SESSION_COOKIE_NAME);
-  } catch (error) {
-    console.warn('Failed to delete cookie in current context:', error);
-  }
-}
-
-/**
- * Extracts session token from Cookie header or cookies() store
+ * Extracts session token from Cookie header, Authorization header, or Next.js cookies() store.
  */
 export async function extractTokenFromRequest(req?: Request): Promise<string | null> {
   if (req) {
     const cookieHeader = req.headers.get('cookie');
     if (cookieHeader) {
-      const match = cookieHeader.match(new RegExp(`(^|;\\s*)${SESSION_COOKIE_NAME}=([^;]+)`));
-      if (match) return match[2];
+      const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE_NAME}=([^;]+)`));
+      if (match && match[1]) {
+        try {
+          return decodeURIComponent(match[1]);
+        } catch {
+          return match[1];
+        }
+      }
     }
     const authHeader = req.headers.get('authorization');
     if (authHeader && authHeader.startsWith('Bearer ')) {
-      return authHeader.substring(7);
+      return authHeader.substring(7).trim();
     }
   }
 
   try {
-    const cookieStore = cookies();
+    const cookieStore = await cookies();
     const cookie = cookieStore.get(SESSION_COOKIE_NAME);
     return cookie ? cookie.value : null;
   } catch {
@@ -169,20 +233,27 @@ export async function extractTokenFromRequest(req?: Request): Promise<string | n
 }
 
 /**
- * Resolves and validates the authenticated user from the active session
+ * Resolves and validates the authenticated user from the active database session.
+ * Rejects expired sessions and suspended/non-active user accounts.
  */
 export async function getCurrentUser(req?: Request): Promise<AuthenticatedUser | null> {
   const token = await extractTokenFromRequest(req);
   if (!token) return null;
 
+  let secret: Uint8Array;
   try {
-    const secret = getSecretKey();
+    secret = getSecretKey();
+  } catch (err) {
+    console.error('[Session] Secret key configuration error:', err);
+    return null;
+  }
+
+  try {
     const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] });
-    const sessionToken = (payload as any).sessionToken as string;
+    const sessionToken = (payload as Record<string, unknown>).sessionToken;
 
-    if (!sessionToken) return null;
+    if (typeof sessionToken !== 'string' || !sessionToken) return null;
 
-    // Verify session exists and is not expired
     const session = await prisma.session.findUnique({
       where: { sessionToken },
       include: {
@@ -199,6 +270,8 @@ export async function getCurrentUser(req?: Request): Promise<AuthenticatedUser |
                     logoUrl: true,
                     city: true,
                     state: true,
+                    status: true,
+                    isArchived: true,
                   },
                 },
               },
@@ -215,7 +288,8 @@ export async function getCurrentUser(req?: Request): Promise<AuthenticatedUser |
       return null;
     }
 
-    if (session.user.status === 'SUSPENDED') {
+    // Reject suspended or non-active accounts immediately even if a JWT was previously issued
+    if (session.user.status !== UserStatus.ACTIVE) {
       return null;
     }
 
@@ -231,6 +305,7 @@ export async function getCurrentUser(req?: Request): Promise<AuthenticatedUser |
       department: session.user.department,
       gradYear: session.user.gradYear,
       isOnboarded: session.user.isOnboarded,
+      mustChangePassword: session.user.mustChangePassword,
       studentProfile: session.user.studentProfile
         ? {
             id: session.user.studentProfile.id,
@@ -262,21 +337,29 @@ export async function getCurrentUser(req?: Request): Promise<AuthenticatedUser |
 }
 
 /**
- * Destroys session in database and clears the cookie
+ * Destroys the current session in the database and clears the cookie.
  */
 export async function destroySession(req?: Request) {
   const token = await extractTokenFromRequest(req);
   if (token) {
     try {
       const secret = getSecretKey();
-      const { payload } = await jwtVerify(token, secret);
-      const sessionToken = (payload as any).sessionToken as string;
-      if (sessionToken) {
-        await prisma.session.delete({ where: { sessionToken } }).catch(() => {});
+      const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] });
+      const sessionToken = (payload as Record<string, unknown>).sessionToken;
+      if (typeof sessionToken === 'string' && sessionToken) {
+        await prisma.session.deleteMany({ where: { sessionToken } }).catch(() => {});
       }
     } catch {
-      // Ignored
+      // Ignore already invalid token
     }
   }
   await clearSessionCookie();
+}
+
+/**
+ * Revokes all active sessions for a user (used on account suspension, password reset, or deletion).
+ */
+export async function revokeAllUserSessions(userId: string): Promise<number> {
+  const result = await prisma.session.deleteMany({ where: { userId } });
+  return result.count;
 }

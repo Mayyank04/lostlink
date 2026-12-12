@@ -1,11 +1,19 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
 import { JobStatus } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+/**
+ * GET /api/hybrid/status - Strictly Platform Administrator authorized matching queue status
+ */
+export async function GET(req: Request) {
   try {
+    const user = await requireAuth(req);
+    requirePlatformAdmin(user);
+
     const [workers, totalJobs, queuedJobs, leasedJobs, completedJobs, failedJobs] =
       await Promise.all([
         prisma.campusWorkerKey.findMany({
@@ -16,12 +24,12 @@ export async function GET() {
             collegeId: true,
             status: true,
             lastHeartbeatAt: true,
-            lastIpAddress: true,
             metrics: true,
             createdAt: true,
             college: { select: { name: true, slug: true } },
           },
           orderBy: { createdAt: 'desc' },
+          take: 50,
         }),
         prisma.matchingJob.count(),
         prisma.matchingJob.count({ where: { status: JobStatus.QUEUED } }),
@@ -31,12 +39,13 @@ export async function GET() {
       ]);
 
     const activeWorkers = workers.map((w) => {
-      let parsedMetrics: any = null;
+      let parsedMetrics: Record<string, unknown> | null = null;
       try {
         if (w.metrics) parsedMetrics = JSON.parse(w.metrics);
-      } catch {}
+      } catch {
+        parsedMetrics = null;
+      }
 
-      // Consider worker actively online if heartbeat received in the last 60 seconds
       const isOnline =
         w.lastHeartbeatAt !== null &&
         Date.now() - new Date(w.lastHeartbeatAt).getTime() < 60000;
@@ -44,40 +53,32 @@ export async function GET() {
       return {
         workerId: w.workerId,
         name: w.name,
-        college: w.college?.name || 'All Colleges (Global)',
+        college: w.college?.name || 'All Colleges',
         status: w.status,
         isOnline,
         lastHeartbeat: w.lastHeartbeatAt,
-        lastIpAddress: w.lastIpAddress,
         metrics: parsedMetrics,
       };
     });
 
-    return NextResponse.json(
-      {
-        status: 'healthy',
-        timestamp: new Date().toISOString(),
-        summary: {
-          totalRegisteredWorkers: workers.length,
-          activeOnlineWorkers: activeWorkers.filter((w) => w.isOnline).length,
-          queueMetrics: {
-            totalJobs,
-            queued: queuedJobs,
-            leased: leasedJobs,
-            completed: completedJobs,
-            failed: failedJobs,
-          },
+    return NextResponse.json({
+      status: 'healthy',
+      executionMode: process.env.VERCEL === '1' ? 'vercel-serverless' : 'hybrid-compatible',
+      timestamp: new Date().toISOString(),
+      summary: {
+        totalRegisteredWorkers: workers.length,
+        activeOnlineWorkers: activeWorkers.filter((w) => w.isOnline).length,
+        queueMetrics: {
+          totalJobs,
+          queued: queuedJobs,
+          leased: leasedJobs,
+          completed: completedJobs,
+          failed: failedJobs,
         },
-        workers: activeWorkers,
       },
-      { status: 200 }
-    );
-  } catch (error: any) {
-    console.error('[API:Hybrid:Status] Failed to retrieve hybrid cluster status:', error);
-    return NextResponse.json(
-      { error: 'Internal server error retrieving hybrid cluster status' },
-      { status: 500 }
-    );
+      workers: activeWorkers,
+    });
+  } catch (error) {
+    return errorResponse(error);
   }
 }
-

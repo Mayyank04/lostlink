@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import { requireAuth, getAdminCollegeIds, errorResponse } from '@/lib/auth/tenant';
 import { UserRole } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
@@ -10,17 +11,33 @@ export async function GET(req: Request) {
     const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
     const collegeId = searchParams.get('collegeId');
+    const rawLimit = parseInt(searchParams.get('limit') || '50', 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 50;
 
     const isPlatformAdmin = user.role === UserRole.PLATFORM_ADMIN;
-    const isCollegeAdmin = user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR;
+    const isCollegeAdmin =
+      user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR;
 
-    let whereClause: any = { status: { not: 'DISMISSED' } };
+    const whereClause: Record<string, unknown> = { status: { not: 'DISMISSED' } };
 
     if (isPlatformAdmin) {
-      if (collegeId) whereClause.lostItem = { collegeId };
+      if (collegeId && collegeId !== 'all') whereClause.lostItem = { collegeId };
     } else if (isCollegeAdmin) {
-      const adminCollegeIds = user.memberships.map((m) => m.collegeId);
-      whereClause.lostItem = { collegeId: { in: adminCollegeIds } };
+      const adminCollegeIds = getAdminCollegeIds(user);
+      if (adminCollegeIds.length === 0) {
+        return NextResponse.json({ matches: [] });
+      }
+      if (collegeId && collegeId !== 'all') {
+        if (!adminCollegeIds.includes(collegeId)) {
+          return NextResponse.json(
+            { error: 'Cross-institution match access is prohibited.' },
+            { status: 403 }
+          );
+        }
+        whereClause.lostItem = { collegeId };
+      } else {
+        whereClause.lostItem = { collegeId: { in: adminCollegeIds } };
+      }
     } else {
       whereClause.OR = [
         { lostItem: { reporterId: user.id } },
@@ -35,22 +52,23 @@ export async function GET(req: Request) {
           include: {
             college: { select: { id: true, name: true } },
             campus: { select: { id: true, name: true } },
-            images: true,
+            images: { where: { visibility: 'PUBLIC' }, take: 1 },
           },
         },
         foundItem: {
           include: {
             college: { select: { id: true, name: true } },
             campus: { select: { id: true, name: true } },
-            images: true,
+            images: { where: { visibility: 'PUBLIC' }, take: 1 },
           },
         },
       },
       orderBy: { score: 'desc' },
+      take: limit,
     });
 
     const formatted = matches.map((m) => {
-      let parsed: any = {};
+      let parsed: Record<string, any> = {};
       try {
         parsed = JSON.parse(m.explanation);
       } catch {
@@ -60,10 +78,12 @@ export async function GET(req: Request) {
       return {
         id: m.id,
         score: m.score,
-        confidence: parsed.confidenceTier || (m.score >= 70 ? 'high' : 'medium'),
+        status: m.status,
+        confidence: parsed.confidenceTier || (m.score >= 80 ? 'strong' : 'possible'),
         breakdown: parsed.breakdown || {},
         matchingAttrs: parsed.matchingAttributes || [],
         differingAttrs: parsed.differingAttributes || [],
+        safeExplanation: parsed.safeExplanation || null,
         createdAt: m.createdAt.toISOString(),
         lostItem: {
           id: m.lostItem.id,

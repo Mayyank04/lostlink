@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db';
+import { ConflictError } from '@/lib/errors';
 import { College, CollegeStatus, DomainStatus, Prisma } from '@prisma/client';
 
 export interface CollegeFilters {
@@ -10,28 +11,62 @@ export interface CollegeFilters {
 }
 
 export const collegeRepository = {
-  async findMany(filters: CollegeFilters) {
-    const where: Prisma.CollegeWhereInput = {};
+  buildWhereClause(filters: CollegeFilters): Prisma.CollegeWhereInput {
+    const where: Prisma.CollegeWhereInput = {
+      isArchived: false,
+    };
     if (filters.status) where.status = filters.status;
     if (filters.state) where.state = filters.state;
     if (filters.search && filters.search.trim().length > 0) {
-      const s = filters.search.trim();
+      const s = filters.search.trim().slice(0, 100);
       where.OR = [
         { name: { contains: s, mode: 'insensitive' } },
+        { shortName: { contains: s, mode: 'insensitive' } },
         { city: { contains: s, mode: 'insensitive' } },
-        { emailDomains: { has: s } },
+        { emailDomains: { has: s.toLowerCase() } },
         { domains: { some: { domain: { contains: s, mode: 'insensitive' } } } },
       ];
     }
+    return where;
+  },
 
-    const skip = filters.skip || 0;
-    const take = filters.limit || 20;
+  async findMany(filters: CollegeFilters) {
+    const where = this.buildWhereClause(filters);
+    const skip = Math.max(0, filters.skip || 0);
+    const take = Math.min(50, Math.max(1, filters.limit || 20));
 
     return prisma.college.findMany({
       where,
-      include: {
-        campuses: true,
-        domains: true,
+      select: {
+        id: true,
+        name: true,
+        shortName: true,
+        slug: true,
+        emailDomains: true,
+        logoUrl: true,
+        city: true,
+        state: true,
+        country: true,
+        primaryColor: true,
+        status: true,
+        domainVerificationStatus: true,
+        institutionType: true,
+        website: true,
+        campuses: {
+          where: { status: 'ACTIVE' },
+          select: {
+            id: true,
+            name: true,
+            code: true,
+            addressLabel: true,
+            lostFoundDeskRoom: true,
+            operatingHours: true,
+          },
+        },
+        domains: {
+          where: { verificationStatus: DomainStatus.VERIFIED },
+          select: { id: true, domain: true, verificationStatus: true, isPrimary: true },
+        },
         _count: {
           select: {
             items: true,
@@ -46,28 +81,18 @@ export const collegeRepository = {
   },
 
   async count(filters: CollegeFilters): Promise<number> {
-    const where: Prisma.CollegeWhereInput = {};
-    if (filters.status) where.status = filters.status;
-    if (filters.state) where.state = filters.state;
-    if (filters.search && filters.search.trim().length > 0) {
-      const s = filters.search.trim();
-      where.OR = [
-        { name: { contains: s, mode: 'insensitive' } },
-        { city: { contains: s, mode: 'insensitive' } },
-        { emailDomains: { has: s } },
-        { domains: { some: { domain: { contains: s, mode: 'insensitive' } } } },
-      ];
-    }
+    const where = this.buildWhereClause(filters);
     return prisma.college.count({ where });
   },
 
   async findById(id: string) {
-    return prisma.college.findUnique({
-      where: { id },
+    return prisma.college.findFirst({
+      where: { id, isArchived: false },
       include: {
         campuses: {
+          where: { status: 'ACTIVE' },
           include: {
-            locations: true,
+            locations: { where: { active: true } },
           },
         },
         domains: true,
@@ -79,10 +104,10 @@ export const collegeRepository = {
   },
 
   async findBySlug(slug: string) {
-    return prisma.college.findUnique({
-      where: { slug },
+    return prisma.college.findFirst({
+      where: { slug, isArchived: false },
       include: {
-        campuses: true,
+        campuses: { where: { status: 'ACTIVE' } },
         domains: true,
       },
     });
@@ -90,25 +115,38 @@ export const collegeRepository = {
 
   async findByDomain(domain: string) {
     const normalized = domain.toLowerCase().trim();
-    // Check relational CollegeEmailDomain first
-    const domainRecord = await prisma.collegeEmailDomain.findUnique({
-      where: { domain: normalized },
+    const domainRecord = await prisma.collegeEmailDomain.findFirst({
+      where: {
+        domain: { equals: normalized, mode: 'insensitive' },
+        verificationStatus: DomainStatus.VERIFIED,
+      },
       include: {
         college: {
           include: {
-            campuses: true,
+            campuses: { where: { status: 'ACTIVE' } },
             domains: true,
           },
         },
       },
     });
 
-    if (domainRecord) return domainRecord.college;
+    if (
+      domainRecord &&
+      domainRecord.college.status === CollegeStatus.ACTIVE &&
+      !domainRecord.college.isArchived
+    ) {
+      return domainRecord.college;
+    }
 
     return prisma.college.findFirst({
-      where: { emailDomains: { has: normalized } },
+      where: {
+        emailDomains: { has: normalized },
+        status: CollegeStatus.ACTIVE,
+        domainVerificationStatus: 'VERIFIED',
+        isArchived: false,
+      },
       include: {
-        campuses: true,
+        campuses: { where: { status: 'ACTIVE' } },
         domains: true,
       },
     });
@@ -117,23 +155,38 @@ export const collegeRepository = {
   async addDomain(
     collegeId: string,
     domain: string,
-    verificationStatus: DomainStatus = DomainStatus.VERIFIED,
+    verificationStatus: DomainStatus = DomainStatus.PENDING_VERIFICATION,
     verificationSource?: string,
-    isPrimary: boolean = false
+    isPrimary = false
   ) {
     const normalized = domain.toLowerCase().trim();
-    return prisma.collegeEmailDomain.upsert({
+    const existing = await prisma.collegeEmailDomain.findUnique({
       where: { domain: normalized },
-      update: {
-        verificationStatus,
-        verificationSource,
-        isPrimary,
-        collegeId,
-      },
-      create: {
+    });
+
+    // CRITICAL SECURITY CHECK: Never allow one college to hijack another institution's domain
+    if (existing && existing.collegeId !== collegeId) {
+      throw new ConflictError(`Domain "${normalized}" is already registered to another institution.`);
+    }
+
+    if (existing) {
+      return prisma.collegeEmailDomain.update({
+        where: { id: existing.id },
+        data: {
+          verificationStatus,
+          verifiedAt: verificationStatus === DomainStatus.VERIFIED ? new Date() : existing.verifiedAt,
+          verificationSource,
+          isPrimary,
+        },
+      });
+    }
+
+    return prisma.collegeEmailDomain.create({
+      data: {
         collegeId,
         domain: normalized,
         verificationStatus,
+        verifiedAt: verificationStatus === DomainStatus.VERIFIED ? new Date() : null,
         verificationSource,
         isPrimary,
       },

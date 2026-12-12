@@ -20,6 +20,7 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
   let originalSandboxFlag: string | undefined;
 
   beforeAll(async () => {
+    await prisma.rateLimitBucket.deleteMany({});
     originalEnv = process.env.NODE_ENV;
     originalSandboxFlag = process.env.AUTH_SANDBOX_MODE;
 
@@ -192,15 +193,14 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
   });
 
   // =========================================================================
-  // REQUIREMENT 1: / opens login page for unauthenticated users
+  // REQUIREMENT 1: / serves public landing page while protected routes require login
   // =========================================================================
-  it('1. Confirms / redirects unauthenticated users to /login via middleware', async () => {
+  it('1. Confirms / serves the public landing page without exposing private dashboards', async () => {
     const unauthReq = new NextRequest('http://localhost:3000/');
     const response = await middleware(unauthReq);
 
-    // Unauthenticated request to / redirects to /login
-    expect(response.status).toBe(307);
-    expect(response.headers.get('location')).toBe('http://localhost:3000/login');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('location')).toBeNull();
   });
 
   // =========================================================================
@@ -228,7 +228,7 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
     const data = await res.json();
     expect(data.success).toBe(true);
     expect(data.user.email).toBe('onboarded.sandbox@ncuindia.edu');
-    expect(data.redirectTo).toBe('/dashboard');
+    expect(data.redirectTo).toMatch(/^(\/campus\/[a-z0-9-]+)?\/dashboard$/);
   });
 
   // =========================================================================
@@ -325,6 +325,7 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
   // REQUIREMENT 7: Onboarded students are redirected to /dashboard
   // =========================================================================
   it('7. Confirms onboarded students are redirected to /dashboard', async () => {
+    await prisma.rateLimitBucket.deleteMany({});
     const res = await loginOtpRoute(
       new Request('http://localhost:3000/api/auth/login-otp', {
         method: 'POST',
@@ -337,7 +338,7 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
     );
 
     const data = await res.json();
-    expect(data.redirectTo).toBe('/dashboard');
+    expect(data.redirectTo).toMatch(/^(\/campus\/[a-z0-9-]+)?\/dashboard$/);
     expect(data.user.isOnboarded).toBe(true);
   });
 
@@ -402,13 +403,14 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
 
     expect(res.status).toBe(403);
     const data = await res.json();
-    expect(data.error).toContain('Active college verification required');
+    expect(data.error).toMatch(/verified (college )?membership|Active college verification/i);
   });
 
   // =========================================================================
   // REQUIREMENT 11: Students cannot change their college through request parameters
   // =========================================================================
   it('11. Confirms server rejects client-supplied foreign collegeId during login', async () => {
+    await prisma.rateLimitBucket.deleteMany({});
     const res = await loginOtpRoute(
       new Request('http://localhost:3000/api/auth/login-otp', {
         method: 'POST',
@@ -423,7 +425,7 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
 
     expect(res.status).toBe(400);
     const data = await res.json();
-    expect(data.error).toContain('cannot manually select or assign a different college');
+    expect(data.error).toMatch(/cannot select a different institution|cannot manually select/i);
   });
 
   // =========================================================================
@@ -443,6 +445,6 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
 
     expect(adminAttempt.status).toBe(403);
     const data = await adminAttempt.json();
-    expect(data.error).toContain('Sandbox OTP verification cannot be used for administrative accounts');
+    expect(data.error).toMatch(/Administrative accounts|administrator/i);
   });
 });

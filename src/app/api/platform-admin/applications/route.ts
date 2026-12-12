@@ -1,27 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
+import { PUBLIC_EMAIL_PROVIDERS } from '@/lib/college/resolve-college';
 import { z } from 'zod';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const domainRegex = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/i;
+
 const applicationSchema = z.object({
-  collegeName: z.string().min(3),
+  collegeName: z.string().trim().min(3),
   slug: z
     .string()
+    .trim()
+    .toLowerCase()
     .min(2)
     .regex(/^[a-z0-9-]+$/),
   institutionType: z.string().default('University'),
   website: z.string().url().optional().or(z.literal('')),
-  emailDomains: z.array(z.string().min(3)).min(1),
+  emailDomains: z.array(z.string().trim().min(3)).min(1),
   country: z.string().default('United States'),
-  state: z.string().min(2),
-  city: z.string().min(2),
+  state: z.string().trim().min(2),
+  city: z.string().trim().min(2),
   address: z.string().optional().nullable(),
   contactEmail: z.string().email().optional().or(z.literal('')),
   contactPhone: z.string().optional().nullable(),
   initialCampus: z.string().default('Main Campus'),
-  applicantName: z.string().min(2),
+  applicantName: z.string().trim().min(2),
   applicantEmail: z.string().email(),
-  applicantRole: z.string().min(2),
+  applicantRole: z.string().trim().min(2),
   notes: z.string().optional().nullable(),
 });
 
@@ -33,7 +41,7 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const status = searchParams.get('status');
 
-    const where: any = {};
+    const where: Record<string, unknown> = {};
     if (status && status !== 'ALL') {
       where.status = status;
     }
@@ -41,6 +49,7 @@ export async function GET(req: NextRequest) {
     const applications = await prisma.collegeApplication.findMany({
       where,
       orderBy: { createdAt: 'desc' },
+      take: 100,
     });
 
     return NextResponse.json({ success: true, applications });
@@ -51,16 +60,32 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const user = await requireAuth(req);
+    requirePlatformAdmin(user);
+
     const body = await req.json();
     const validated = applicationSchema.parse(body);
 
     const slug = validated.slug.trim().toLowerCase();
-    const emailDomains = validated.emailDomains.map((d) => d.trim().toLowerCase().replace(/^@/, ''));
+    const emailDomains = Array.from(
+      new Set(validated.emailDomains.map((d) => d.trim().toLowerCase().replace(/^@/, '')))
+    );
 
-    // Check if college or application slug already exists
+    for (const dom of emailDomains) {
+      if (!domainRegex.test(dom) || PUBLIC_EMAIL_PROVIDERS.has(dom)) {
+        return NextResponse.json(
+          { error: `Invalid or consumer email domain "${dom}". Only institutional domains are permitted.` },
+          { status: 400 }
+        );
+      }
+    }
+
     const existingCollege = await prisma.college.findUnique({ where: { slug } });
     if (existingCollege) {
-      return NextResponse.json({ error: `An institution with slug "${slug}" already exists.` }, { status: 409 });
+      return NextResponse.json(
+        { error: `An institution with slug "${slug}" already exists.` },
+        { status: 409 }
+      );
     }
 
     const application = await prisma.collegeApplication.create({
@@ -85,17 +110,25 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    await prisma.auditLog.create({
+      data: {
+        actorId: user.id,
+        action: 'CREATE_COLLEGE_APPLICATION',
+        resourceType: 'COLLEGE_APPLICATION',
+        resourceId: application.id,
+        metadata: JSON.stringify({ slug, emailDomains }),
+      },
+    });
+
     return NextResponse.json(
       {
-        message: 'College application submitted successfully. It will be reviewed by the platform administrator.',
+        success: true,
+        message: 'College application recorded successfully.',
         application,
       },
       { status: 201 }
     );
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: error.issues[0]?.message || 'Validation failed' }, { status: 400 });
-    }
-    return NextResponse.json({ error: 'Failed to submit college application' }, { status: 500 });
+    return errorResponse(error);
   }
 }

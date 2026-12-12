@@ -10,6 +10,8 @@
 
 # testing
 /coverage
+/playwright-report
+/test-results
 
 # next.js
 /.next/
@@ -21,26 +23,37 @@
 # misc
 .DS_Store
 *.pem
+*.key
 
 # debug
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# local env files
+# local env & credentials
 .env
-.env*.local
+.env.local
+.env.development.local
+.env.test.local
+.env.production
+.env.production.local
 k8s/**/secret.yaml
 k8s/**/secrets.yaml
-backups/*.sql
-backups/*.sql.gz
-backups/*.tar.gz
+k8s/overlays/campus/campus-worker-secret.yaml
+
+# local database dumps & backups
+backups/
+*.sql.gz
+*.dump
+
+# local & private uploads
+storage/
 public/uploads/**
 !public/uploads/.gitkeep
+public/items/**
 
 # vercel
 .vercel
 
 # typescript
 *.tsbuildinfo
-

@@ -9,8 +9,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 // ------------------------------------------------------------------------------
@@ -249,6 +250,7 @@ model CollegeMembership {
   collegeId          String
   studentIdentifier  String?          // Private student ID (never exposed publicly)
   verificationMethod String           @default("EMAIL_DOMAIN")
+  verificationNotes  String?
   status             MembershipStatus @default(VERIFIED)
   verifiedAt         DateTime?        @default(now())
   verifiedBy         String?          @default("SYSTEM")
@@ -336,16 +338,21 @@ model Item {
 
   @@index([collegeId])
   @@index([campusId])
+  @@index([reporterId])
   @@index([type])
   @@index([status])
   @@index([category])
   @@index([occurredAt])
   @@index([reportNumber])
+  @@index([collegeId, type, status, isArchived])
+  @@index([collegeId, createdAt])
 }
 
 model ItemImage {
   id          String   @id @default(cuid())
   itemId      String
+  collegeId   String?
+  uploaderId  String?
   objectKey   String
   url         String
   contentType String   @default("image/jpeg")
@@ -356,6 +363,8 @@ model ItemImage {
   item        Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
 
   @@index([itemId])
+  @@index([objectKey])
+  @@index([collegeId])
 }
 
 model PrivateItemEvidence {
@@ -424,6 +433,8 @@ model Claim {
   @@index([itemId])
   @@index([claimantId])
   @@index([status])
+  @@index([itemId, status])
+  @@index([claimantId, status])
 }
 
 model ClaimStatusHistory {
@@ -478,6 +489,7 @@ model HandoverChallenge {
 
 model Conversation {
   id           String                    @id @default(cuid())
+  collegeId    String?
   claimId      String?
   itemId       String?
   title        String?
@@ -489,14 +501,17 @@ model Conversation {
   participants ConversationParticipant[]
   messages     Message[]
 
+  @@index([collegeId])
   @@index([claimId])
   @@index([itemId])
+  @@index([updatedAt])
 }
 
 model ConversationParticipant {
   id             String       @id @default(cuid())
   conversationId String
   userId         String
+  isBlocked      Boolean      @default(false)
   joinedAt       DateTime     @default(now())
   lastReadAt     DateTime     @default(now())
 
@@ -521,6 +536,7 @@ model Message {
   @@index([conversationId])
   @@index([senderId])
   @@index([createdAt])
+  @@index([conversationId, createdAt])
 }
 
 model MessageReport {
@@ -558,6 +574,7 @@ model Notification {
 
   @@index([userId])
   @@index([isRead])
+  @@index([userId, isRead, createdAt])
 }
 
 model NotificationPreference {
@@ -620,6 +637,7 @@ model MatchingJob {
   @@index([reportId])
   @@index([leaseExpiresAt])
   @@index([createdAt])
+  @@index([status, leaseExpiresAt])
 }
 
 model CampusWorkerKey {
@@ -680,14 +698,16 @@ model Session {
 
   @@index([userId])
   @@index([sessionToken])
+  @@index([expiresAt])
 }
 
 model VerificationToken {
   id          String    @id @default(cuid())
   identifier  String    // email
+  purpose     String    @default("EMAIL_VERIFICATION") // REGISTRATION, LOGIN_OTP, EMAIL_VERIFICATION, COLLEGE_VERIFY
   collegeId   String?   // Bound college ID
   userId      String?   // Bound user ID
-  token       String    @unique // Hashed OTP verifier (SHA-256)
+  token       String    @unique // Keyed HMAC-SHA256 OTP verifier
   attempts    Int       @default(0) // Failed attempt counter
   maxAttempts Int       @default(5) // Limit brute force attempts
   expiresAt   DateTime
@@ -697,17 +717,43 @@ model VerificationToken {
   @@unique([identifier, token])
   @@index([identifier])
   @@index([identifier, collegeId])
+  @@index([identifier, purpose])
+  @@index([expiresAt])
 }
 
 model PasswordResetToken {
-  id         String   @id @default(cuid())
+  id         String    @id @default(cuid())
   email      String
-  token      String   @unique
+  token      String    @unique
   expiresAt  DateTime
-  createdAt  DateTime @default(now())
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
 
   @@index([email])
   @@index([token])
+  @@index([expiresAt])
+}
+
+model StoredFile {
+  id          String   @id @default(cuid())
+  objectKey   String   @unique
+  bucket      String
+  visibility  String   @default("PUBLIC") // PUBLIC or PRIVATE_EVIDENCE
+  contentType String
+  fileSize    Int      @default(0)
+  collegeId   String?
+  uploaderId  String
+  itemId      String?
+  claimId     String?
+  status      String   @default("UPLOADED") // PENDING_UPLOAD, UPLOADED, ATTACHED, DELETED
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([uploaderId])
+  @@index([collegeId])
+  @@index([itemId])
+  @@index([claimId])
+  @@index([status, createdAt])
 }
 
 model RateLimitBucket {

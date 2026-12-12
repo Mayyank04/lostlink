@@ -3,77 +3,70 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
-import { HelpCircle, ChevronDown, ChevronUp, ShieldCheck } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 
 export default function FAQPage() {
   const [openIdx, setOpenIdx] = useState<number | null>(0);
 
   const faqs = [
     {
-      q: 'How does LostLink evaluate matching without generative or paid AI APIs?',
-      a: 'LostLink strictly uses a transparent, explainable deterministic matching algorithm. Each potential lost and found pair is scored out of 100 points based on Category (25%), Name & Keyword Jaccard Similarity (25%), Primary/Secondary Color (15%), Brand (10%), Campus Building Proximity (15%), and Timeline Plausibility (10%). Scores are fully broken down and auditable by students and campus administrators.',
+      q: 'How does LostLink match lost and found reports without paid AI APIs?',
+      a: 'LostLink runs a deterministic 100-point scoring engine inside your institution. Candidate pairs are scored across category (25%), title and keyword overlap (25%), color (15%), campus building proximity (15%), brand (10%), and time window (10%). Every score breakdown is explainable and never uses external generative AI services.',
     },
     {
-      q: 'How does zero-knowledge proof verification prevent false ownership claims?',
-      a: 'When an owner reports a lost item, they record private clues (e.g. unique scratches, device lockscreen wallpapers, internal pocket contents, serial snippets). These private clues are never visible on the public listing. When someone files a claim, they must provide these answers independently. The finder or campus custodian checks the physical item against those answers.',
+      q: 'How does private ownership proof protect against false claims?',
+      a: 'Sensitive details—such as serial number endings, lock-screen notes, engravings, or uploaded purchase receipts—are stored in encrypted escrow and excluded from public listings and match summaries. Claimants must supply those identifying traits independently before the finder or campus staff approves release.',
     },
     {
-      q: 'What is the 6-digit handover exchange code?',
-      a: 'Once an ownership claim is verified and scheduled for pickup, the system issues a secure 6-digit exchange code to the claimant. During in-person handover at the campus lost & found desk, the claimant presents this code to the custodian, who inputs it to complete the legal chain of custody.',
+      q: 'How does the 6-digit handover verification code work?',
+      a: 'Once a claim is approved, the verified claimant generates a single-use, time-limited 6-digit code. During physical pickup at a campus security desk, the claimant inspects their item and provides that code to the finder or desk officer to finalize custody and mark the report returned.',
     },
     {
-      q: 'Can a finder keep the item at the campus lost-and-found desk?',
-      a: 'Yes. In fact, campus safety strongly recommends handing found belongings to official university circulation desks (such as Alan Turing Library or the Student Union desk). Finders can check "Deposited with Official Campus Office" to notify everyone of safe custody.',
+      q: 'Can students from another college view my reports?',
+      a: 'No. LostLink enforces strict server-side multi-college tenant isolation. Verified students can only view and claim reports belonging to their own approved institution.',
     },
     {
-      q: 'Is multi-campus searching supported across different universities?',
-      a: 'Yes! LostLink supports multi-institution scoping. Students can switch campuses or search cross-campus federated listings to discover belongings lost on commuter shuttles or inter-university athletics events.',
+      q: 'What if my college does not issue student email addresses?',
+      a: 'On the Registration page, select "No College Email?" to choose your participating institution and submit your official Student ID. Your college administrator reviews and approves your membership before campus access is enabled.',
     },
     {
-      q: 'Can I approve my own claim if I report an item found?',
-      a: 'No. The platform enforces anti-self-approval security logic. A user who logged a found report cannot approve their own claim or submit claims to themselves.',
+      q: 'Can a finder approve their own claim or self-confirm a handover?',
+      a: 'No. The platform prevents self-claims, prevents claimants from approving their own claims, and requires the finder or an authorized campus administrator to verify the claimant’s single-use handover code.',
     },
   ];
 
   return (
     <div className="container mx-auto px-4 sm:px-6 py-12 max-w-3xl space-y-8">
-      <div className="space-y-2 text-center">
-        <span className="text-xs font-bold uppercase tracking-wider text-brandTeal-700 dark:text-brandTeal-400">
-          Knowledge Base & FAQ
-        </span>
-        <h1 className="text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+      <div className="space-y-2">
+        <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
           Frequently Asked Questions
         </h1>
-        <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
-          Comprehensive answers to common questions about matching rules, security escrow, and custody policies.
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Answers about institutional verification, deterministic matching, ownership escrow, and handovers.
         </p>
       </div>
 
-      <div className="space-y-3">
+      <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
         {faqs.map((faq, idx) => {
           const isOpen = openIdx === idx;
           return (
-            <div
-              key={idx}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-subtle transition-all"
-            >
+            <div key={idx} className="bg-transparent">
               <button
+                type="button"
+                aria-expanded={isOpen}
                 onClick={() => setOpenIdx(isOpen ? null : idx)}
-                className="w-full p-5 text-left flex items-center justify-between gap-4 text-xs font-bold text-slate-900 dark:text-white"
+                className="w-full py-4 text-left flex items-center justify-between gap-4 text-sm font-semibold text-slate-900 dark:text-white hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors"
               >
-                <span className="flex items-center gap-2">
-                  <HelpCircle className="w-4 h-4 text-brandTeal-600 shrink-0" />
-                  {faq.q}
-                </span>
+                <span>{faq.q}</span>
                 {isOpen ? (
-                  <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+                  <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
                 ) : (
-                  <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                  <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
                 )}
               </button>
 
               {isOpen && (
-                <div className="px-5 pb-5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed border-t border-slate-100 dark:border-slate-800/80 pt-3">
+                <div className="pb-4 text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-[68ch]">
                   {faq.a}
                 </div>
               )}
@@ -82,18 +75,21 @@ export default function FAQPage() {
         })}
       </div>
 
-      <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center space-y-3">
-        <h3 className="text-sm font-bold text-slate-900 dark:text-white">Still have questions?</h3>
-        <p className="text-xs text-slate-500 max-w-sm mx-auto">
-          Our campus lost & found support team is available during weekday desk hours.
-        </p>
-        <Link href="/contact">
-          <Button size="sm" variant="primary" className="text-xs">
-            Contact Support Office
+      <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+            Still have questions?
+          </h2>
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            Reach out to campus support or submit an institutional onboarding request.
+          </p>
+        </div>
+        <Link href="/contact" className="shrink-0">
+          <Button type="button" size="sm" variant="primary" className="text-xs">
+            Contact Support
           </Button>
         </Link>
       </div>
     </div>
   );
 }
-

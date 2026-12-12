@@ -1,37 +1,32 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
-import { UserRole } from '@prisma/client';
+import {
+  requireAuth,
+  resolveAuthorizedAdminCollegeId,
+  errorResponse,
+} from '@/lib/auth/tenant';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
   try {
     const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
-    const collegeId = searchParams.get('collegeId') || user.memberships[0]?.collegeId;
-
-    const isPlatformAdmin = user.role === UserRole.PLATFORM_ADMIN;
-    const isCollegeAdmin = user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR;
-
-    if (!isPlatformAdmin && !isCollegeAdmin) {
-      return NextResponse.json(
-        { error: 'Administrative privileges required' },
-        { status: 403 }
-      );
-    }
+    const requestedCollegeId = searchParams.get('collegeId');
+    const collegeId = resolveAuthorizedAdminCollegeId(user, requestedCollegeId);
 
     const items = await prisma.item.findMany({
       where: {
-        ...(collegeId && collegeId !== 'all' ? { collegeId } : {}),
+        ...(collegeId ? { collegeId } : {}),
       },
       include: {
         reporter: { select: { id: true, name: true, email: true } },
         college: { select: { id: true, name: true } },
         campus: { select: { id: true, name: true } },
-        images: true,
-        claims: true,
-        privateEvidence: true,
+        images: { where: { visibility: 'PUBLIC' }, take: 3 },
+        _count: { select: { claims: true } },
+        privateEvidence: { select: { id: true } },
       },
       orderBy: { createdAt: 'desc' },
       take: 100,
@@ -58,7 +53,7 @@ export async function GET(req: Request) {
         reporterName: item.reporter.name,
         reporterEmail: item.reporter.email,
         images: item.images.map((img) => img.url),
-        claimsCount: item.claims.length,
+        claimsCount: item._count.claims,
         hasEvidence: Boolean(item.privateEvidence),
         createdAt: item.createdAt.toISOString(),
       })),

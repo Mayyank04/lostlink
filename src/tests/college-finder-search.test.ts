@@ -320,7 +320,7 @@ describe('Advanced College Finder & Selection System (Phase L Test Suite)', () =
       }),
     });
 
-    const patchRes = await reviewApplicationRoute(patchReq, { params: { id: targetAppId } });
+    const patchRes = await reviewApplicationRoute(patchReq, { params: Promise.resolve({ id: targetAppId }) });
     expect(patchRes.status).toBe(200);
     const patchData = await patchRes.json();
     expect(patchData.college).toBeDefined();

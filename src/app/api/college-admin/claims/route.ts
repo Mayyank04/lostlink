@@ -1,23 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, requireCollegeAdmin, errorResponse, AuthError } from '@/lib/auth/tenant';
-import { ClaimStatus, MembershipStatus } from '@prisma/client';
+import {
+  requireAuth,
+  resolveAuthorizedAdminCollegeId,
+  errorResponse,
+  AuthError,
+} from '@/lib/auth/tenant';
+import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
+import { ClaimStatus } from '@prisma/client';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
     const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
 
-    let collegeId = searchParams.get('collegeId');
-    if (user.role !== 'PLATFORM_ADMIN' || !collegeId) {
-      const membership = user.memberships.find((m) => m.status === MembershipStatus.VERIFIED) || user.memberships[0];
-      if (!membership) {
-        throw new AuthError('No college association found for this administrator', 403);
-      }
-      collegeId = membership.collegeId;
+    let collegeId = resolveAuthorizedAdminCollegeId(user, searchParams.get('collegeId'));
+    if (!collegeId) {
+      const firstCollege = await prisma.college.findFirst({
+        where: { isArchived: false },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      });
+      if (!firstCollege) throw new AuthError('No college found', 404);
+      collegeId = firstCollege.id;
     }
-
-    requireCollegeAdmin(user, collegeId);
 
     const statusParam = searchParams.get('status') as ClaimStatus | null;
     const search = searchParams.get('search')?.trim();
@@ -25,7 +34,7 @@ export async function GET(req: NextRequest) {
     const limit = Math.min(50, Math.max(1, parseInt(searchParams.get('limit') || '20', 10)));
     const skip = (page - 1) * limit;
 
-    const where: any = {
+    const where: Record<string, unknown> = {
       item: { collegeId },
     };
 
@@ -70,14 +79,9 @@ export async function GET(req: NextRequest) {
     ]);
 
     const formatted = claims.map((c) => {
-      let evidence = null;
-      try {
-        if (c.privateEvidenceReference) {
-          evidence = JSON.parse(c.privateEvidenceReference);
-        }
-      } catch {
-        evidence = { raw: c.privateEvidenceReference };
-      }
+      const evidence = c.privateEvidenceReference
+        ? decryptEvidence(c.privateEvidenceReference)
+        : null;
 
       return {
         id: c.id,
@@ -123,4 +127,3 @@ export async function GET(req: NextRequest) {
     return errorResponse(error);
   }
 }
-

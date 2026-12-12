@@ -1,27 +1,23 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
-import { ItemReportType, ItemStatus, MembershipStatus, UserRole } from '@prisma/client';
+import {
+  requireAuth,
+  resolveAuthorizedAdminCollegeId,
+  errorResponse,
+} from '@/lib/auth/tenant';
+import { ItemReportType, ItemStatus, MembershipStatus } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
   try {
     const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
-    const collegeId = searchParams.get('collegeId') || user.memberships[0]?.collegeId;
+    const requestedCollegeId = searchParams.get('collegeId');
+    const collegeId = resolveAuthorizedAdminCollegeId(user, requestedCollegeId);
 
-    const isPlatformAdmin = user.role === UserRole.PLATFORM_ADMIN;
-    const isCollegeAdmin = user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR;
-
-    if (!isPlatformAdmin && !isCollegeAdmin) {
-      return NextResponse.json(
-        { error: 'Administrative privileges required' },
-        { status: 403 }
-      );
-    }
-
-    const whereCollege = collegeId && collegeId !== 'all' ? { collegeId } : {};
+    const whereCollege = collegeId ? { collegeId } : {};
 
     const [
       lostCount,
@@ -32,18 +28,18 @@ export async function GET(req: Request) {
       matchesCount,
     ] = await Promise.all([
       prisma.item.count({
-        where: { ...whereCollege, type: ItemReportType.LOST },
+        where: { ...whereCollege, type: ItemReportType.LOST, isArchived: false },
       }),
       prisma.item.count({
-        where: { ...whereCollege, type: ItemReportType.FOUND },
+        where: { ...whereCollege, type: ItemReportType.FOUND, isArchived: false },
       }),
       prisma.item.count({
-        where: { ...whereCollege, status: ItemStatus.RETURNED },
+        where: { ...whereCollege, status: ItemStatus.RETURNED, isArchived: false },
       }),
       prisma.claim.count({
         where: {
           status: 'PENDING',
-          ...(collegeId && collegeId !== 'all' ? { item: { collegeId } } : {}),
+          ...(collegeId ? { item: { collegeId } } : {}),
         },
       }),
       prisma.collegeMembership.count({
@@ -52,7 +48,7 @@ export async function GET(req: Request) {
       prisma.match.count({
         where: {
           status: { not: 'DISMISSED' },
-          ...(collegeId && collegeId !== 'all' ? { lostItem: { collegeId } } : {}),
+          ...(collegeId ? { lostItem: { collegeId } } : {}),
         },
       }),
     ]);

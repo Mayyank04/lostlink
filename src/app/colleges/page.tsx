@@ -216,17 +216,13 @@ function CollegesPageContent() {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 py-8 px-4 sm:px-6">
       <div className="container mx-auto max-w-7xl space-y-6">
-        {/* Top Header Banner */}
-        <div className="text-center space-y-2 py-4">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-brandTeal-100 dark:bg-brandTeal-950 text-brandTeal-800 dark:text-brandTeal-300 border border-brandTeal-300 dark:border-brandTeal-800 shadow-xs mb-2">
-            <Building2 className="w-3.5 h-3.5" />
-            Global University Federation
-          </div>
-          <h1 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-white tracking-tight">
+        {/* Top Header */}
+        <div className="space-y-2 py-2">
+          <h1 className="font-display text-3xl sm:text-4xl font-bold text-slate-900 dark:text-white tracking-tight">
             Find Your College
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 max-w-xl mx-auto">
-            Search thousands of institutions and connect with your campus community.
+          <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
+            Search participating colleges and universities or submit a request to onboard your campus security desk.
           </p>
         </div>
 

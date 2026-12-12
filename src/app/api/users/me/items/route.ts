@@ -1,61 +1,58 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
-import { ItemReportType } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
   try {
     const user = await requireAuth(req);
+    const { searchParams } = new URL(req.url);
+    const rawLimit = parseInt(searchParams.get('limit') || '50', 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 50;
 
     const items = await prisma.item.findMany({
-      where: { reporterId: user.id },
+      where: {
+        reporterId: user.id,
+        isArchived: false,
+      },
       include: {
-        college: { select: { id: true, name: true } },
+        college: { select: { id: true, name: true, slug: true } },
         campus: { select: { id: true, name: true } },
-        images: true,
-        privateEvidence: true,
-        claims: {
-          include: {
-            claimant: { select: { id: true, name: true } },
-          },
-        },
+        images: { where: { visibility: 'PUBLIC' }, take: 3, select: { url: true } },
         _count: {
-          select: {
-            claims: true,
-            lostMatches: true,
-            foundMatches: true,
-          },
+          select: { claims: true, lostMatches: true, foundMatches: true },
         },
       },
       orderBy: { createdAt: 'desc' },
+      take: limit,
     });
 
-    const formatted = items.map((item) => ({
-      id: item.id,
-      reportNumber: item.reportNumber,
-      type: item.type,
-      title: item.name,
-      category: item.category,
-      brand: item.brand,
-      color: item.color,
-      description: item.description,
-      status: item.status,
-      dateIncident: item.occurredAt.toISOString(),
-      locationDescription: item.locationBuilding,
-      collegeId: item.collegeId,
-      collegeName: item.college.name,
-      campusName: item.campus?.name || null,
-      primaryImage: item.images[0]?.url || null,
-      images: item.images.map((img) => img.url),
-      hasPrivateEvidence: Boolean(item.privateEvidence),
-      claimsCount: item._count.claims,
-      matchesCount: item.type === ItemReportType.LOST ? item._count.lostMatches : item._count.foundMatches,
-      createdAt: item.createdAt.toISOString(),
-    }));
-
-    return NextResponse.json({ items: formatted });
+    return NextResponse.json({
+      items: items.map((item) => ({
+        id: item.id,
+        reportNumber: item.reportNumber,
+        type: item.type,
+        title: item.name,
+        category: item.category,
+        brand: item.brand,
+        color: item.color,
+        description: item.description,
+        dateIncident: item.occurredAt.toISOString(),
+        locationDescription: item.locationBuilding,
+        status: item.status,
+        collegeId: item.collegeId,
+        collegeName: item.college.name,
+        campusId: item.campusId,
+        campusName: item.campus?.name || null,
+        primaryImage: item.images[0]?.url || null,
+        images: item.images.map((img) => img.url),
+        claimsCount: item._count.claims,
+        matchesCount: item._count.lostMatches + item._count.foundMatches,
+        createdAt: item.createdAt.toISOString(),
+      })),
+    });
   } catch (error) {
     return errorResponse(error);
   }

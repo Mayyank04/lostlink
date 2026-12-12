@@ -20,6 +20,7 @@ import { PATCH as patchStudentMembershipHandler } from '../app/api/college-admin
 import {
   createEmailVerificationOTP,
   verifyEmailVerificationOTP,
+  computeOtpVerifier,
 } from '../lib/auth/emailVerification';
 import {
   requirePlatformAdmin,
@@ -287,10 +288,17 @@ describe('LostLink 2.0 Master Security & Functionality Repair Test Suite', () =>
       expect(tokenRecord).not.toBeNull();
       expect(tokenRecord?.attempts).toBe(0);
       expect(tokenRecord?.consumedAt).toBeNull();
-      // Token must be stored as SHA-256 hash, not raw plaintext
+      // Token must be stored as keyed HMAC-SHA256 verifier, never raw plaintext or unsalted SHA-256
       expect(tokenRecord?.token).not.toBe(rawOtp);
-      const expectedHash = crypto.createHash('sha256').update(rawOtp).digest('hex');
-      expect(tokenRecord?.token).toBe(expectedHash);
+      const unsaltedHash = crypto.createHash('sha256').update(rawOtp).digest('hex');
+      expect(tokenRecord?.token).not.toBe(unsaltedHash);
+      const expectedHmac = computeOtpVerifier({
+        otp: rawOtp,
+        email,
+        collegeId: collegeA.id,
+        purpose: 'EMAIL_VERIFICATION',
+      });
+      expect(tokenRecord?.token).toBe(expectedHmac);
     });
 
     it('rejects OTP verification when collegeId does not match the token college binding', async () => {
@@ -631,6 +639,7 @@ describe('LostLink 2.0 Master Security & Functionality Repair Test Suite', () =>
     });
 
     it('editing email domains in PATCH invalidates verification status to UNDER_REVIEW', async () => {
+      const patchSuffix = Date.now().toString(36);
       const req = new Request(
         `http://localhost:3000/api/platform-admin/colleges/${createdCollegeId}`,
         {
@@ -640,7 +649,7 @@ describe('LostLink 2.0 Master Security & Functionality Repair Test Suite', () =>
             Authorization: `Bearer ${platformAdminSessionToken}`,
           },
           body: JSON.stringify({
-            emailDomains: ['stjude.edu', 'polytechnic.stjude.edu'],
+            emailDomains: [`stjude-${patchSuffix}.edu`, `polytechnic.stjude-${patchSuffix}.edu`],
           }),
         }
       );
@@ -950,6 +959,8 @@ describe('LostLink 2.0 Master Security & Functionality Repair Test Suite', () =>
               logoUrl: null,
               city: collegeA.city,
               state: collegeA.state,
+              status: CollegeStatus.ACTIVE,
+              isArchived: false,
             },
           },
         ],
@@ -995,6 +1006,8 @@ describe('LostLink 2.0 Master Security & Functionality Repair Test Suite', () =>
               logoUrl: null,
               city: collegeA.city,
               state: collegeA.state,
+              status: CollegeStatus.ACTIVE,
+              isArchived: false,
             },
           },
         ],

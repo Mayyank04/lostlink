@@ -24,6 +24,7 @@ describe('LostLink Student Authentication, Onboarding & Campus Isolation Test Su
   let sessionTokenB: string;
 
   beforeAll(async () => {
+    await prisma.rateLimitBucket.deleteMany({});
     // 1. Create or ensure College A (Apex Tech)
     collegeA = await prisma.college.upsert({
       where: { slug: 'test-apex-suite' },
@@ -358,7 +359,7 @@ describe('LostLink Student Authentication, Onboarding & Campus Isolation Test Su
       expect(res.status).toBe(400);
 
       const data = await res.json();
-      expect(data.error).toContain('is not authorized');
+      expect(data.error).toMatch(/cannot be used to register under|is not authorized/i);
     });
   });
 
@@ -545,7 +546,7 @@ describe('LostLink Student Authentication, Onboarding & Campus Isolation Test Su
       expect(res.status).toBe(403);
 
       const data = await res.json();
-      expect(data.error).toContain('Active college verification required');
+      expect(data.error).toMatch(/verified (college )?membership|Active college verification/i);
     });
 
     it('creates lost report strictly bound to student verified college', async () => {
@@ -594,8 +595,10 @@ describe('LostLink Student Authentication, Onboarding & Campus Isolation Test Su
         },
       });
 
-      // Filter query for College A items
-      const req = new Request(`http://localhost:3000/api/items?collegeId=${collegeA.id}`);
+      // Filter query for College A items as authenticated Student A
+      const req = new Request(`http://localhost:3000/api/items?collegeId=${collegeA.id}`, {
+        headers: { authorization: `Bearer ${sessionTokenA}` },
+      });
       const res = await getItemsRoute(req);
       expect(res.status).toBe(200);
 

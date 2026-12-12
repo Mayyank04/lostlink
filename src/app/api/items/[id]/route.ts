@@ -1,61 +1,66 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { getCurrentUser } from '@/lib/auth/session';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import {
+  requireAuth,
+  requireCollegeMembership,
+  isCollegeAdminFor,
+  errorResponse,
+} from '@/lib/auth/tenant';
 import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
-import { ItemStatus, UserRole } from '@prisma/client';
+import { ItemStatus } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const updateItemSchema = z.object({
-  title: z.string().min(2).optional(),
-  description: z.string().min(5).optional(),
+  title: z.string().trim().min(2).max(160).optional(),
+  description: z.string().trim().min(5).max(2000).optional(),
   status: z.enum(['OPEN', 'CLAIM_PENDING', 'RETURNED', 'CLOSED']).optional(),
-  locationDescription: z.string().optional(),
+  locationDescription: z.string().trim().min(2).max(200).optional(),
 });
 
 export async function GET(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = params;
-    const currentUser = await getCurrentUser(req);
+    const user = await requireAuth(req);
+    const { id } = await params;
 
     const item = await prisma.item.findUnique({
       where: { id },
       include: {
         college: { select: { id: true, name: true, slug: true } },
-        campus: { select: { id: true, name: true, code: true } },
-        location: true,
+        campus: { select: { id: true, name: true, code: true, lostFoundDeskRoom: true } },
+        location: { select: { id: true, name: true, building: true, floorLabel: true } },
         reporter: { select: { id: true, name: true, email: true } },
-        images: true,
+        images: {
+          where: { visibility: 'PUBLIC' },
+          select: { id: true, url: true, objectKey: true, visibility: true },
+        },
         privateEvidence: true,
         claims: {
           include: {
             claimant: { select: { id: true, name: true, email: true } },
           },
+          orderBy: { createdAt: 'desc' },
         },
       },
     });
 
-    if (!item) {
+    if (!item || (item.isArchived && !isCollegeAdminFor(user, item.collegeId))) {
       return NextResponse.json({ error: 'Item not found' }, { status: 404 });
     }
 
-    const isOwner = currentUser?.id === item.reporterId;
-    const isAdmin =
-      currentUser?.role === UserRole.PLATFORM_ADMIN ||
-      currentUser?.memberships.some(
-        (m) =>
-          m.collegeId === item.collegeId &&
-          (currentUser.role === UserRole.COLLEGE_ADMIN || currentUser.role === UserRole.COLLEGE_MODERATOR)
-      );
+    // STRICT TENANT ISOLATION: Caller must belong to item.collegeId (or be Platform Admin)
+    requireCollegeMembership(user, item.collegeId);
 
+    const isOwner = user.id === item.reporterId;
+    const isAdmin = isCollegeAdminFor(user, item.collegeId);
     const canViewEvidence = isOwner || isAdmin;
 
-    let parsedEvidence: any = null;
+    let parsedEvidence: unknown = null;
     if (canViewEvidence && item.privateEvidence) {
       parsedEvidence = decryptEvidence(item.privateEvidence.encryptedEvidence);
     }
@@ -78,9 +83,10 @@ export async function GET(
         collegeName: item.college.name,
         campusId: item.campusId,
         campusName: item.campus?.name || null,
+        custodyDesk: item.campus?.lostFoundDeskRoom || null,
         reporterId: item.reporterId,
         reporterName: item.reporter.name,
-        reporterEmail: canViewEvidence ? item.reporter.email : null,
+        reporterEmail: isAdmin ? item.reporter.email : null,
         primaryImage: item.images[0]?.url || null,
         images: item.images.map((img) => img.url),
         privateEvidence: parsedEvidence,
@@ -90,7 +96,7 @@ export async function GET(
               referenceNumber: c.referenceNumber,
               claimantId: c.claimantId,
               claimantName: c.claimant.name,
-              claimantEmail: c.claimant.email,
+              claimantEmail: isAdmin ? c.claimant.email : null,
               status: c.status,
               verificationNotes: c.additionalProofNotes,
               createdAt: c.createdAt.toISOString(),
@@ -100,35 +106,25 @@ export async function GET(
       },
     });
   } catch (error) {
-    console.error('Error retrieving item:', error);
-    return NextResponse.json({ error: 'Failed to retrieve item' }, { status: 500 });
+    return errorResponse(error);
   }
 }
 
 export async function PATCH(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
-    const { id } = params;
+    const { id } = await params;
 
-    const existing = await prisma.item.findUnique({
-      where: { id },
-    });
-
-    if (!existing) {
+    const existing = await prisma.item.findUnique({ where: { id } });
+    if (!existing || existing.isArchived) {
       return NextResponse.json({ error: 'Item not found' }, { status: 404 });
     }
 
     const isOwner = user.id === existing.reporterId;
-    const isAdmin =
-      user.role === UserRole.PLATFORM_ADMIN ||
-      user.memberships.some(
-        (m) =>
-          m.collegeId === existing.collegeId &&
-          (user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR)
-      );
+    const isAdmin = isCollegeAdminFor(user, existing.collegeId);
 
     if (!isOwner && !isAdmin) {
       return NextResponse.json(
@@ -137,7 +133,7 @@ export async function PATCH(
       );
     }
 
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const result = updateItemSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -146,24 +142,28 @@ export async function PATCH(
       );
     }
 
-    const updateData: any = {};
+    const updateData: Record<string, unknown> = {};
     if (result.data.title) updateData.name = result.data.title;
     if (result.data.description) updateData.description = result.data.description;
     if (result.data.locationDescription) updateData.locationBuilding = result.data.locationDescription;
 
-    // Strict State Machine: Disallow bypassing claim approval and verified handover
     if (result.data.status) {
-      if (result.data.status === ItemStatus.RETURNED) {
-        if (!isAdmin) {
+      if (!isAdmin) {
+        if (existing.status === ItemStatus.RETURNED || existing.status === ItemStatus.CLAIM_PENDING) {
           return NextResponse.json(
-            { error: 'Directly marking an item as RETURNED is not permitted. Items can only be marked returned through verified handover confirmation or administrative review.' },
+            {
+              error:
+                'Cannot change status while an active claim is pending or after the item has been returned.',
+            },
             { status: 403 }
           );
         }
-      } else if (result.data.status === ItemStatus.CLAIM_PENDING) {
-        if (!isAdmin) {
+        if (result.data.status === ItemStatus.RETURNED || result.data.status === ItemStatus.CLAIM_PENDING) {
           return NextResponse.json(
-            { error: 'Item status cannot be manually set to CLAIM_PENDING. This transition is managed by the ownership verification workflow.' },
+            {
+              error:
+                'Directly setting RETURNED or CLAIM_PENDING is not permitted. Use the verified claim and handover workflow.',
+            },
             { status: 403 }
           );
         }
@@ -184,7 +184,7 @@ export async function PATCH(
           action: 'ITEM_UPDATED',
           resourceType: 'ITEM',
           resourceId: id,
-          metadata: JSON.stringify({ updates: updateData, updatedByRole: user.role }),
+          metadata: JSON.stringify({ updatedFields: Object.keys(updateData), updatedByRole: user.role }),
         },
       });
 
@@ -193,7 +193,14 @@ export async function PATCH(
 
     return NextResponse.json({
       message: 'Item updated successfully',
-      item: updated,
+      item: {
+        id: updated.id,
+        reportNumber: updated.reportNumber,
+        title: updated.name,
+        description: updated.description,
+        locationDescription: updated.locationBuilding,
+        status: updated.status,
+      },
     });
   } catch (error) {
     return errorResponse(error);
@@ -202,37 +209,38 @@ export async function PATCH(
 
 export async function DELETE(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
-    const { id } = params;
+    const { id } = await params;
 
     const existing = await prisma.item.findUnique({ where: { id } });
-    if (!existing) {
+    if (!existing || existing.isArchived) {
       return NextResponse.json({ error: 'Item not found' }, { status: 404 });
     }
 
     const isOwner = user.id === existing.reporterId;
-    const isAdmin =
-      user.role === UserRole.PLATFORM_ADMIN ||
-      user.memberships.some(
-        (m) =>
-          m.collegeId === existing.collegeId &&
-          (user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR)
-      );
+    const isAdmin = isCollegeAdminFor(user, existing.collegeId);
 
     if (!isOwner && !isAdmin) {
       return NextResponse.json(
-        { error: 'You do not have permission to delete this report' },
+        { error: 'You do not have permission to close this report' },
         { status: 403 }
+      );
+    }
+
+    if (!isAdmin && existing.status === ItemStatus.RETURNED) {
+      return NextResponse.json(
+        { error: 'Returned reports cannot be closed by students.' },
+        { status: 400 }
       );
     }
 
     await prisma.$transaction([
       prisma.item.update({
         where: { id },
-        data: { status: ItemStatus.CLOSED },
+        data: { status: ItemStatus.CLOSED, isArchived: true },
       }),
       prisma.auditLog.create({
         data: {

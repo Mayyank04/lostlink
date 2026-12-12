@@ -1,5 +1,7 @@
 import crypto from 'crypto';
 import { prisma } from '@/lib/db';
+import { getClientIp } from '@/lib/auth/rateLimit';
+import { CollegeStatus } from '@prisma/client';
 
 export interface AuthorizedCampusWorker {
   id: string;
@@ -9,31 +11,24 @@ export interface AuthorizedCampusWorker {
   status: string;
 }
 
-/**
- * Computes deterministic SHA-256 hash for secure storage of API keys
- */
 export function hashApiKey(key: string): string {
   return crypto.createHash('sha256').update(key.trim()).digest('hex');
 }
 
-/**
- * Generates a cryptographically strong campus worker API key
- */
 export function generateCampusApiKey(): { key: string; hash: string; prefix: string } {
   const rawEntropy = crypto.randomBytes(24).toString('hex');
   const key = `ll_camp_live_${rawEntropy}`;
   const hash = hashApiKey(key);
-  const prefix = key.substring(0, 18); // e.g. "ll_camp_live_a1b2c3"
+  const prefix = key.substring(0, 18);
   return { key, hash, prefix };
 }
 
-/**
- * Validates incoming campus worker HTTP request against registered keys
- */
 export async function validateCampusWorkerRequest(
   request: Request
-): Promise<{ authorized: true; worker: AuthorizedCampusWorker } | { authorized: false; error: string; status: number }> {
-  // Extract API key from Authorization header or X-Campus-Worker-Key header
+): Promise<
+  | { authorized: true; worker: AuthorizedCampusWorker }
+  | { authorized: false; error: string; status: number }
+> {
   let rawKey: string | null = null;
   const authHeader = request.headers.get('authorization');
   const customHeader = request.headers.get('x-campus-worker-key');
@@ -47,14 +42,13 @@ export async function validateCampusWorkerRequest(
   if (!rawKey) {
     return {
       authorized: false,
-      error: 'Missing campus worker credentials (Authorization: Bearer <key> or X-Campus-Worker-Key)',
+      error: 'Missing campus worker credentials.',
       status: 401,
     };
   }
 
   const computedHash = hashApiKey(rawKey);
 
-  // Lookup active worker key in database
   const workerKeyRecord = await prisma.campusWorkerKey.findFirst({
     where: {
       apiKeyHash: computedHash,
@@ -62,7 +56,7 @@ export async function validateCampusWorkerRequest(
     },
     include: {
       college: {
-        select: { id: true, name: true, status: true },
+        select: { id: true, name: true, status: true, isArchived: true },
       },
     },
   });
@@ -70,18 +64,26 @@ export async function validateCampusWorkerRequest(
   if (!workerKeyRecord) {
     return {
       authorized: false,
-      error: 'Invalid or revoked campus worker credentials',
+      error: 'Invalid or revoked campus worker credentials.',
       status: 403,
     };
   }
 
-  // Update heartbeat and IP address asynchronously
-  const clientIp =
-    request.headers.get('x-forwarded-for')?.split(',')[0].trim() ||
-    request.headers.get('x-real-ip') ||
-    '127.0.0.1';
+  if (
+    workerKeyRecord.college &&
+    (workerKeyRecord.college.status !== CollegeStatus.ACTIVE || workerKeyRecord.college.isArchived)
+  ) {
+    return {
+      authorized: false,
+      error: 'Associated college is inactive or suspended.',
+      status: 403,
+    };
+  }
 
-  prisma.campusWorkerKey
+  const clientIp = getClientIp(request);
+
+  // Awaited update so serverless functions do not terminate mid-query
+  await prisma.campusWorkerKey
     .update({
       where: { id: workerKeyRecord.id },
       data: {
@@ -89,7 +91,7 @@ export async function validateCampusWorkerRequest(
         lastIpAddress: clientIp,
       },
     })
-    .catch((err) => console.error('[HybridAuth] Failed to update heartbeat:', err));
+    .catch(() => {});
 
   return {
     authorized: true,
@@ -102,4 +104,3 @@ export async function validateCampusWorkerRequest(
     },
   };
 }
-

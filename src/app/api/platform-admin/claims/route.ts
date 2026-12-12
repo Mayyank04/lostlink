@@ -4,6 +4,9 @@ import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/ten
 import { ClaimStatus, ItemStatus } from '@prisma/client';
 import { z } from 'zod';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
 const updateClaimSchema = z.object({
   id: z.string(),
   action: z.enum(['APPROVE', 'REJECT', 'REQUEST_EVIDENCE', 'ESCALATE']),
@@ -164,6 +167,7 @@ export async function PATCH(req: NextRequest) {
     });
 
     return NextResponse.json({
+      success: true,
       message: `Claim ${claim.referenceNumber} updated to ${updated.status}`,
       claim: updated,
     });

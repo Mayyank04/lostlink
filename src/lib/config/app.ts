@@ -1,9 +1,7 @@
 export const appConfig = {
-  name: 'LostLink 2.0',
-  description: 'Secure Multi-University Campus Lost & Found Platform',
+  name: 'LostLink',
+  description: 'Multi-college lost and found platform with verified campus handovers',
   version: '2.0.0',
-  academicProject: 'Cloud Computing Module IV PBL Project',
-  defaultCollegeId: 'col_apex',
   defaultPageLimit: 20,
   maxPageLimit: 50,
   handoverCodeExpiryHours: 72,

@@ -1,22 +1,53 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { getCurrentUser } from '@/lib/auth/session';
-import { ItemReportType, ItemStatus, ClaimStatus } from '@prisma/client';
+import {
+  requireAuth,
+  getVerifiedCollegeIds,
+  errorResponse,
+} from '@/lib/auth/tenant';
+import { ItemReportType, ItemStatus, ClaimStatus, UserRole } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
   try {
+    const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
-    const user = await getCurrentUser(req);
     const requestedCollegeId = searchParams.get('collegeId');
 
-    const collegeId =
-      requestedCollegeId ||
-      user?.memberships[0]?.collegeId ||
-      undefined;
+    let scopedCollegeId: string | undefined;
 
-    const baseWhere: any = collegeId ? { collegeId } : {};
+    if (user.role === UserRole.PLATFORM_ADMIN) {
+      if (requestedCollegeId && requestedCollegeId !== 'all') {
+        scopedCollegeId = requestedCollegeId;
+      }
+    } else {
+      const verifiedColleges = getVerifiedCollegeIds(user);
+      if (verifiedColleges.length === 0) {
+        return NextResponse.json(
+          { error: 'Active verified college membership is required.' },
+          { status: 403 }
+        );
+      }
+
+      if (requestedCollegeId && requestedCollegeId !== 'all') {
+        if (!verifiedColleges.includes(requestedCollegeId)) {
+          return NextResponse.json(
+            { error: 'Access denied: Cross-institution statistics are prohibited.' },
+            { status: 403 }
+          );
+        }
+        scopedCollegeId = requestedCollegeId;
+      } else {
+        scopedCollegeId = verifiedColleges[0];
+      }
+    }
+
+    const baseWhere = {
+      isArchived: false,
+      ...(scopedCollegeId ? { collegeId: scopedCollegeId } : {}),
+    };
 
     const [
       lostCount,
@@ -30,14 +61,14 @@ export async function GET(req: Request) {
         where: {
           ...baseWhere,
           type: ItemReportType.LOST,
-          status: ItemStatus.OPEN,
+          status: { in: [ItemStatus.OPEN, ItemStatus.POTENTIAL_MATCH] },
         },
       }),
       prisma.item.count({
         where: {
           ...baseWhere,
           type: ItemReportType.FOUND,
-          status: ItemStatus.OPEN,
+          status: { in: [ItemStatus.OPEN, ItemStatus.POTENTIAL_MATCH] },
         },
       }),
       prisma.item.count({
@@ -49,23 +80,18 @@ export async function GET(req: Request) {
       prisma.match.count({
         where: {
           status: { not: 'DISMISSED' },
-          ...(collegeId
-            ? {
-                lostItem: { collegeId },
-              }
-            : {}),
+          ...(scopedCollegeId ? { lostItem: { collegeId: scopedCollegeId, isArchived: false } } : {}),
         },
       }),
-      user
-        ? prisma.item.count({
-            where: { reporterId: user.id },
-          })
-        : 0,
-      user
-        ? prisma.claim.count({
-            where: { claimantId: user.id, status: ClaimStatus.PENDING },
-          })
-        : 0,
+      prisma.item.count({
+        where: { reporterId: user.id, isArchived: false },
+      }),
+      prisma.claim.count({
+        where: {
+          claimantId: user.id,
+          status: { in: [ClaimStatus.PENDING, ClaimStatus.UNDER_REVIEW, ClaimStatus.HANDOVER_PENDING] },
+        },
+      }),
     ]);
 
     return NextResponse.json({
@@ -77,10 +103,9 @@ export async function GET(req: Request) {
         myReportsCount,
         myPendingClaimsCount,
       },
-      collegeId: collegeId || null,
+      collegeId: scopedCollegeId || null,
     });
   } catch (error) {
-    console.error('Error fetching dashboard stats:', error);
-    return NextResponse.json({ error: 'Failed to fetch dashboard statistics' }, { status: 500 });
+    return errorResponse(error);
   }
 }

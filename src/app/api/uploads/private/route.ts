@@ -1,47 +1,141 @@
 import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import { prisma } from '@/lib/db';
+import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
+import { createSignedPrivateDownloadUrl } from '@/lib/storage/objectStorage';
+import { UserRole } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+/**
+ * GET /api/uploads/private?key=<objectKey>
+ * Strictly verifies caller ownership, claim participation, or institutional admin authority
+ * before issuing a short-lived signed download URL (Supabase/S3/R2) or streaming in local dev.
+ */
 export async function GET(req: NextRequest) {
   try {
     const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
-    const key = searchParams.get('key');
+    const rawKey = searchParams.get('key')?.trim();
 
-    if (!key) {
+    if (!rawKey) {
       return NextResponse.json({ error: 'Missing file key' }, { status: 400 });
     }
 
-    // Canonical Path Traversal Protection
-    const storageRoot = path.resolve(process.cwd(), 'storage', 'private');
-    // Normalize and strip any malicious path traversal sequences
-    const sanitizedKey = key.replace(/(\.\.[\/\\])/g, '');
-    const resolvedPath = path.resolve(storageRoot, sanitizedKey);
+    // Reject obvious path traversal attempts immediately
+    if (rawKey.includes('..') || rawKey.startsWith('/') || rawKey.includes('\\') || rawKey.includes('\0')) {
+      return NextResponse.json(
+        { error: 'Access denied: Invalid file reference.' },
+        { status: 403 }
+      );
+    }
 
-    // Verify resolved path resides strictly within the private storage directory
-    if (!resolvedPath.startsWith(storageRoot + path.sep)) {
+    // 1. Authorization lookup across StoredFile, ItemImage, and Claim ownership
+    let isAuthorized = user.role === UserRole.PLATFORM_ADMIN;
+
+    if (!isAuthorized) {
+      const storedFile = await prisma.storedFile.findUnique({
+        where: { objectKey: rawKey },
+      });
+
+      if (storedFile) {
+        if (storedFile.uploaderId === user.id) {
+          isAuthorized = true;
+        } else if (storedFile.collegeId && isCollegeAdminFor(user, storedFile.collegeId)) {
+          isAuthorized = true;
+        } else if (storedFile.itemId) {
+          const item = await prisma.item.findUnique({
+            where: { id: storedFile.itemId },
+            select: { reporterId: true, collegeId: true },
+          });
+          if (item && (item.reporterId === user.id || isCollegeAdminFor(user, item.collegeId))) {
+            isAuthorized = true;
+          }
+        } else if (storedFile.claimId) {
+          const claim = await prisma.claim.findUnique({
+            where: { id: storedFile.claimId },
+            include: { item: { select: { reporterId: true, collegeId: true } } },
+          });
+          if (
+            claim &&
+            (claim.claimantId === user.id ||
+              claim.item.reporterId === user.id ||
+              isCollegeAdminFor(user, claim.item.collegeId))
+          ) {
+            isAuthorized = true;
+          }
+        }
+      }
+
+      if (!isAuthorized) {
+        const itemImage = await prisma.itemImage.findFirst({
+          where: { objectKey: rawKey },
+          include: {
+            item: {
+              select: {
+                reporterId: true,
+                collegeId: true,
+                claims: { select: { claimantId: true } },
+              },
+            },
+          },
+        });
+
+        if (itemImage) {
+          if (
+            itemImage.uploaderId === user.id ||
+            itemImage.item.reporterId === user.id ||
+            isCollegeAdminFor(user, itemImage.item.collegeId)
+          ) {
+            isAuthorized = true;
+          }
+        }
+      }
+    }
+
+    if (!isAuthorized) {
+      return NextResponse.json(
+        { error: 'Access denied: You are not authorized to access this private evidence file.' },
+        { status: 403 }
+      );
+    }
+
+    // 2. Generate short-lived signed download URL (Supabase / S3 / R2) or read local dev file
+    const download = await createSignedPrivateDownloadUrl(rawKey, 300);
+
+    if (download.type === 'redirect') {
+      return NextResponse.redirect(download.url, {
+        status: 302,
+        headers: {
+          'Cache-Control': 'private, no-cache, no-store, must-revalidate',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+
+    // Local development filesystem read (with canonical realpath symlink protection)
+    const storageRoot = fs.realpathSync(path.resolve(process.cwd(), 'storage', 'private'));
+    if (!fs.existsSync(download.filePath)) {
+      return NextResponse.json({ error: 'File not found' }, { status: 404 });
+    }
+
+    const realFilePath = fs.realpathSync(download.filePath);
+    if (!realFilePath.startsWith(storageRoot + path.sep)) {
       return NextResponse.json(
         { error: 'Access denied: Path traversal attempt detected' },
         { status: 403 }
       );
     }
 
-    if (!fs.existsSync(resolvedPath)) {
-      return NextResponse.json({ error: 'File not found' }, { status: 404 });
-    }
-
-    // Verify the resolved path is a regular file and not a directory
-    const stats = fs.statSync(resolvedPath);
+    const stats = fs.statSync(realFilePath);
     if (!stats.isFile()) {
       return NextResponse.json({ error: 'Invalid file reference' }, { status: 400 });
     }
 
-    const fileBuffer = fs.readFileSync(resolvedPath);
-    const ext = path.extname(resolvedPath).toLowerCase();
-
+    const fileBuffer = fs.readFileSync(realFilePath);
+    const ext = path.extname(realFilePath).toLowerCase();
     const contentTypeMap: Record<string, string> = {
       '.jpg': 'image/jpeg',
       '.jpeg': 'image/jpeg',

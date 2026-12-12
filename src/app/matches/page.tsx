@@ -35,8 +35,14 @@ export default function MatchesPage() {
   const handleRecalculate = async () => {
     setIsLoading(true);
     try {
-      await fetch(`/api/matches/recalculate?collegeId=${activeCollege.id}`, { method: 'POST' });
-      success('Radar Refreshed', 'Candidate pairs re-evaluated against latest active reports.');
+      const res = await fetch('/api/matches/recalculate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ collegeId: activeCollege.id || undefined }),
+      });
+      if (res.ok) {
+        success('Matches Refreshed', 'Candidate pairs re-evaluated against active reports.');
+      }
       await fetchMatches();
     } catch {
       await fetchMatches();

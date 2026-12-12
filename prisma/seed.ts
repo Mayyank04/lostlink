@@ -11,10 +11,21 @@ const prisma = new PrismaClient();
 async function main() {
   console.log('🌱 Starting LostLink 2.0 Database Seeding...');
 
-  // PRODUCTION SAFETY GUARD: Prevent accidental wiping of production database
-  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DESTRUCTIVE_SEED !== 'true') {
+  // STRICT PRODUCTION SAFETY GUARD: Destructive demo seeding is NEVER permitted in production
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production') {
     throw new Error(
-      'FATAL: Destructive database seeding is strictly prohibited in production environments. Set ALLOW_DESTRUCTIVE_SEED=true to override for isolated test suites.'
+      'FATAL: prisma/seed.ts is a destructive development-only seed script and is strictly prohibited in production. Use "npm run db:init" for safe idempotent production initialization.'
+    );
+  }
+
+  const dbUrl = process.env.DATABASE_URL || '';
+  const isLocalDb =
+    dbUrl.includes('localhost') ||
+    dbUrl.includes('127.0.0.1') ||
+    dbUrl.includes('::1');
+  if (dbUrl && !isLocalDb && process.env.ALLOW_NONLOCAL_DEV_SEED !== 'true') {
+    throw new Error(
+      'FATAL: Refusing to run destructive seed against a non-local database URL. Use "npm run db:init" for staging/production, or explicitly set ALLOW_NONLOCAL_DEV_SEED=true for an isolated test database.'
     );
   }
 

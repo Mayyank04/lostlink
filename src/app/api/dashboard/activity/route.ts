@@ -1,53 +1,93 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { getCurrentUser } from '@/lib/auth/session';
+import {
+  requireAuth,
+  getVerifiedCollegeIds,
+  errorResponse,
+} from '@/lib/auth/tenant';
+import { UserRole } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
   try {
+    const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
-    const user = await getCurrentUser(req);
     const requestedCollegeId = searchParams.get('collegeId');
 
-    const collegeId =
-      requestedCollegeId ||
-      user?.memberships[0]?.collegeId ||
-      undefined;
+    let scopedCollegeId: string | undefined;
 
-    const recentItems = await prisma.item.findMany({
-      where: collegeId ? { collegeId } : {},
-      include: {
-        college: { select: { id: true, name: true } },
-        campus: { select: { id: true, name: true } },
-        images: true,
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 6,
-    });
+    if (user.role === UserRole.PLATFORM_ADMIN) {
+      if (requestedCollegeId && requestedCollegeId !== 'all') {
+        scopedCollegeId = requestedCollegeId;
+      }
+    } else {
+      const verifiedColleges = getVerifiedCollegeIds(user);
+      if (verifiedColleges.length === 0) {
+        return NextResponse.json(
+          { error: 'Active verified college membership is required.' },
+          { status: 403 }
+        );
+      }
 
-    let matches: any[] = [];
-    if (user) {
-      matches = await prisma.match.findMany({
+      if (requestedCollegeId && requestedCollegeId !== 'all') {
+        if (!verifiedColleges.includes(requestedCollegeId)) {
+          return NextResponse.json(
+            { error: 'Access denied: Cross-institution activity access is prohibited.' },
+            { status: 403 }
+          );
+        }
+        scopedCollegeId = requestedCollegeId;
+      } else {
+        scopedCollegeId = verifiedColleges[0];
+      }
+    }
+
+    const [recentItems, matches] = await Promise.all([
+      prisma.item.findMany({
+        where: {
+          isArchived: false,
+          ...(scopedCollegeId ? { collegeId: scopedCollegeId } : {}),
+        },
+        include: {
+          college: { select: { id: true, name: true } },
+          campus: { select: { id: true, name: true } },
+          images: { where: { visibility: 'PUBLIC' }, take: 1, select: { url: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 6,
+      }),
+      prisma.match.findMany({
         where: {
           status: { not: 'DISMISSED' },
           OR: [
-            { lostItem: { reporterId: user.id } },
-            { foundItem: { reporterId: user.id } },
+            { lostItem: { reporterId: user.id, isArchived: false } },
+            { foundItem: { reporterId: user.id, isArchived: false } },
           ],
         },
         include: {
           lostItem: {
-            include: { images: true, college: true },
+            select: {
+              id: true,
+              name: true,
+              category: true,
+              images: { where: { visibility: 'PUBLIC' }, take: 1, select: { url: true } },
+            },
           },
           foundItem: {
-            include: { images: true, college: true },
+            select: {
+              id: true,
+              name: true,
+              category: true,
+              images: { where: { visibility: 'PUBLIC' }, take: 1, select: { url: true } },
+            },
           },
         },
         orderBy: { score: 'desc' },
         take: 4,
-      });
-    }
+      }),
+    ]);
 
     return NextResponse.json({
       recentItems: recentItems.map((item) => ({
@@ -65,7 +105,7 @@ export async function GET(req: Request) {
         createdAt: item.createdAt.toISOString(),
       })),
       suggestedMatches: matches.map((m) => {
-        let parsedBreakdown: any = null;
+        let parsedBreakdown: Record<string, any> = {};
         try {
           parsedBreakdown = JSON.parse(m.explanation);
         } catch {
@@ -75,7 +115,7 @@ export async function GET(req: Request) {
         return {
           id: m.id,
           score: m.score,
-          confidence: parsedBreakdown?.confidenceTier || (m.score >= 70 ? 'high' : 'medium'),
+          confidence: parsedBreakdown?.confidenceTier || (m.score >= 80 ? 'strong' : 'possible'),
           lostItem: {
             id: m.lostItem.id,
             title: m.lostItem.name,
@@ -94,7 +134,6 @@ export async function GET(req: Request) {
       }),
     });
   } catch (error) {
-    console.error('Error fetching dashboard activity:', error);
-    return NextResponse.json({ error: 'Failed to fetch dashboard activity' }, { status: 500 });
+    return errorResponse(error);
   }
 }

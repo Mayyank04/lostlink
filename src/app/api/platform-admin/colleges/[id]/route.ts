@@ -1,23 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
-import { CollegeStatus, UserRole } from '@prisma/client';
+import { PUBLIC_EMAIL_PROVIDERS } from '@/lib/college/resolve-college';
+import { CollegeStatus, DomainStatus, UserRole } from '@prisma/client';
 import { z } from 'zod';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const domainRegex = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/i;
+
 const updateCollegeSchema = z.object({
-  name: z.string().min(3).optional(),
-  shortName: z.string().optional().nullable(),
+  name: z.string().trim().min(3).optional(),
+  shortName: z.string().trim().optional().nullable(),
   slug: z
     .string()
+    .trim()
+    .toLowerCase()
     .min(2)
     .regex(/^[a-z0-9-]+$/)
     .optional(),
   institutionType: z.string().optional(),
   website: z.string().url().optional().or(z.literal('')),
-  emailDomains: z.array(z.string().min(3)).min(1).optional(),
-  city: z.string().min(2).optional(),
-  state: z.string().min(2).optional(),
-  country: z.string().optional(),
+  emailDomains: z.array(z.string().trim().min(3)).min(1).optional(),
+  city: z.string().trim().min(2).optional(),
+  state: z.string().trim().min(2).optional(),
+  country: z.string().trim().optional(),
   address: z.string().optional().nullable(),
   logoUrl: z.string().optional().nullable(),
   primaryColor: z.string().regex(/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/).optional(),
@@ -29,16 +37,17 @@ const updateCollegeSchema = z.object({
 
 export async function GET(
   req: NextRequest,
-  { params }: { params: { id: string } | Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
-    const { id } = await Promise.resolve(params);
+    const { id } = await params;
 
     const college = await prisma.college.findUnique({
       where: { id },
       include: {
+        domains: true,
         campuses: {
           include: {
             locations: true,
@@ -54,6 +63,15 @@ export async function GET(
         adminInvitations: {
           where: { status: 'PENDING' },
           orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            email: true,
+            role: true,
+            status: true,
+            invitedBy: true,
+            expiresAt: true,
+            createdAt: true,
+          },
         },
         _count: {
           select: {
@@ -70,7 +88,7 @@ export async function GET(
       return NextResponse.json({ error: 'College not found' }, { status: 404 });
     }
 
-    return NextResponse.json({ college });
+    return NextResponse.json({ success: true, college });
   } catch (error) {
     return errorResponse(error);
   }
@@ -78,24 +96,21 @@ export async function GET(
 
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: { id: string } | Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
-    const { id } = await Promise.resolve(params);
+    const { id } = await params;
 
     const body = await req.json();
     const validated = updateCollegeSchema.parse(body);
 
-    const existing = await prisma.college.findUnique({
-      where: { id },
-    });
+    const existing = await prisma.college.findUnique({ where: { id } });
     if (!existing) {
       return NextResponse.json({ error: 'College not found' }, { status: 404 });
     }
 
-    // Check slug uniqueness if changed
     if (validated.slug && validated.slug !== existing.slug) {
       const slugConflict = await prisma.college.findUnique({
         where: { slug: validated.slug },
@@ -105,14 +120,46 @@ export async function PATCH(
       }
     }
 
-    // Check if domain list has changed — invalidates previous verification approval until re-reviewed
-    let domainStatusOverride: string | undefined = undefined;
-    const normalizedNewDomains = validated.emailDomains?.map((d) => d.trim().toLowerCase().replace(/^@/, ''));
-    if (
-      normalizedNewDomains &&
-      JSON.stringify([...normalizedNewDomains].sort()) !== JSON.stringify([...existing.emailDomains].sort())
-    ) {
-      domainStatusOverride = 'UNDER_REVIEW';
+    let domainStatusOverride: string | undefined;
+    let normalizedNewDomains: string[] | undefined;
+
+    if (validated.emailDomains) {
+      normalizedNewDomains = Array.from(
+        new Set(validated.emailDomains.map((d) => d.trim().toLowerCase().replace(/^@/, '')))
+      );
+
+      for (const dom of normalizedNewDomains) {
+        if (!domainRegex.test(dom) || PUBLIC_EMAIL_PROVIDERS.has(dom)) {
+          return NextResponse.json(
+            { error: `Invalid or consumer domain "${dom}". Only verified institutional domains are allowed.` },
+            { status: 400 }
+          );
+        }
+      }
+
+      const conflictingDomains = await prisma.collegeEmailDomain.findMany({
+        where: {
+          domain: { in: normalizedNewDomains },
+          collegeId: { not: id },
+        },
+        include: { college: { select: { name: true } } },
+      });
+
+      if (conflictingDomains.length > 0) {
+        return NextResponse.json(
+          {
+            error: `Domain "${conflictingDomains[0].domain}" is already registered to ${conflictingDomains[0].college.name}.`,
+          },
+          { status: 409 }
+        );
+      }
+
+      if (
+        JSON.stringify([...normalizedNewDomains].sort()) !==
+        JSON.stringify([...existing.emailDomains].sort())
+      ) {
+        domainStatusOverride = 'UNDER_REVIEW';
+      }
     }
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -120,7 +167,7 @@ export async function PATCH(
         where: { id },
         data: {
           name: validated.name?.trim(),
-          shortName: validated.shortName !== undefined ? (validated.shortName?.trim() || null) : undefined,
+          shortName: validated.shortName !== undefined ? validated.shortName?.trim() || null : undefined,
           slug: validated.slug?.trim().toLowerCase(),
           institutionType: validated.institutionType,
           website: validated.website !== undefined ? validated.website || null : undefined,
@@ -138,6 +185,35 @@ export async function PATCH(
           status: validated.status,
         },
       });
+
+      if (normalizedNewDomains) {
+        await tx.collegeEmailDomain.deleteMany({
+          where: {
+            collegeId: id,
+            domain: { notIn: normalizedNewDomains },
+          },
+        });
+
+        for (let i = 0; i < normalizedNewDomains.length; i++) {
+          const dom = normalizedNewDomains[i];
+          await tx.collegeEmailDomain.upsert({
+            where: { domain: dom },
+            update: {
+              isPrimary: i === 0,
+              ...(domainStatusOverride
+                ? { verificationStatus: DomainStatus.PENDING_VERIFICATION, verifiedAt: null }
+                : {}),
+            },
+            create: {
+              collegeId: id,
+              domain: dom,
+              verificationStatus: DomainStatus.PENDING_VERIFICATION,
+              verificationSource: `Added by ${user.email}`,
+              isPrimary: i === 0,
+            },
+          });
+        }
+      }
 
       await tx.auditLog.create({
         data: {
@@ -158,11 +234,12 @@ export async function PATCH(
       return col;
     });
 
-    return NextResponse.json({ message: 'College updated successfully', college: updated });
+    return NextResponse.json({
+      success: true,
+      message: 'College updated successfully',
+      college: updated,
+    });
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: error.issues[0]?.message || 'Validation failed' }, { status: 400 });
-    }
     return errorResponse(error);
   }
 }

@@ -4,6 +4,9 @@ import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/ten
 import { UserRole, UserStatus } from '@prisma/client';
 import { z } from 'zod';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
 const updateUserSchema = z.object({
   status: z.nativeEnum(UserStatus).optional(),
   role: z.nativeEnum(UserRole).optional(),
@@ -13,30 +16,33 @@ const updateUserSchema = z.object({
 
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: { id: string } | Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
-    const { id } = await Promise.resolve(params);
+    const { id } = await params;
 
     const body = await req.json();
     const validated = updateUserSchema.parse(body);
 
-    const targetUser = await prisma.user.findUnique({
-      where: { id },
-    });
+    const targetUser = await prisma.user.findUnique({ where: { id } });
     if (!targetUser) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
 
-    // Protection against self-demotion or self-suspension
     if (targetUser.id === user.id) {
       if (validated.status === UserStatus.SUSPENDED) {
-        return NextResponse.json({ error: 'Cannot suspend your own Platform Administrator account' }, { status: 400 });
+        return NextResponse.json(
+          { error: 'Cannot suspend your own Platform Administrator account' },
+          { status: 400 }
+        );
       }
       if (validated.role && validated.role !== UserRole.PLATFORM_ADMIN) {
-        return NextResponse.json({ error: 'Cannot demote your own Platform Administrator account' }, { status: 400 });
+        return NextResponse.json(
+          { error: 'Cannot demote your own Platform Administrator account' },
+          { status: 400 }
+        );
       }
     }
 
@@ -49,16 +55,13 @@ export async function PATCH(
         },
       });
 
-      // Revoke sessions if requested, if account is suspended, or if role is modified
       const shouldRevokeSessions =
         Boolean(validated.revokeSessions) ||
         validated.status === UserStatus.SUSPENDED ||
         (validated.role !== undefined && validated.role !== targetUser.role);
 
       if (shouldRevokeSessions) {
-        await tx.session.deleteMany({
-          where: { userId: id },
-        });
+        await tx.session.deleteMany({ where: { userId: id } });
       }
 
       await tx.auditLog.create({
@@ -74,7 +77,7 @@ export async function PATCH(
             previousRole: targetUser.role,
             newRole: validated.role,
             sessionsRevoked: shouldRevokeSessions,
-            reason: validated.reason || 'Super Admin action',
+            reason: validated.reason || 'Platform Admin action',
             timestamp: new Date().toISOString(),
           }),
         },
@@ -84,6 +87,7 @@ export async function PATCH(
     });
 
     return NextResponse.json({
+      success: true,
       message: `User ${updated.name} (${updated.email}) updated successfully`,
       user: {
         id: updated.id,
@@ -94,9 +98,6 @@ export async function PATCH(
       },
     });
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: error.issues[0]?.message || 'Validation failed' }, { status: 400 });
-    }
     return errorResponse(error);
   }
 }

@@ -1,17 +1,17 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
-import { UserRole } from '@prisma/client';
+import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
-    const { id } = params;
+    const { id } = await params;
 
     const challenge = await prisma.handoverChallenge.findFirst({
       where: {
@@ -20,12 +20,12 @@ export async function GET(
       include: {
         claim: {
           include: {
-            claimant: { select: { id: true, name: true, email: true } },
+            claimant: { select: { id: true, name: true } },
             item: {
               include: {
                 college: { select: { id: true, name: true } },
                 campus: { select: { id: true, name: true, lostFoundDeskRoom: true } },
-                reporter: { select: { id: true, name: true, email: true } },
+                reporter: { select: { id: true, name: true } },
               },
             },
           },
@@ -39,17 +39,11 @@ export async function GET(
 
     const isClaimant = challenge.claim.claimantId === user.id;
     const isFinder = challenge.claim.item.reporterId === user.id;
-    const isCollegeAdmin =
-      user.role === UserRole.PLATFORM_ADMIN ||
-      user.memberships.some(
-        (m) =>
-          m.collegeId === challenge.claim.item.collegeId &&
-          (user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR)
-      );
+    const isCollegeAdmin = isCollegeAdminFor(user, challenge.claim.item.collegeId);
 
     if (!isClaimant && !isFinder && !isCollegeAdmin) {
       return NextResponse.json(
-        { error: 'You are not authorized to view this handover verification' },
+        { error: 'You are not authorized to view this handover verification.' },
         { status: 403 }
       );
     }
@@ -78,4 +72,3 @@ export async function GET(
     return errorResponse(error);
   }
 }
-

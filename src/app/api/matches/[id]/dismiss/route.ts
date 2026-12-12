@@ -1,19 +1,24 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
-import { UserRole } from '@prisma/client';
+import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 export async function POST(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
-    const { id } = params;
+    const { id } = await params;
 
     const match = await prisma.match.findUnique({
       where: { id },
-      include: { lostItem: true, foundItem: true },
+      include: {
+        lostItem: { select: { reporterId: true, collegeId: true } },
+        foundItem: { select: { reporterId: true, collegeId: true } },
+      },
     });
 
     if (!match) {
@@ -21,10 +26,19 @@ export async function POST(
     }
 
     const isParty = match.lostItem.reporterId === user.id || match.foundItem.reporterId === user.id;
-    if (!isParty && user.role !== UserRole.PLATFORM_ADMIN) {
+    const isAdmin = isCollegeAdminFor(user, match.lostItem.collegeId);
+
+    if (!isParty && !isAdmin) {
       return NextResponse.json(
-        { error: 'You are not authorized to dismiss this match' },
+        { error: 'You are not authorized to dismiss this match.' },
         { status: 403 }
+      );
+    }
+
+    if (match.status === 'RESOLVED' || match.status === 'CLAIMED') {
+      return NextResponse.json(
+        { error: `Cannot dismiss a match that is already ${match.status}.` },
+        { status: 400 }
       );
     }
 
@@ -33,7 +47,10 @@ export async function POST(
       data: { status: 'DISMISSED' },
     });
 
-    return NextResponse.json({ message: 'Match dismissed successfully' });
+    return NextResponse.json({
+      success: true,
+      message: 'Match dismissed.',
+    });
   } catch (error) {
     return errorResponse(error);
   }

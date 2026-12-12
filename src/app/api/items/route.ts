@@ -1,71 +1,117 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import {
+  requireAuth,
+  getVerifiedCollegeIds,
+  errorResponse,
+} from '@/lib/auth/tenant';
+import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { itemService } from '@/server/services/item.service';
-import { ItemReportType, ItemStatus } from '@prisma/client';
+import { ItemReportType, UserRole } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const createItemSchema = z.object({
   type: z.enum(['LOST', 'FOUND']),
-  title: z.string().min(2, 'Item title is required'),
-  category: z.string().min(2, 'Category is required'),
-  brand: z.string().optional().nullable(),
-  color: z.string().optional().nullable(),
-  description: z.string().min(5, 'Description must be at least 5 characters'),
+  title: z.string().trim().min(2, 'Item title is required').max(160),
+  category: z.string().trim().min(2, 'Category is required').max(64),
+  brand: z.string().trim().max(80).optional().nullable(),
+  color: z.string().trim().max(64).optional().nullable(),
+  description: z.string().trim().min(5, 'Description must be at least 5 characters').max(2000),
   dateIncident: z.string().min(4, 'Incident date is required'),
-  timeIncident: z.string().optional().nullable(),
+  timeIncident: z.string().max(32).optional().nullable(),
   collegeId: z.string().min(1, 'College selection is required'),
   campusId: z.string().optional().nullable(),
   locationId: z.string().optional().nullable(),
-  locationDescription: z.string().min(2, 'Location details required'),
+  locationDescription: z.string().trim().min(2, 'Location details required').max(200),
   isPublic: z.boolean().default(true),
   depositedWithOffice: z.boolean().default(false),
   images: z
     .array(
       z.object({
-        url: z.string(),
+        url: z.string().min(1).max(1024),
+        objectKey: z.string().max(512).optional(),
         isPrimary: z.boolean().default(false),
       })
     )
+    .max(6)
     .optional(),
   privateEvidence: z
     .array(
       z.object({
-        evidenceType: z.string(),
-        description: z.string().optional().nullable(),
-        fileUrl: z.string().optional().nullable(),
+        evidenceType: z.string().trim().min(1).max(80),
+        description: z.string().trim().max(1000).optional().nullable(),
+        fileUrl: z.string().max(1024).optional().nullable(),
       })
     )
+    .max(6)
     .optional(),
 });
 
 /**
- * GET /api/items - Search and browse lost and found items
+ * GET /api/items - Authenticated, tenant-isolated search and browse of campus reports.
+ * Never exposes student reports publicly or across institutions.
  */
 export async function GET(req: Request) {
   try {
+    const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
 
     const type = searchParams.get('type') as ItemReportType | null;
-    const collegeId = searchParams.get('collegeId');
+    const requestedCollegeId = searchParams.get('collegeId');
     const campusId = searchParams.get('campusId');
     const category = searchParams.get('category');
     const statusParam = searchParams.get('status');
     const search = searchParams.get('search');
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
-    const limit = Math.min(50, Math.max(1, parseInt(searchParams.get('limit') || '20', 10)));
+    const cursor = searchParams.get('cursor') || undefined;
+
+    const rawPage = parseInt(searchParams.get('page') || '1', 10);
+    const rawLimit = parseInt(searchParams.get('limit') || '20', 10);
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
+    const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, rawLimit)) : 20;
     const skip = (page - 1) * limit;
+
+    let scopedCollegeId: string | undefined;
+    let scopedCollegeIds: string[] | undefined;
+
+    if (user.role === UserRole.PLATFORM_ADMIN) {
+      if (requestedCollegeId && requestedCollegeId !== 'all') {
+        scopedCollegeId = requestedCollegeId;
+      }
+    } else {
+      const verifiedCollegeIds = getVerifiedCollegeIds(user);
+      if (verifiedCollegeIds.length === 0) {
+        return NextResponse.json(
+          { error: 'Active verified college membership is required to browse campus reports.' },
+          { status: 403 }
+        );
+      }
+
+      if (requestedCollegeId && requestedCollegeId !== 'all') {
+        if (!verifiedCollegeIds.includes(requestedCollegeId)) {
+          return NextResponse.json(
+            { error: 'Access denied: Cross-institution item browsing is prohibited.' },
+            { status: 403 }
+          );
+        }
+        scopedCollegeId = requestedCollegeId;
+      } else {
+        scopedCollegeIds = verifiedCollegeIds;
+      }
+    }
 
     const { items, total } = await itemService.getItems({
       type: type || undefined,
-      collegeId: collegeId || undefined,
+      collegeId: scopedCollegeId,
+      collegeIds: scopedCollegeIds,
       campusId: campusId || undefined,
       category: category || undefined,
-      status: (statusParam as any) || undefined,
+      status: statusParam || undefined,
       search: search || undefined,
       skip,
       limit,
+      cursor,
     });
 
     const formatted = items.map((item) => ({
@@ -93,8 +139,11 @@ export async function GET(req: Request) {
       createdAt: item.createdAt.toISOString(),
     }));
 
+    const nextCursor = items.length === limit ? items[items.length - 1]?.id : null;
+
     return NextResponse.json({
       items: formatted,
+      nextCursor,
       pagination: {
         total,
         page,
@@ -103,8 +152,7 @@ export async function GET(req: Request) {
       },
     });
   } catch (error) {
-    console.error('Error fetching items:', error);
-    return NextResponse.json({ error: 'Failed to fetch items' }, { status: 500 });
+    return errorResponse(error);
   }
 }
 
@@ -114,8 +162,21 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const user = await requireAuth(req);
-    const body = await req.json();
+    const ip = getClientIp(req);
 
+    const rate = await checkDistributedRateLimit(`create-item:${user.id}:${ip}`, 15, 10 * 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          error: rate.unavailable
+            ? 'Report submission temporarily unavailable. Please try again shortly.'
+            : 'Too many report submissions. Please wait a few minutes before submitting again.',
+        },
+        { status: rate.unavailable ? 503 : 429 }
+      );
+    }
+
+    const body = await req.json().catch(() => null);
     const result = createItemSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(

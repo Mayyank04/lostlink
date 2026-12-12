@@ -1,50 +1,70 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import {
+  requireAuth,
+  getAdminCollegeIds,
+  errorResponse,
+} from '@/lib/auth/tenant';
+import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { claimService } from '@/server/services/claim.service';
 import { ClaimStatus, UserRole } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const VALID_CLAIM_STATUSES = new Set<string>(Object.values(ClaimStatus));
 
 const createClaimSchema = z.object({
   itemId: z.string().min(1, 'Item ID is required'),
   linkedLostItemId: z.string().optional().nullable(),
-  verificationNotes: z.string().min(5, 'Please provide ownership verification details'),
+  verificationNotes: z.string().trim().min(5, 'Please provide ownership verification details').max(2000),
   evidenceDetails: z.record(z.string(), z.any()).optional(),
-  evidenceFileUrl: z.string().optional().nullable(),
+  evidenceFileUrl: z.string().max(1024).optional().nullable(),
 });
 
-/**
- * GET /api/claims - Retrieve authorized claims
- */
 export async function GET(req: Request) {
   try {
     const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
     const collegeId = searchParams.get('collegeId');
-    const status = searchParams.get('status') as ClaimStatus | null;
+    const statusParam = searchParams.get('status');
+    const rawLimit = parseInt(searchParams.get('limit') || '50', 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 50;
 
     const isPlatformAdmin = user.role === UserRole.PLATFORM_ADMIN;
-    const isCollegeAdmin = user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR;
+    const isCollegeAdmin =
+      user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR;
 
-    let whereClause: any = {};
+    const whereClause: Record<string, unknown> = {};
 
     if (isPlatformAdmin) {
-      if (collegeId) whereClause.item = { collegeId };
+      if (collegeId && collegeId !== 'all') whereClause.item = { collegeId };
     } else if (isCollegeAdmin) {
-      const adminCollegeIds = user.memberships.map((m) => m.collegeId);
-      whereClause.item = { collegeId: { in: adminCollegeIds } };
+      const adminCollegeIds = getAdminCollegeIds(user);
+      if (adminCollegeIds.length === 0) {
+        return NextResponse.json({ claims: [] });
+      }
+      if (collegeId && collegeId !== 'all') {
+        if (!adminCollegeIds.includes(collegeId)) {
+          return NextResponse.json(
+            { error: 'Access denied: Cross-institution claim access is prohibited.' },
+            { status: 403 }
+          );
+        }
+        whereClause.item = { collegeId };
+      } else {
+        whereClause.item = { collegeId: { in: adminCollegeIds } };
+      }
     } else {
-      // Regular student: claims they made OR claims on items they reported
       whereClause.OR = [
         { claimantId: user.id },
         { item: { reporterId: user.id } },
       ];
     }
 
-    if (status) {
-      whereClause.status = status;
+    if (statusParam && VALID_CLAIM_STATUSES.has(statusParam)) {
+      whereClause.status = statusParam as ClaimStatus;
     }
 
     const claims = await prisma.claim.findMany({
@@ -55,14 +75,17 @@ export async function GET(req: Request) {
           include: {
             college: { select: { id: true, name: true } },
             campus: { select: { id: true, name: true } },
-            images: true,
-            reporter: { select: { id: true, name: true, email: true } },
+            images: { where: { visibility: 'PUBLIC' }, take: 1 },
+            reporter: { select: { id: true, name: true } },
           },
         },
         handoverChallenge: { select: { id: true, status: true, expiresAt: true } },
       },
       orderBy: { createdAt: 'desc' },
+      take: limit,
     });
+
+    const isAdminViewer = isPlatformAdmin || isCollegeAdmin;
 
     const formatted = claims.map((c) => ({
       id: c.id,
@@ -77,7 +100,7 @@ export async function GET(req: Request) {
       campusName: c.item.campus?.name || null,
       claimantId: c.claimantId,
       claimantName: c.claimant.name,
-      claimantEmail: c.claimant.email,
+      claimantEmail: isAdminViewer || c.claimantId === user.id ? c.claimant.email : null,
       reporterId: c.item.reporterId,
       reporterName: c.item.reporter.name,
       status: c.status,
@@ -94,14 +117,24 @@ export async function GET(req: Request) {
   }
 }
 
-/**
- * POST /api/claims - Create a new ownership verification claim
- */
 export async function POST(req: Request) {
   try {
     const user = await requireAuth(req);
-    const body = await req.json();
+    const ip = getClientIp(req);
 
+    const rate = await checkDistributedRateLimit(`create-claim:${user.id}:${ip}`, 10, 10 * 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          error: rate.unavailable
+            ? 'Claim service temporarily unavailable. Please try again shortly.'
+            : 'Too many claim submissions. Please wait a few minutes.',
+        },
+        { status: rate.unavailable ? 503 : 429 }
+      );
+    }
+
+    const body = await req.json().catch(() => null);
     const result = createClaimSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -114,8 +147,14 @@ export async function POST(req: Request) {
 
     return NextResponse.json(
       {
-        message: 'Ownership claim submitted successfully. The finder and college custodians have been notified.',
-        claim: createdClaim,
+        message: 'Ownership claim submitted successfully. The finder and campus custodians have been notified.',
+        claim: {
+          id: createdClaim.id,
+          referenceNumber: createdClaim.referenceNumber,
+          itemId: createdClaim.itemId,
+          status: createdClaim.status,
+          createdAt: createdClaim.createdAt.toISOString(),
+        },
       },
       { status: 201 }
     );

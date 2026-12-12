@@ -1,16 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
+import { processQueuedMatchingJobsServerless } from '@/lib/hybrid/queue';
+import { JobStatus } from '@prisma/client';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
 
-    const [workers, jobs, queueSummary] = await Promise.all([
+    const [workers, jobs, queueSummary, totalMatches, highConfidenceMatches] = await Promise.all([
       prisma.campusWorkerKey.findMany({
         orderBy: { updatedAt: 'desc' },
-        include: { college: { select: { id: true, name: true, slug: true } } },
+        select: {
+          id: true,
+          collegeId: true,
+          name: true,
+          keyPrefix: true,
+          status: true,
+          lastHeartbeatAt: true,
+          createdAt: true,
+          updatedAt: true,
+          college: { select: { id: true, name: true, slug: true } },
+        },
       }),
       prisma.matchingJob.findMany({
         take: 25,
@@ -24,16 +39,81 @@ export async function GET(req: NextRequest) {
         by: ['status'],
         _count: { _all: true },
       }),
+      prisma.match.count(),
+      prisma.match.count({ where: { score: { gte: 80 } } }),
     ]);
+
+    const statusCounts: Record<string, number> = {
+      QUEUED: 0,
+      LEASED: 0,
+      COMPLETED: 0,
+      FAILED: 0,
+    };
+    for (const row of queueSummary) {
+      statusCounts[row.status] = row._count._all;
+    }
 
     return NextResponse.json({
       success: true,
-      workers,
+      executionMode: 'SERVERLESS_INLINE_AND_QUEUE',
+      totalMatches,
+      highConfidenceMatches,
+      workers: workers.map((w) => ({ ...w, lastSeenAt: w.lastHeartbeatAt })),
+      workersSummary: {
+        active: workers.filter((w) => w.status === 'ACTIVE').length,
+        total: workers.length,
+        optionalInServerless: true,
+      },
       recentJobs: jobs,
       queueSummary,
+      queueCounts: statusCounts,
     });
   } catch (error) {
     return errorResponse(error);
   }
 }
 
+/**
+ * Authorized manual serverless queue drain for queued/retriable matching jobs.
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const user = await requireAuth(req);
+    requirePlatformAdmin(user);
+
+    let limit = 15;
+    try {
+      const body = await req.json();
+      if (typeof body?.limit === 'number' && body.limit >= 1 && body.limit <= 50) {
+        limit = Math.floor(body.limit);
+      }
+      if (body?.retryFailed === true) {
+        await prisma.matchingJob.updateMany({
+          where: { status: JobStatus.FAILED },
+          data: { status: JobStatus.QUEUED, errorMessage: null },
+        });
+      }
+    } catch {
+      // Optional body
+    }
+
+    const stats = await processQueuedMatchingJobsServerless(limit);
+
+    await prisma.auditLog.create({
+      data: {
+        actorId: user.id,
+        action: 'MANUAL_MATCHING_QUEUE_RUN',
+        resourceType: 'MATCHING_JOB',
+        metadata: JSON.stringify(stats),
+      },
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: `Processed ${stats.processed} queued matching job(s) and recorded ${stats.matchesRecorded} match candidate(s).`,
+      stats,
+    });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}

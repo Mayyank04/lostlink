@@ -1,21 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, requireCollegeAdmin, errorResponse, AuthError } from '@/lib/auth/tenant';
-import { ItemReportType, ItemStatus, MembershipStatus } from '@prisma/client';
+import {
+  requireAuth,
+  requireCollegeAdmin,
+  resolveAuthorizedAdminCollegeId,
+  errorResponse,
+  AuthError,
+} from '@/lib/auth/tenant';
+import { ItemReportType, ItemStatus } from '@prisma/client';
 import { z } from 'zod';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 const updateReportSchema = z.object({
   reportId: z.string().min(1, 'Report ID is required'),
-  status: z.enum([
-    ItemStatus.OPEN,
-    ItemStatus.POTENTIAL_MATCH,
-    ItemStatus.CLAIM_PENDING,
-    ItemStatus.RESOLVED,
-    ItemStatus.RETURNED,
-    ItemStatus.CLOSED,
-  ]).optional(),
+  status: z
+    .enum([
+      ItemStatus.OPEN,
+      ItemStatus.POTENTIAL_MATCH,
+      ItemStatus.CLAIM_PENDING,
+      ItemStatus.RESOLVED,
+      ItemStatus.RETURNED,
+      ItemStatus.CLOSED,
+    ])
+    .optional(),
   depositedWithOffice: z.boolean().optional(),
-  officeLocationNotes: z.string().optional(),
+  officeLocationNotes: z.string().max(500).optional(),
   isArchived: z.boolean().optional(),
 });
 
@@ -24,16 +35,16 @@ export async function GET(req: NextRequest) {
     const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
 
-    let collegeId = searchParams.get('collegeId');
-    if (user.role !== 'PLATFORM_ADMIN' || !collegeId) {
-      const membership = user.memberships.find((m) => m.status === MembershipStatus.VERIFIED) || user.memberships[0];
-      if (!membership) {
-        throw new AuthError('No college association found for this administrator', 403);
-      }
-      collegeId = membership.collegeId;
+    let collegeId = resolveAuthorizedAdminCollegeId(user, searchParams.get('collegeId'));
+    if (!collegeId) {
+      const firstCollege = await prisma.college.findFirst({
+        where: { isArchived: false },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      });
+      if (!firstCollege) throw new AuthError('No college found', 404);
+      collegeId = firstCollege.id;
     }
-
-    requireCollegeAdmin(user, collegeId);
 
     const type = searchParams.get('type') as ItemReportType | null;
     const status = searchParams.get('status') as ItemStatus | null;
@@ -43,20 +54,17 @@ export async function GET(req: NextRequest) {
     const limit = Math.min(50, Math.max(1, parseInt(searchParams.get('limit') || '20', 10)));
     const skip = (page - 1) * limit;
 
-    const where: any = { collegeId };
+    const where: Record<string, unknown> = { collegeId };
 
     if (type && Object.values(ItemReportType).includes(type)) {
       where.type = type;
     }
-
     if (status && Object.values(ItemStatus).includes(status)) {
       where.status = status;
     }
-
     if (campusId) {
       where.campusId = campusId;
     }
-
     if (search && search.trim()) {
       const term = search.trim();
       where.OR = [
@@ -80,7 +88,7 @@ export async function GET(req: NextRequest) {
           reporter: { select: { id: true, name: true, email: true } },
           campus: { select: { id: true, name: true } },
           location: { select: { id: true, name: true } },
-          images: { select: { id: true, url: true, isPrimary: true } },
+          images: { select: { id: true, url: true, visibility: true } },
           claims: { select: { id: true, status: true } },
           privateEvidence: { select: { id: true } },
         },
@@ -132,16 +140,15 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json();
     const parsed = updateReportSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: 'Validation failed', details: parsed.error.flatten() }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Validation failed', details: parsed.error.flatten() },
+        { status: 400 }
+      );
     }
 
     const { reportId, status, depositedWithOffice, officeLocationNotes, isArchived } = parsed.data;
 
-    const report = await prisma.item.findUnique({
-      where: { id: reportId },
-      include: { college: true },
-    });
-
+    const report = await prisma.item.findUnique({ where: { id: reportId } });
     if (!report) {
       return NextResponse.json({ error: 'Report not found' }, { status: 404 });
     }
@@ -149,7 +156,7 @@ export async function PATCH(req: NextRequest) {
     requireCollegeAdmin(user, report.collegeId);
 
     const updated = await prisma.$transaction(async (tx) => {
-      const dataToUpdate: any = {};
+      const dataToUpdate: Record<string, unknown> = {};
       if (status !== undefined) dataToUpdate.status = status;
       if (depositedWithOffice !== undefined) dataToUpdate.depositedWithOffice = depositedWithOffice;
       if (officeLocationNotes !== undefined) dataToUpdate.officeLocationNotes = officeLocationNotes;

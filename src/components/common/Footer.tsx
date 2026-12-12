@@ -1,135 +1,151 @@
+'use client';
+
 import React from 'react';
 import Link from 'next/link';
-import { School, ShieldCheck, Heart, ExternalLink } from 'lucide-react';
-import { MOCK_COLLEGES } from '@/data/colleges';
+import { ShieldCheck } from 'lucide-react';
+import { useAuth } from '@/context/AuthContext';
 
 export const Footer: React.FC = () => {
+  const { allColleges } = useAuth();
+  const visibleColleges = allColleges.slice(0, 4);
+
   return (
     <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-400 text-xs">
       <div className="container mx-auto px-4 sm:px-6 py-12">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-8">
           {/* Brand & Mission */}
-          <div className="space-y-3 md:col-span-1">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-brandTeal-700 text-white flex items-center justify-center font-black text-sm">
+          <div className="space-y-3">
+            <Link href="/" className="inline-flex items-center gap-2">
+              <div className="w-7 h-7 rounded-lg bg-brandTeal-700 text-white flex items-center justify-center font-display font-extrabold text-sm">
                 L
               </div>
-              <span className="text-base font-bold text-slate-900 dark:text-white">
-                LostLink <span className="text-brandTeal-600 text-xs">2.0</span>
+              <span className="font-display text-base font-bold text-slate-900 dark:text-white">
+                LostLink
               </span>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              &ldquo;Lost something? Let&apos;s find it together.&rdquo;
+            </Link>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Multi-college campus lost-and-found network connecting verified students and security desks through private ownership escrow.
             </p>
-            <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-relaxed">
-              Smart multi-college lost & found ecosystem uniting campus security desks, student unions, and peer finders through explainable verification.
-            </p>
-            <div className="flex items-center gap-1.5 text-[11px] text-brandTeal-700 dark:text-brandTeal-400 font-medium">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Zero-knowledge ownership privacy</span>
+            <div className="flex items-center gap-1.5 text-xs text-brandTeal-700 dark:text-brandTeal-400 font-medium">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>Tenant-isolated campus custody</span>
             </div>
           </div>
 
-          {/* Quick Links */}
-          <div className="space-y-2">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-slate-200">
-              Platform
-            </h4>
-            <ul className="space-y-1.5">
+          {/* Student Services */}
+          <div className="space-y-2.5">
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-200">
+              Student Services
+            </h3>
+            <ul className="space-y-2">
               <li>
-                <Link href="/discover" className="hover:text-brandTeal-600 transition-colors">
-                  Public Item Directory
+                <Link href="/register" prefetch={false} className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
+                  Student Registration
                 </Link>
               </li>
               <li>
-                <Link href="/matches" className="hover:text-brandTeal-600 transition-colors">
-                  Automated Match Radar
+                <Link href="/login" prefetch={false} className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
+                  Sign In
                 </Link>
               </li>
               <li>
-                <Link href="/claims" className="hover:text-brandTeal-600 transition-colors">
-                  Ownership Verification Claims
+                <Link href="/report/lost" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
+                  Report Lost Item
                 </Link>
               </li>
               <li>
-                <Link href="/report/lost" className="hover:text-brandTeal-600 transition-colors">
-                  Report Lost Belonging
-                </Link>
-              </li>
-              <li>
-                <Link href="/report/found" className="hover:text-brandTeal-600 transition-colors">
+                <Link href="/report/found" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
                   Report Found Property
                 </Link>
               </li>
-            </ul>
-          </div>
-
-          {/* Participating Institutions */}
-          <div className="space-y-2">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-slate-200">
-              Participating Colleges
-            </h4>
-            <ul className="space-y-1.5">
-              {MOCK_COLLEGES.map((college) => (
-                <li key={college.id} className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
-                  <School className="w-3 h-3 text-brandTeal-600 shrink-0" />
-                  <span className="truncate">{college.name}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="text-[10px] text-slate-400 mt-2">
-              Interested in onboarding your campus?{' '}
-              <Link href="/contact" className="text-brandTeal-600 hover:underline">
-                Contact Office
-              </Link>
-            </p>
-          </div>
-
-          {/* Legal & Cloud PBL Project Info */}
-          <div className="space-y-2">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-slate-200">
-              Governance & Policies
-            </h4>
-            <ul className="space-y-1.5">
               <li>
-                <Link href="/privacy" className="hover:text-brandTeal-600 transition-colors">
-                  Privacy Policy & Student Data
+                <Link href="/help" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
+                  Safe Handover Guide
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          {/* Institutions */}
+          <div className="space-y-2.5">
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-200">
+              Participating Campuses
+            </h3>
+            {visibleColleges.length > 0 ? (
+              <ul className="space-y-2">
+                {visibleColleges.map((college) => (
+                  <li key={college.id} className="truncate text-slate-600 dark:text-slate-400">
+                    {college.name}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                Browse active colleges or apply to onboard your campus security desk.
+              </p>
+            )}
+            <div className="pt-1 space-y-1.5">
+              <div>
+                <Link
+                  href="/colleges"
+                  className="font-semibold text-brandTeal-700 dark:text-brandTeal-400 hover:underline"
+                >
+                  College directory &amp; onboarding
+                </Link>
+              </div>
+              <div>
+                <Link
+                  href="/college-admin/login"
+                  className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors"
+                >
+                  College Administrator Portal
+                </Link>
+              </div>
+            </div>
+          </div>
+
+          {/* Governance & Support */}
+          <div className="space-y-2.5">
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-200">
+              Privacy &amp; Support
+            </h3>
+            <ul className="space-y-2">
+              <li>
+                <Link href="/privacy" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
+                  Privacy Policy
                 </Link>
               </li>
               <li>
-                <Link href="/terms" className="hover:text-brandTeal-600 transition-colors">
+                <Link href="/terms" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
                   Terms of Property Custody
                 </Link>
               </li>
               <li>
-                <Link href="/help" className="hover:text-brandTeal-600 transition-colors">
-                  Help Center & Safe Handover Guide
+                <Link href="/about" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
+                  About LostLink
                 </Link>
               </li>
               <li>
-                <Link href="/about" className="hover:text-brandTeal-600 transition-colors">
-                  About LostLink Project
+                <Link href="/faq" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
+                  Frequently Asked Questions
                 </Link>
               </li>
               <li>
-                <Link href="/contact" className="hover:text-brandTeal-600 transition-colors">
-                  Campus Security Dispatch
+                <Link href="/contact" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
+                  Contact Support
                 </Link>
               </li>
             </ul>
           </div>
         </div>
 
-        {/* Academic PBL Notice & Disclaimer */}
-        <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4 text-[11px] text-slate-400">
+        <div className="mt-10 pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
           <p>
-            Cloud Computing Module IV PBL Project. Multi-college architecture with hybrid-cloud Kubernetes backend integration readiness.
+            © {new Date().getFullYear()} LostLink. Institutional campus lost-and-found service.
           </p>
-          <div className="flex items-center gap-4">
-            <span>© {new Date().getFullYear()} LostLink 2.0. All rights reserved.</span>
-            <span className="hidden sm:inline">•</span>
-            <span className="text-slate-500">Draft Academic Demonstration Build</span>
-          </div>
+          <p>
+            Handovers should always take place at staffed campus security desks.
+          </p>
         </div>
       </div>
     </footer>

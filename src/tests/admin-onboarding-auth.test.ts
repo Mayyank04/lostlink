@@ -30,6 +30,7 @@ describe('Admin Authentication & College Onboarding Security Test Suite (Scenari
     for (const collegeId of createdCollegeIds) {
       await prisma.campusLocation.deleteMany({ where: { campus: { collegeId } } });
       await prisma.campus.deleteMany({ where: { collegeId } });
+      await prisma.collegeEmailDomain.deleteMany({ where: { collegeId } });
       await prisma.collegeAdminInvitation.deleteMany({ where: { collegeId } });
       await prisma.auditLog.deleteMany({ where: { collegeId } });
       await prisma.college.delete({ where: { id: collegeId } }).catch(() => {});
@@ -105,6 +106,7 @@ describe('Admin Authentication & College Onboarding Security Test Suite (Scenari
   // Scenario D
   it('Scenario D: Authenticated PLATFORM_ADMIN creates a valid institution -> succeeds with 201', async () => {
     const testSlug = `iilm-test-${Date.now()}`;
+    const testDomains = [`${testSlug}.edu`, `students.${testSlug}.edu`];
     const req = new NextRequest('http://localhost:3000/api/platform-admin/colleges', {
       method: 'POST',
       headers: {
@@ -112,15 +114,15 @@ describe('Admin Authentication & College Onboarding Security Test Suite (Scenari
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        name: 'IILM University Greater Noida',
+        name: 'IILM University Greater Noida (Pilot Campus)',
         shortName: 'IILM',
         slug: testSlug,
-        emailDomains: ['iilm.edu', 'students.iilm.edu'],
+        emailDomains: testDomains,
         city: 'Greater Noida',
         state: 'Uttar Pradesh',
         country: 'India',
         institutionType: 'University',
-        adminEmail: 'provost@iilm.edu',
+        adminEmail: `provost@${testSlug}.edu`,
       }),
     });
 
@@ -129,7 +131,7 @@ describe('Admin Authentication & College Onboarding Security Test Suite (Scenari
     const body = await res.json();
     expect(body.college).toBeDefined();
     expect(body.college.slug).toBe(testSlug);
-    expect(body.college.emailDomains).toEqual(['iilm.edu', 'students.iilm.edu']);
+    expect(body.college.emailDomains).toEqual(testDomains);
     expect(body.campus).toBeDefined();
 
     createdCollegeIds.push(body.college.id);
@@ -140,7 +142,7 @@ describe('Admin Authentication & College Onboarding Security Test Suite (Scenari
       include: { campuses: true },
     });
     expect(dbCollege).not.toBeNull();
-    expect(dbCollege?.name).toBe('IILM University Greater Noida');
+    expect(dbCollege?.name).toBe('IILM University Greater Noida (Pilot Campus)');
     expect(dbCollege?.campuses.length).toBeGreaterThan(0);
   });
 
@@ -317,7 +319,7 @@ describe('Admin Authentication & College Onboarding Security Test Suite (Scenari
     createdCollegeIds.push(body.college.id);
 
     // Query GET /api/colleges to confirm availability in registration selector
-    const getRes = await getCollegesRoute();
+    const getRes = await getCollegesRoute(new NextRequest('http://localhost:3000/api/colleges'));
     expect(getRes.status).toBe(200);
     const getData = await getRes.json();
     const found = getData.colleges.find((c: any) => c.slug === slug);

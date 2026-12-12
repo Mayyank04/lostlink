@@ -1,9 +1,10 @@
 import { prisma } from '@/lib/db';
 import { Item, ItemReportType, ItemStatus } from '@prisma/client';
 
-// ------------------------------------------------------------------------------
-// CENTRALIZED CONFIGURABLE MATCHING WEIGHTS & THRESHOLDS (PART 2.1 & 2.3)
-// ------------------------------------------------------------------------------
+function readThresholdEnv(key: string, fallback: number): number {
+  const raw = Number(process.env[key]);
+  return Number.isFinite(raw) && raw >= 20 && raw <= 99 ? Math.round(raw) : fallback;
+}
 
 export const MATCH_CONFIG = {
   RULE_VERSION: 2,
@@ -16,13 +17,13 @@ export const MATCH_CONFIG = {
     CHRONOLOGY: 10,
   },
   THRESHOLDS: {
-    STRONG_MATCH: 80,
+    STRONG_MATCH: readThresholdEnv('HIGH_CONFIDENCE_THRESHOLD', 80),
     POSSIBLE_MATCH: 60,
-    MINIMUM_PERSISTENCE: 55, // Only persist matches with score >= 55
+    MINIMUM_PERSISTENCE: readThresholdEnv('MIN_MATCH_THRESHOLD', 55),
   },
+  MAX_INLINE_CANDIDATES: 80,
 } as const;
 
-// Standardized synonym dictionary for equipment, accessories, and campus items
 const SYNONYM_GROUPS: string[][] = [
   ['earbuds', 'earphones', 'wireless earphones', 'airpods', 'headphones', 'headset', 'buds'],
   ['laptop', 'macbook', 'notebook', 'thinkpad', 'chromebook', 'ultrabook'],
@@ -40,7 +41,6 @@ const SYNONYM_GROUPS: string[][] = [
   ['calculator', 'scientific calculator', 'graphing calculator', 'ti84'],
 ];
 
-// Color alias mappings
 const COLOR_ALIASES: Record<string, string[]> = {
   black: ['charcoal', 'midnight', 'jet', 'dark grey', 'matte black', 'obsidian'],
   blue: ['navy', 'cyan', 'royal blue', 'sky blue', 'indigo', 'azure', 'teal', 'cobalt'],
@@ -80,12 +80,8 @@ export interface MatchScoringResult {
   safeExplanation: string;
 }
 
-// ------------------------------------------------------------------------------
-// DETERMINISTIC STRING NORMALIZATION & TOKENIZATION
-// ------------------------------------------------------------------------------
-
 export function cleanText(input: string): string {
-  return input
+  return (input || '')
     .toLowerCase()
     .replace(/[^\w\s-]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -102,9 +98,6 @@ export function extractTokens(input: string): string[] {
     .filter((w) => w.length > 1 && !STOPWORDS.has(w));
 }
 
-/**
- * Checks if two words/phrases are known aliases or synonyms
- */
 export function areSynonyms(wordA: string, wordB: string): boolean {
   if (wordA === wordB) return true;
   for (const group of SYNONYM_GROUPS) {
@@ -115,14 +108,10 @@ export function areSynonyms(wordA: string, wordB: string): boolean {
   return false;
 }
 
-/**
- * Checks if colors match directly or via standard color alias families
- */
 export function colorsMatch(colorA?: string | null, colorB?: string | null): boolean {
   if (!colorA || !colorB) return false;
   const a = cleanText(colorA);
   const b = cleanText(colorB);
-
   if (a === b || a.includes(b) || b.includes(a)) return true;
 
   for (const [canonical, aliases] of Object.entries(COLOR_ALIASES)) {
@@ -130,22 +119,14 @@ export function colorsMatch(colorA?: string | null, colorB?: string | null): boo
     const matchesB = b === canonical || aliases.some((al) => b.includes(al));
     if (matchesA && matchesB) return true;
   }
-
   return false;
 }
 
-/**
- * Ensures distinct product models (e.g. iPhone 15 vs iPhone 16) are not falsely equated
- */
 export function extractModelNumbers(text: string): string[] {
-  const matches = text.match(/\b\d+([a-z]?)\b/gi);
+  const matches = (text || '').match(/\b\d+([a-z]?)\b/gi);
   return matches ? matches.map((m) => m.toLowerCase()) : [];
 }
 
-/**
- * Calculates deterministic name similarity using token overlap, synonym awareness,
- * and distinct model number mismatch detection.
- */
 export function calculateNameSimilarity(nameA: string, nameB: string, descA = '', descB = ''): {
   score: number;
   matched: boolean;
@@ -158,7 +139,6 @@ export function calculateNameSimilarity(nameA: string, nameB: string, descA = ''
     return { score: 0, matched: false, explanation: 'Insufficient item title details provided.' };
   }
 
-  // Model number conflict check: e.g. "iPhone 15" vs "iPhone 16"
   const modelsA = extractModelNumbers(nameA);
   const modelsB = extractModelNumbers(nameB);
   const hasDistinctModelConflict =
@@ -176,16 +156,14 @@ export function calculateNameSimilarity(nameA: string, nameB: string, descA = ''
 
   let matchedTokens = 0;
   for (const tA of tokensA) {
-    const hasMatch = tokensB.some((tB) => areSynonyms(tA, tB));
-    if (hasMatch) {
+    if (tokensB.some((tB) => areSynonyms(tA, tB))) {
       matchedTokens++;
     }
   }
 
   const unionSize = new Set([...tokensA, ...tokensB]).size;
-  let overlapRatio = unionSize > 0 ? matchedTokens / unionSize : 0;
+  const overlapRatio = unionSize > 0 ? matchedTokens / unionSize : 0;
 
-  // Secondary check: description keyword boost
   const descTokensA = extractTokens(descA);
   const descTokensB = extractTokens(descB);
   let descBonus = 0;
@@ -210,12 +188,11 @@ export function calculateNameSimilarity(nameA: string, nameB: string, descA = ''
   };
 }
 
-// ------------------------------------------------------------------------------
-// COMPREHENSIVE MATCH EVALUATION ENGINE (PART 2.1, 2.2, 2.3)
-// ------------------------------------------------------------------------------
-
+/**
+ * Deterministic rule-based match scorer across 6 public attributes.
+ * Never reads or leaks private ownership evidence.
+ */
 export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoringResult {
-  // Eligibility Check (Part 2.2)
   if (lostItem.type !== ItemReportType.LOST || foundItem.type !== ItemReportType.FOUND) {
     return {
       totalScore: 0,
@@ -229,8 +206,7 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
     };
   }
 
-  // Prevent self-match abuse if reported by same student
-  if (lostItem.reporterId === foundItem.reporterId) {
+  if (lostItem.reporterId && foundItem.reporterId && lostItem.reporterId === foundItem.reporterId) {
     return {
       totalScore: 0,
       confidenceTier: 'low',
@@ -243,6 +219,19 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
     };
   }
 
+  if (lostItem.collegeId && foundItem.collegeId && lostItem.collegeId !== foundItem.collegeId) {
+    return {
+      totalScore: 0,
+      confidenceTier: 'low',
+      eligible: false,
+      ineligibilityReason: 'Cross-institution matching is prohibited.',
+      breakdown: {} as any,
+      matchingAttributes: [],
+      differingAttributes: ['College'],
+      safeExplanation: 'Different institutions.',
+    };
+  }
+
   const matchingAttributes: string[] = [];
   const differingAttributes: string[] = [];
   let totalScore = 0;
@@ -250,18 +239,13 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
   // 1. Category (Max 25 pts)
   const normCatLost = cleanText(lostItem.category);
   const normCatFound = cleanText(foundItem.category);
-  const categoryMatched =
-    normCatLost === normCatFound || areSynonyms(normCatLost, normCatFound);
+  const categoryMatched = normCatLost === normCatFound || areSynonyms(normCatLost, normCatFound);
   const categoryScore = categoryMatched ? MATCH_CONFIG.WEIGHTS.CATEGORY : 0;
   totalScore += categoryScore;
 
-  if (categoryMatched) {
-    matchingAttributes.push('Category');
-  } else {
-    differingAttributes.push('Category');
-  }
+  if (categoryMatched) matchingAttributes.push('Category');
+  else differingAttributes.push('Category');
 
-  // If categories are completely unrelated, cap similarity strictly
   const categoryBreakdown: AttributeScoreBreakdown = {
     name: 'Item Category',
     score: categoryScore,
@@ -280,11 +264,8 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
     foundItem.description
   );
   totalScore += nameResult.score;
-  if (nameResult.matched) {
-    matchingAttributes.push('Item Name');
-  } else {
-    differingAttributes.push('Item Name');
-  }
+  if (nameResult.matched) matchingAttributes.push('Item Name');
+  else differingAttributes.push('Item Name');
 
   const nameBreakdown: AttributeScoreBreakdown = {
     name: 'Item Name & Keywords',
@@ -306,8 +287,6 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
       colorExplanation = `Matching or compatible color profile: "${lostItem.color}".`;
       matchingAttributes.push('Color');
     } else {
-      colorScore = 0;
-      colorMatched = false;
       colorExplanation = `Different colors reported: "${lostItem.color}" vs "${foundItem.color}".`;
       differingAttributes.push('Color');
     }
@@ -322,10 +301,10 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
     explanation: colorExplanation,
   };
 
-  // 4. Brand / Manufacturer (Max 10 pts)
+  // 4. Brand (Max 10 pts)
   let brandScore = 0;
   let brandMatched = false;
-  let brandExplanation = 'Brand not specified on one or both items.';
+  let brandExplanation = 'Brand omitted; neutral zero contribution applied.';
 
   if (lostItem.brand && foundItem.brand) {
     const brandA = cleanText(lostItem.brand);
@@ -336,15 +315,9 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
       brandExplanation = `Exact brand match: ${lostItem.brand}.`;
       matchingAttributes.push('Brand');
     } else {
-      brandScore = 0;
-      brandMatched = false;
       brandExplanation = `Differing brands: "${lostItem.brand}" vs "${foundItem.brand}".`;
       differingAttributes.push('Brand');
     }
-  } else {
-    // Missing brand contributes 0 points (no assumption per Part 2.2)
-    brandScore = 0;
-    brandExplanation = 'Brand was omitted; neutral zero contribution applied.';
   }
   totalScore += brandScore;
 
@@ -356,34 +329,31 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
     explanation: brandExplanation,
   };
 
-  // 5. Campus Location (Max 15 pts)
+  // 5. Location (Max 15 pts)
   let locationScore = 0;
   let locationMatched = false;
-  let locationExplanation = 'Reported in different institutions or locations.';
+  let locationExplanation = 'Reported in different locations.';
 
   if (lostItem.collegeId === foundItem.collegeId) {
     if (lostItem.campusId === foundItem.campusId) {
-      // Check building similarity
-      const bldgA = cleanText(lostItem.locationBuilding);
-      const bldgB = cleanText(foundItem.locationBuilding);
-      if (bldgA === bldgB || bldgA.includes(bldgB) || bldgB.includes(bldgA)) {
-        locationScore = MATCH_CONFIG.WEIGHTS.LOCATION; // 15 pts
+      const bldgA = cleanText(lostItem.locationBuilding || '');
+      const bldgB = cleanText(foundItem.locationBuilding || '');
+      if (bldgA && bldgB && (bldgA === bldgB || bldgA.includes(bldgB) || bldgB.includes(bldgA))) {
+        locationScore = MATCH_CONFIG.WEIGHTS.LOCATION;
         locationMatched = true;
-        locationExplanation = `Reported in the exact same facility: "${lostItem.locationBuilding}".`;
+        locationExplanation = `Reported in the same facility: "${lostItem.locationBuilding}".`;
         matchingAttributes.push('Building Facility');
       } else {
-        locationScore = 10; // 10 pts for same campus
+        locationScore = 10;
         locationMatched = true;
-        locationExplanation = `Reported on the same campus branch, nearby facilities.`;
+        locationExplanation = 'Reported on the same campus branch.';
         matchingAttributes.push('Campus Quad');
       }
     } else {
-      locationScore = 5; // 5 pts for same college
-      locationExplanation = 'Reported at different campuses of the same university.';
+      locationScore = 5;
+      locationExplanation = 'Reported at different campuses of the same institution.';
       differingAttributes.push('Campus');
     }
-  } else {
-    differingAttributes.push('College');
   }
   totalScore += locationScore;
 
@@ -395,7 +365,7 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
     explanation: locationExplanation,
   };
 
-  // 6. Chronology / Timeline Plausibility (Max 10 pts)
+  // 6. Chronology (Max 10 pts)
   let chronologyScore = 0;
   let chronologyMatched = false;
   let chronologyExplanation = '';
@@ -405,22 +375,17 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
   const hoursDifference = (foundTime - lostTime) / (1000 * 3600);
 
   if (hoursDifference >= 0) {
-    // Found after lost -> logically plausible
     chronologyScore = MATCH_CONFIG.WEIGHTS.CHRONOLOGY;
     chronologyMatched = true;
     chronologyExplanation = 'Timeline is plausible (item found after reported loss date).';
     matchingAttributes.push('Chronology');
   } else if (hoursDifference >= -24) {
-    // Found within 24 hours prior -> approximate reporting time tolerance
     chronologyScore = 5;
     chronologyMatched = true;
-    chronologyExplanation = 'Approximate timeline match within 24-hour reporting margin of error.';
+    chronologyExplanation = 'Approximate timeline match within 24-hour reporting tolerance.';
     matchingAttributes.push('Approximate Timeline');
   } else {
-    // Found significantly before lost -> chronologically implausible
-    chronologyScore = 0;
-    chronologyMatched = false;
-    chronologyExplanation = 'Chronological mismatch: Item was found days before the reported loss date.';
+    chronologyExplanation = 'Chronological mismatch: Item was found before the reported loss date.';
     differingAttributes.push('Date Timeline');
   }
   totalScore += chronologyScore;
@@ -465,34 +430,54 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
   };
 }
 
-// ------------------------------------------------------------------------------
-// CANDIDATE DISCOVERY & PERSISTENCE ENGINE (PART 2.4 & 2.5)
-// ------------------------------------------------------------------------------
-
 /**
- * Executes indexed candidate queries to find potential matches without all-pairs scans
+ * Awaited, serverless-safe bounded matching engine.
+ * Evaluates opposite-type OPEN and POTENTIAL_MATCH candidates within the same college.
+ * Preserves DISMISSED/RESOLVED match states and prevents duplicate notifications.
  */
-export async function triggerMatchingEngineForItem(newItemId: string): Promise<number> {
+export async function triggerMatchingEngineForItem(
+  newItemId: string,
+  options: { maxCandidates?: number } = {}
+): Promise<number> {
   const item = await prisma.item.findUnique({
     where: { id: newItemId },
   });
 
-  if (!item || item.status !== ItemStatus.OPEN) return 0;
+  if (
+    !item ||
+    item.isArchived ||
+    (item.status !== ItemStatus.OPEN && item.status !== ItemStatus.POTENTIAL_MATCH)
+  ) {
+    return 0;
+  }
 
-  const oppositeType = item.type === ItemReportType.LOST ? ItemReportType.FOUND : ItemReportType.LOST;
+  // Respect dynamic platform threshold if configured
+  let minThreshold: number = MATCH_CONFIG.THRESHOLDS.MINIMUM_PERSISTENCE;
+  try {
+    const thresholdSetting = await prisma.platformSetting.findUnique({
+      where: { key: 'defaultMatchThreshold' },
+    });
+    const parsed = Number(thresholdSetting?.value);
+    if (Number.isFinite(parsed) && parsed >= 25 && parsed <= 95) {
+      minThreshold = parsed;
+    }
+  } catch {
+    // Use default threshold
+  }
 
-  // Narrow candidates using indexed database fields (collegeId, type, status)
+  const oppositeType =
+    item.type === ItemReportType.LOST ? ItemReportType.FOUND : ItemReportType.LOST;
+
   const candidates = await prisma.item.findMany({
     where: {
       collegeId: item.collegeId,
       type: oppositeType,
-      status: ItemStatus.OPEN,
-      // Exclude reports by the same student
+      status: { in: [ItemStatus.OPEN, ItemStatus.POTENTIAL_MATCH] },
       reporterId: { not: item.reporterId },
-      // Exclude archived items
       isArchived: false,
     },
-    take: 50, // Bounded workload
+    orderBy: { createdAt: 'desc' },
+    take: options.maxCandidates || MATCH_CONFIG.MAX_INLINE_CANDIDATES,
   });
 
   let matchedCount = 0;
@@ -503,83 +488,110 @@ export async function triggerMatchingEngineForItem(newItemId: string): Promise<n
 
     const evaluation = evaluateItemMatch(lostItem, foundItem);
 
-    if (evaluation.eligible && evaluation.totalScore >= MATCH_CONFIG.THRESHOLDS.MINIMUM_PERSISTENCE) {
-      matchedCount++;
-      // Upsert match record
-      const matchRecord = await prisma.match.upsert({
-        where: {
-          lostItemId_foundItemId: {
-            lostItemId: lostItem.id,
-            foundItemId: foundItem.id,
-          },
-        },
-        update: {
-          score: evaluation.totalScore,
-          explanation: JSON.stringify({
-            breakdown: evaluation.breakdown,
-            matchingAttributes: evaluation.matchingAttributes,
-            differingAttributes: evaluation.differingAttributes,
-            confidenceTier: evaluation.confidenceTier,
-            safeExplanation: evaluation.safeExplanation,
-          }),
-          status: 'ACTIVE',
-          ruleVersion: MATCH_CONFIG.RULE_VERSION,
-          collegeId: item.collegeId,
-        },
-        create: {
+    if (!evaluation.eligible || evaluation.totalScore < minThreshold) {
+      continue;
+    }
+
+    const existingMatch = await prisma.match.findUnique({
+      where: {
+        lostItemId_foundItemId: {
           lostItemId: lostItem.id,
           foundItemId: foundItem.id,
-          score: evaluation.totalScore,
-          explanation: JSON.stringify({
-            breakdown: evaluation.breakdown,
-            matchingAttributes: evaluation.matchingAttributes,
-            differingAttributes: evaluation.differingAttributes,
-            confidenceTier: evaluation.confidenceTier,
-            safeExplanation: evaluation.safeExplanation,
-          }),
-          status: 'ACTIVE',
-          ruleVersion: MATCH_CONFIG.RULE_VERSION,
-          collegeId: item.collegeId,
         },
+      },
+      select: { id: true, status: true },
+    });
+
+    // Do NOT resurrect user-dismissed or resolved matches
+    if (existingMatch && (existingMatch.status === 'DISMISSED' || existingMatch.status === 'RESOLVED')) {
+      continue;
+    }
+
+    const explanationPayload = JSON.stringify({
+      breakdown: evaluation.breakdown,
+      matchingAttributes: evaluation.matchingAttributes,
+      differingAttributes: evaluation.differingAttributes,
+      confidenceTier: evaluation.confidenceTier,
+      safeExplanation: evaluation.safeExplanation,
+    });
+
+    const matchRecord = await prisma.match.upsert({
+      where: {
+        lostItemId_foundItemId: {
+          lostItemId: lostItem.id,
+          foundItemId: foundItem.id,
+        },
+      },
+      update: {
+        score: evaluation.totalScore,
+        explanation: explanationPayload,
+        ruleVersion: MATCH_CONFIG.RULE_VERSION,
+        collegeId: item.collegeId,
+      },
+      create: {
+        lostItemId: lostItem.id,
+        foundItemId: foundItem.id,
+        score: evaluation.totalScore,
+        explanation: explanationPayload,
+        status: 'ACTIVE',
+        ruleVersion: MATCH_CONFIG.RULE_VERSION,
+        collegeId: item.collegeId,
+      },
+    });
+
+    matchedCount++;
+
+    // Transition OPEN items to POTENTIAL_MATCH safely
+    if (lostItem.status === ItemStatus.OPEN) {
+      await prisma.item
+        .updateMany({
+          where: { id: lostItem.id, status: ItemStatus.OPEN },
+          data: { status: ItemStatus.POTENTIAL_MATCH },
+        })
+        .catch(() => {});
+    }
+    if (foundItem.status === ItemStatus.OPEN) {
+      await prisma.item
+        .updateMany({
+          where: { id: foundItem.id, status: ItemStatus.OPEN },
+          data: { status: ItemStatus.POTENTIAL_MATCH },
+        })
+        .catch(() => {});
+    }
+
+    const notifType =
+      evaluation.totalScore >= MATCH_CONFIG.THRESHOLDS.STRONG_MATCH ? 'strong_match' : 'match_found';
+
+    const notifications = [
+      {
+        userId: lostItem.reporterId,
+        title:
+          evaluation.totalScore >= MATCH_CONFIG.THRESHOLDS.STRONG_MATCH
+            ? 'Strong Match Detected'
+            : 'Potential Match Found',
+        message: `Your lost "${lostItem.name}" has a ${evaluation.totalScore}% match with a found item report.`,
+        linkUrl: `/matches`,
+      },
+      {
+        userId: foundItem.reporterId,
+        title: 'Potential Owner Match Found',
+        message: `Your found "${foundItem.name}" has a ${evaluation.totalScore}% match with a student's lost report.`,
+        linkUrl: `/matches`,
+      },
+    ];
+
+    for (const n of notifications) {
+      const existingNotif = await prisma.notification.findFirst({
+        where: {
+          userId: n.userId,
+          resourceId: matchRecord.id,
+        },
+        select: { id: true },
       });
 
-      // Update item statuses to POTENTIAL_MATCH if they are currently OPEN
-      if (item.status === ItemStatus.OPEN) {
-        await prisma.item.update({
-          where: { id: item.id },
-          data: { status: ItemStatus.POTENTIAL_MATCH },
-        }).catch(() => {});
-      }
-
-      const notifType =
-        evaluation.totalScore >= MATCH_CONFIG.THRESHOLDS.STRONG_MATCH ? 'strong_match' : 'match_found';
-
-      const notifications = [
-        {
-          userId: lostItem.reporterId,
-          title: evaluation.totalScore >= 80 ? 'Strong Match Detected! 🎯' : 'Potential Match Found',
-          message: `Your lost "${lostItem.name}" has a ${evaluation.totalScore}% match with a recently found item.`,
-          linkUrl: `/matches`,
-        },
-        {
-          userId: foundItem.reporterId,
-          title: 'Potential Owner Match Found',
-          message: `Your turned-in "${foundItem.name}" has a ${evaluation.totalScore}% match with a student's lost report.`,
-          linkUrl: `/matches`,
-        },
-      ];
-
-      for (const n of notifications) {
-        // Prevent duplicate spam notifications for same resource
-        const existing = await prisma.notification.findFirst({
-          where: {
-            userId: n.userId,
-            resourceId: matchRecord.id,
-          },
-        });
-
-        if (!existing) {
-          await prisma.notification.create({
+      if (!existingNotif) {
+        await prisma.notification
+          .create({
             data: {
               userId: n.userId,
               type: notifType,
@@ -588,8 +600,8 @@ export async function triggerMatchingEngineForItem(newItemId: string): Promise<n
               resourceId: matchRecord.id,
               linkUrl: n.linkUrl,
             },
-          }).catch(() => {});
-        }
+          })
+          .catch(() => {});
       }
     }
   }
@@ -598,9 +610,12 @@ export async function triggerMatchingEngineForItem(newItemId: string): Promise<n
 }
 
 /**
- * Recalculates all active matches for an institution or specific report
+ * Bounded institutional match recalculation for serverless execution.
  */
-export async function recalculateMatchesForCollege(collegeId: string, limit = 100): Promise<{ processed: number; matchesCreated: number }> {
+export async function recalculateMatchesForCollege(
+  collegeId: string,
+  limit = 40
+): Promise<{ processed: number; matchesCreated: number }> {
   const lostItems = await prisma.item.findMany({
     where: {
       collegeId,
@@ -608,13 +623,14 @@ export async function recalculateMatchesForCollege(collegeId: string, limit = 10
       status: { in: [ItemStatus.OPEN, ItemStatus.POTENTIAL_MATCH] },
       isArchived: false,
     },
-    take: limit,
+    orderBy: { createdAt: 'desc' },
+    take: Math.min(limit, 100),
+    select: { id: true },
   });
 
   let matchesCreated = 0;
   for (const lost of lostItems) {
-    await triggerMatchingEngineForItem(lost.id);
-    matchesCreated++;
+    matchesCreated += await triggerMatchingEngineForItem(lost.id);
   }
 
   return { processed: lostItems.length, matchesCreated };

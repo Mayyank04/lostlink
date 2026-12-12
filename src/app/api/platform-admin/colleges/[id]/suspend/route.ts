@@ -3,29 +3,36 @@ import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
 import { CollegeStatus } from '@prisma/client';
 
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
+    const { id } = await params;
 
     let reason = 'Suspended by platform administration';
     try {
       const body = await req.json();
-      if (body.reason) reason = body.reason.trim();
+      if (typeof body?.reason === 'string' && body.reason.trim()) {
+        reason = body.reason.trim();
+      }
     } catch {
       // Body optional
     }
 
-    const college = await prisma.college.findUnique({
-      where: { id: params.id },
-    });
+    const college = await prisma.college.findUnique({ where: { id } });
     if (!college) {
       return NextResponse.json({ error: 'College not found' }, { status: 404 });
     }
 
     const updated = await prisma.$transaction(async (tx) => {
       const col = await tx.college.update({
-        where: { id: params.id },
+        where: { id },
         data: {
           status: CollegeStatus.SUSPENDED,
           reviewNotes: reason,
@@ -39,16 +46,23 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           action: 'SUSPEND_COLLEGE',
           resourceType: 'COLLEGE',
           resourceId: col.id,
-          metadata: JSON.stringify({ reason, suspendedBy: user.email, timestamp: new Date().toISOString() }),
+          metadata: JSON.stringify({
+            reason,
+            suspendedBy: user.email,
+            timestamp: new Date().toISOString(),
+          }),
         },
       });
 
       return col;
     });
 
-    return NextResponse.json({ message: `College "${updated.name}" has been suspended`, college: updated });
+    return NextResponse.json({
+      success: true,
+      message: `College "${updated.name}" has been suspended`,
+      college: updated,
+    });
   } catch (error) {
     return errorResponse(error);
   }
 }
-

@@ -1,118 +1,111 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
-import { ClaimStatus, UserRole } from '@prisma/client';
+import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
+import { ClaimStatus } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const requestEvidenceSchema = z.object({
-  questions: z.array(z.string()).min(1, 'Please provide at least one verification question'),
-  message: z.string().optional(),
+  message: z.string().trim().min(5, 'Specify what additional proof is requested').max(1000),
 });
+
+const REQUESTABLE_STATUSES = new Set<ClaimStatus>([
+  ClaimStatus.PENDING,
+  ClaimStatus.UNDER_REVIEW,
+]);
 
 export async function POST(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
-    const { id } = params;
+    const { id } = await params;
 
     const claim = await prisma.claim.findUnique({
       where: { id },
-      include: {
-        item: {
-          include: {
-            college: true,
-          },
-        },
-        claimant: true,
-      },
+      include: { item: true },
     });
 
     if (!claim) {
       return NextResponse.json({ error: 'Claim not found' }, { status: 404 });
     }
 
-    const isItemFinder = claim.item.reporterId === user.id;
-    const isCollegeAdmin =
-      user.role === UserRole.PLATFORM_ADMIN ||
-      user.memberships.some(
-        (m) =>
-          m.collegeId === claim.item.collegeId &&
-          (user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR)
-      );
-
-    if (!isItemFinder && !isCollegeAdmin) {
+    const isFinder = claim.item.reporterId === user.id;
+    const isAdmin = isCollegeAdminFor(user, claim.item.collegeId);
+    if (!isFinder && !isAdmin) {
       return NextResponse.json(
-        { error: 'Only the item finder or campus moderator can request additional evidence' },
+        { error: 'Only the finder or a verified campus custodian may request more evidence.' },
         { status: 403 }
       );
     }
 
-    const body = await req.json();
-    const result = requestEvidenceSchema.safeParse(body);
-    if (!result.success) {
-      return NextResponse.json({ error: result.error.issues[0]?.message || 'Invalid input' }, { status: 400 });
+    if (!REQUESTABLE_STATUSES.has(claim.status)) {
+      return NextResponse.json(
+        { error: `Cannot request evidence for a claim in ${claim.status} status.` },
+        { status: 400 }
+      );
     }
 
-    const { questions, message } = result.data;
-
-    const note = `[Evidence Requested]: ${questions.join('; ')}${message ? ` (Note: ${message})` : ''}`;
+    const body = await req.json().catch(() => null);
+    const parsed = requestEvidenceSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Request message is required' },
+        { status: 400 }
+      );
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
-      const c = await tx.claim.update({
+      const current = await tx.claim.findUnique({ where: { id } });
+      if (!current || !REQUESTABLE_STATUSES.has(current.status)) {
+        throw new Error('Claim status no longer permits requesting additional evidence.');
+      }
+
+      const updatedClaim = await tx.claim.update({
         where: { id },
         data: {
           status: ClaimStatus.UNDER_REVIEW,
-          additionalProofNotes: claim.additionalProofNotes
-            ? `${claim.additionalProofNotes}\n${note}`
-            : note,
+          additionalProofNotes: `${current.additionalProofNotes || ''}\n[Custodian Request]: ${parsed.data.message}`.trim(),
         },
       });
 
       await tx.claimStatusHistory.create({
         data: {
           claimId: claim.id,
-          fromStatus: claim.status,
+          fromStatus: current.status,
           toStatus: ClaimStatus.UNDER_REVIEW,
           actorId: user.id,
-          notes: note,
+          notes: `Requested additional proof: ${parsed.data.message}`,
         },
       });
 
       await tx.notification.create({
         data: {
           userId: claim.claimantId,
-          type: 'claim_evidence_requested',
-          title: 'Additional Verification Needed',
-          message: `The custodian for "${claim.item.name}" has requested additional proof before releasing the item.`,
+          type: 'claim_received',
+          title: 'Additional Ownership Proof Requested',
+          message: `The reviewer requested more verification details for "${claim.item.name}".`,
           resourceId: claim.id,
           linkUrl: `/claims/${claim.id}`,
         },
       });
 
-      await tx.auditLog.create({
-        data: {
-          actorId: user.id,
-          collegeId: claim.item.collegeId,
-          action: 'CLAIM_REQUEST_EVIDENCE',
-          resourceType: 'CLAIM',
-          resourceId: claim.id,
-          metadata: JSON.stringify({ questions, message }),
-        },
-      });
-
-      return c;
+      return updatedClaim;
     });
 
     return NextResponse.json({
-      message: 'Evidence request submitted successfully',
-      claim: updated,
+      success: true,
+      message: 'Evidence request sent to claimant.',
+      claim: {
+        id: updated.id,
+        referenceNumber: updated.referenceNumber,
+        status: updated.status,
+      },
     });
   } catch (error) {
     return errorResponse(error);
   }
 }
-

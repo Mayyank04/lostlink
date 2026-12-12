@@ -1,29 +1,34 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
-import { ClaimStatus, UserRole } from '@prisma/client';
+import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
+import { ClaimStatus, HandoverStatus } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const disputeSchema = z.object({
-  reason: z.string().min(5, 'Please provide a clear reason for disputing this claim'),
+  reason: z.string().trim().min(5, 'Please explain the reason for the dispute').max(1500),
 });
+
+const DISPUTABLE_STATUSES = new Set<ClaimStatus>([
+  ClaimStatus.PENDING,
+  ClaimStatus.UNDER_REVIEW,
+  ClaimStatus.APPROVED,
+  ClaimStatus.HANDOVER_PENDING,
+]);
 
 export async function POST(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
-    const { id } = params;
+    const { id } = await params;
 
     const claim = await prisma.claim.findUnique({
       where: { id },
-      include: {
-        item: { include: { college: true } },
-        claimant: true,
-      },
+      include: { item: true },
     });
 
     if (!claim) {
@@ -32,36 +37,43 @@ export async function POST(
 
     const isClaimant = claim.claimantId === user.id;
     const isFinder = claim.item.reporterId === user.id;
-    const isCollegeAdmin =
-      user.role === UserRole.PLATFORM_ADMIN ||
-      user.memberships.some(
-        (m) =>
-          m.collegeId === claim.item.collegeId &&
-          (user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR)
-      );
+    const isAdmin = isCollegeAdminFor(user, claim.item.collegeId);
 
-    if (!isClaimant && !isFinder && !isCollegeAdmin) {
+    if (!isClaimant && !isFinder && !isAdmin) {
       return NextResponse.json(
-        { error: 'You are not authorized to dispute this claim' },
+        { error: 'You are not authorized to dispute this claim.' },
         { status: 403 }
       );
     }
 
-    const body = await req.json();
-    const result = disputeSchema.safeParse(body);
-    if (!result.success) {
-      return NextResponse.json({ error: result.error.issues[0]?.message || 'Invalid input' }, { status: 400 });
+    if (!DISPUTABLE_STATUSES.has(claim.status)) {
+      return NextResponse.json(
+        { error: `Cannot dispute a claim in ${claim.status} status.` },
+        { status: 400 }
+      );
     }
 
-    const { reason } = result.data;
+    const body = await req.json().catch(() => null);
+    const parsed = disputeSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Dispute reason is required' },
+        { status: 400 }
+      );
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
-      const c = await tx.claim.update({
+      const updatedClaim = await tx.claim.update({
         where: { id },
         data: {
           status: ClaimStatus.DISPUTED,
-          rejectionReason: reason,
+          handoverCode: null,
         },
+      });
+
+      await tx.handoverChallenge.updateMany({
+        where: { claimId: claim.id, status: HandoverStatus.PENDING },
+        data: { status: HandoverStatus.CANCELLED },
       });
 
       await tx.claimStatusHistory.create({
@@ -70,8 +82,20 @@ export async function POST(
           fromStatus: claim.status,
           toStatus: ClaimStatus.DISPUTED,
           actorId: user.id,
-          reasonCode: 'DISPUTED_BY_USER',
-          notes: reason,
+          reasonCode: 'DISPUTE_OPENED',
+          notes: parsed.data.reason,
+        },
+      });
+
+      const otherUserId = isClaimant ? claim.item.reporterId : claim.claimantId;
+      await tx.notification.create({
+        data: {
+          userId: otherUserId,
+          type: 'claim_disputed',
+          title: 'Claim Marked for Custody Review',
+          message: `A dispute has been raised on claim ${claim.referenceNumber}. Campus custodians will review the evidence.`,
+          resourceId: claim.id,
+          linkUrl: `/claims/${claim.id}`,
         },
       });
 
@@ -82,34 +106,23 @@ export async function POST(
           action: 'CLAIM_DISPUTED',
           resourceType: 'CLAIM',
           resourceId: claim.id,
-          metadata: JSON.stringify({ reason }),
+          metadata: JSON.stringify({ reason: parsed.data.reason }),
         },
       });
 
-      // Notify other parties
-      const targetUserIds = [claim.claimantId, claim.item.reporterId].filter((uid) => uid !== user.id);
-      for (const targetId of targetUserIds) {
-        await tx.notification.create({
-          data: {
-            userId: targetId,
-            type: 'claim_disputed',
-            title: 'Claim Marked as Disputed ⚠️',
-            message: `A dispute has been raised on claim for "${claim.item.name}": ${reason}. Campus security desk will arbitrate.`,
-            resourceId: claim.id,
-            linkUrl: `/claims/${claim.id}`,
-          },
-        });
-      }
-
-      return c;
+      return updatedClaim;
     });
 
     return NextResponse.json({
-      message: 'Claim disputed successfully; forwarded to campus moderator',
-      claim: updated,
+      success: true,
+      message: 'Claim escalated for campus custodian review.',
+      claim: {
+        id: updated.id,
+        referenceNumber: updated.referenceNumber,
+        status: updated.status,
+      },
     });
   } catch (error) {
     return errorResponse(error);
   }
 }
-

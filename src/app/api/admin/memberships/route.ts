@@ -1,35 +1,31 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
-import { UserRole } from '@prisma/client';
+import {
+  requireAuth,
+  resolveAuthorizedAdminCollegeId,
+  errorResponse,
+} from '@/lib/auth/tenant';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
   try {
     const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
-    const collegeId = searchParams.get('collegeId') || user.memberships[0]?.collegeId;
-
-    const isPlatformAdmin = user.role === UserRole.PLATFORM_ADMIN;
-    const isCollegeAdmin = user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR;
-
-    if (!isPlatformAdmin && !isCollegeAdmin) {
-      return NextResponse.json(
-        { error: 'Administrative privileges required' },
-        { status: 403 }
-      );
-    }
+    const requestedCollegeId = searchParams.get('collegeId');
+    const collegeId = resolveAuthorizedAdminCollegeId(user, requestedCollegeId);
 
     const memberships = await prisma.collegeMembership.findMany({
       where: {
-        ...(collegeId && collegeId !== 'all' ? { collegeId } : {}),
+        ...(collegeId ? { collegeId } : {}),
       },
       include: {
-        user: { select: { id: true, name: true, email: true, createdAt: true, role: true } },
+        user: { select: { id: true, name: true, email: true, createdAt: true, role: true, status: true } },
         college: { select: { id: true, name: true } },
       },
       orderBy: { createdAt: 'desc' },
+      take: 100,
     });
 
     return NextResponse.json({
@@ -41,7 +37,10 @@ export async function GET(req: Request) {
         collegeId: m.collegeId,
         collegeName: m.college.name,
         role: m.user.role,
+        userStatus: m.user.status,
         status: m.status,
+        verificationMethod: m.verificationMethod,
+        verificationNotes: m.verificationNotes,
         studentIdentifier: m.studentIdentifier,
         verifiedAt: m.verifiedAt?.toISOString() || null,
         createdAt: m.createdAt.toISOString(),

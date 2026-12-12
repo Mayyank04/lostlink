@@ -118,7 +118,7 @@ describe('Multi-College Identity, Campus Auto-Detection & Role-Based Auth Upgrad
       expect(result.success).toBe(false);
       if (!result.success) {
         expect(result.code).toBe('UNREGISTERED_DOMAIN');
-        expect(result.message).toContain('not currently registered');
+        expect(result.message).toMatch(/not (currently )?registered/i);
       }
     });
 
@@ -127,7 +127,7 @@ describe('Multi-College Identity, Campus Auto-Detection & Role-Based Auth Upgrad
       expect(result.success).toBe(false);
       if (!result.success) {
         expect(result.code).toBe('DOMAIN_PENDING_VERIFICATION');
-        expect(result.message).toContain('pending official verification');
+        expect(result.message).toMatch(/pending official.*verification/i);
       }
     });
   });

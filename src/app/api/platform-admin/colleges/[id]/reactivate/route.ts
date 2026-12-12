@@ -3,21 +3,26 @@ import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
 import { CollegeStatus } from '@prisma/client';
 
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
+    const { id } = await params;
 
-    const college = await prisma.college.findUnique({
-      where: { id: params.id },
-    });
+    const college = await prisma.college.findUnique({ where: { id } });
     if (!college) {
       return NextResponse.json({ error: 'College not found' }, { status: 404 });
     }
 
     const updated = await prisma.$transaction(async (tx) => {
       const col = await tx.college.update({
-        where: { id: params.id },
+        where: { id },
         data: {
           status: CollegeStatus.ACTIVE,
           isArchived: false,
@@ -31,16 +36,22 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           action: 'REACTIVATE_COLLEGE',
           resourceType: 'COLLEGE',
           resourceId: col.id,
-          metadata: JSON.stringify({ reactivatedBy: user.email, timestamp: new Date().toISOString() }),
+          metadata: JSON.stringify({
+            reactivatedBy: user.email,
+            timestamp: new Date().toISOString(),
+          }),
         },
       });
 
       return col;
     });
 
-    return NextResponse.json({ message: `College "${updated.name}" has been reactivated`, college: updated });
+    return NextResponse.json({
+      success: true,
+      message: `College "${updated.name}" has been reactivated`,
+      college: updated,
+    });
   } catch (error) {
     return errorResponse(error);
   }
 }
-

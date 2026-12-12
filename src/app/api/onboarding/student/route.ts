@@ -1,28 +1,33 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { getCurrentUser } from '@/lib/auth/session';
-import { checkRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import {
+  getCurrentUser,
+  refreshSessionCookie,
+  getSessionCookieOptions,
+  SESSION_COOKIE_NAME,
+} from '@/lib/auth/session';
+import { isActiveVerifiedMembership } from '@/lib/auth/tenant';
+import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { validateSafeUrl } from '@/lib/security/ssrf';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const studentOnboardingSchema = z.object({
-  name: z.string().min(2, 'Full name must be at least 2 characters').trim(),
-  studentIdNumber: z.string().min(2, 'Student ID / Enrollment number is required').trim(),
-  course: z.string().min(2, 'Course / Program is required').trim(),
-  department: z.string().min(2, 'Department is required').trim(),
-  batch: z.string().min(4, 'Batch is required (e.g. 2023-2027)').trim(),
+  name: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120),
+  studentIdNumber: z.string().trim().min(2, 'Student ID / Enrollment number is required').max(64),
+  course: z.string().trim().min(2, 'Course / Program is required').max(120),
+  department: z.string().trim().min(2, 'Department is required').max(120),
+  batch: z.string().trim().min(4, 'Batch is required (e.g. 2023-2027)').max(32),
   admissionYear: z.coerce.number().int().min(2000).max(2035, 'Invalid admission year'),
   currentYear: z.coerce.number().int().min(1).max(6, 'Academic year must be between 1 and 6'),
-  section: z.string().trim().optional().nullable(),
+  section: z.string().trim().max(32).optional().nullable(),
   semester: z.coerce.number().int().min(1).max(12).optional().nullable(),
-  phoneNumber: z.string().trim().optional().nullable(),
-  avatarUrl: z.string().trim().optional().nullable(),
+  phoneNumber: z.string().trim().max(24).optional().nullable(),
+  avatarUrl: z.string().trim().max(512).optional().nullable(),
 });
 
-/**
- * GET /api/onboarding/student - Fetch authenticated student onboarding context & verified college
- */
 export async function GET(req: Request) {
   try {
     const user = await getCurrentUser(req);
@@ -34,10 +39,13 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: 'Onboarding is exclusively for students' }, { status: 403 });
     }
 
-    const verifiedMembership = user.memberships.find((m) => m.status === 'VERIFIED');
+    const verifiedMembership = user.memberships.find(isActiveVerifiedMembership);
     if (!verifiedMembership || !user.emailVerified) {
       return NextResponse.json(
-        { error: 'Institutional college membership and email must be verified via OTP before accessing onboarding.' },
+        {
+          error:
+            'Active institutional college membership and verified email are required before accessing onboarding.',
+        },
         { status: 403 }
       );
     }
@@ -71,38 +79,38 @@ export async function GET(req: Request) {
   }
 }
 
-/**
- * POST /api/onboarding/student - Complete first-time student academic onboarding
- */
 export async function POST(req: Request) {
   try {
-    const ip = getClientIp(req);
-    const rate = checkRateLimit(`onboarding:${ip}`, 10, 60 * 1000);
-    if (!rate.allowed) {
-      return NextResponse.json(
-        { error: 'Too many requests. Please slow down.' },
-        { status: 429 }
-      );
-    }
-
     const user = await getCurrentUser(req);
     if (!user) {
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+    }
+
+    const ip = getClientIp(req);
+    const rate = await checkDistributedRateLimit(`onboarding:${user.id}:${ip}`, 10, 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: 'Too many requests. Please slow down.' },
+        { status: rate.unavailable ? 503 : 429 }
+      );
     }
 
     if (user.role !== 'STUDENT') {
       return NextResponse.json({ error: 'Onboarding is exclusively for students' }, { status: 403 });
     }
 
-    const verifiedMembership = user.memberships.find((m) => m.status === 'VERIFIED');
+    const verifiedMembership = user.memberships.find(isActiveVerifiedMembership);
     if (!verifiedMembership || !user.emailVerified) {
       return NextResponse.json(
-        { error: 'Institutional college membership and email must be verified via OTP before completing onboarding.' },
+        {
+          error:
+            'Active institutional college membership and verified email are required before completing onboarding.',
+        },
         { status: 403 }
       );
     }
 
-    const body = await req.json().catch(() => ({}));
+    const body = await req.json().catch(() => null);
     const parseResult = studentOnboardingSchema.safeParse(body);
     if (!parseResult.success) {
       return NextResponse.json(
@@ -125,9 +133,22 @@ export async function POST(req: Request) {
       avatarUrl,
     } = parseResult.data;
 
-    // Execute atomic update of academic profile and user record
+    let safeAvatarUrl: string | null = null;
+    if (avatarUrl) {
+      const check = validateSafeUrl(avatarUrl, {
+        allowedProtocols: ['https:'],
+        allowRelative: true,
+      });
+      if (!check.safe) {
+        return NextResponse.json({ error: 'Invalid avatar URL provided.' }, { status: 400 });
+      }
+      safeAvatarUrl = check.normalizedUrl || null;
+    }
+
+    const batchYears = batch.match(/(\d{4})\s*-\s*(\d{4})/);
+    const gradYear = batchYears ? parseInt(batchYears[2], 10) : admissionYear + 4;
+
     await prisma.$transaction(async (tx) => {
-      // 1. Upsert StudentProfile
       await tx.studentProfile.upsert({
         where: { userId: user.id },
         update: {
@@ -140,7 +161,7 @@ export async function POST(req: Request) {
           section: section || null,
           semester: semester || null,
           phoneNumber: phoneNumber || null,
-          avatarUrl: avatarUrl || null,
+          avatarUrl: safeAvatarUrl,
           isOnboardingDone: true,
           completedAt: new Date(),
         },
@@ -155,26 +176,24 @@ export async function POST(req: Request) {
           section: section || null,
           semester: semester || null,
           phoneNumber: phoneNumber || null,
-          avatarUrl: avatarUrl || null,
+          avatarUrl: safeAvatarUrl,
           isOnboardingDone: true,
           completedAt: new Date(),
         },
       });
 
-      // 2. Update User profile traits
       await tx.user.update({
         where: { id: user.id },
         data: {
           name,
           phone: phoneNumber || user.phone,
           department,
-          gradYear: admissionYear + 4,
-          image: avatarUrl || user.image,
+          gradYear,
+          image: safeAvatarUrl || user.image,
           isOnboarded: true,
         },
       });
 
-      // 3. Update Membership student identifier
       await tx.collegeMembership.update({
         where: { id: verifiedMembership.id },
         data: {
@@ -182,7 +201,6 @@ export async function POST(req: Request) {
         },
       });
 
-      // 4. Audit Log
       await tx.auditLog.create({
         data: {
           actorId: user.id,
@@ -190,28 +208,38 @@ export async function POST(req: Request) {
           action: 'STUDENT_ONBOARDING_COMPLETED',
           resourceType: 'STUDENT_PROFILE',
           resourceId: user.id,
+          ipAddress: ip,
           metadata: JSON.stringify({
             course,
             department,
             batch,
             admissionYear,
             currentYear,
-            studentIdNumber,
-            timestamp: new Date().toISOString(),
           }),
         },
       });
     });
 
+    // CRITICAL FIX: Refresh session JWT immediately so middleware sees isOnboarded: true
+    const freshSession = await refreshSessionCookie(user.id, req);
+
     const targetRedirect = verifiedMembership.college.slug
       ? `/campus/${verifiedMembership.college.slug}/dashboard`
       : '/dashboard';
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
-      message: 'Academic profile completed successfully. Welcome to your campus dashboard!',
+      message: 'Academic profile completed successfully.',
       redirectTo: targetRedirect,
     });
+
+    response.cookies.set(
+      SESSION_COOKIE_NAME,
+      freshSession.token,
+      getSessionCookieOptions(freshSession.expiresAt)
+    );
+
+    return response;
   } catch (error) {
     console.error('Error completing student onboarding:', error);
     return NextResponse.json(

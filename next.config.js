@@ -1,19 +1,86 @@
 /** @type {import('next').NextConfig} */
+
+function extractHostname(urlString) {
+  if (!urlString) return null;
+  try {
+    return new URL(urlString).hostname;
+  } catch {
+    return null;
+  }
+}
+
+const isProduction = process.env.NODE_ENV === 'production';
+const isLocalHttp =
+  (process.env.APP_URL || '').startsWith('http://localhost') ||
+  (process.env.APP_URL || '').startsWith('http://127.0.0.1');
+const enforceHttpsHeaders = isProduction && !isLocalHttp;
+const supabaseHost = extractHostname(process.env.SUPABASE_URL);
+const storagePublicHost = extractHostname(process.env.STORAGE_PUBLIC_URL);
+const storageEndpointHost = extractHostname(process.env.STORAGE_ENDPOINT);
+
+const remotePatterns = [
+  { protocol: 'https', hostname: '*.supabase.co' },
+  { protocol: 'https', hostname: '*.r2.dev' },
+  { protocol: 'https', hostname: '*.r2.cloudflarestorage.com' },
+  { protocol: 'https', hostname: '*.amazonaws.com' },
+];
+
+for (const host of [supabaseHost, storagePublicHost, storageEndpointHost]) {
+  if (host && !remotePatterns.some((p) => p.hostname === host)) {
+    remotePatterns.push({ protocol: 'https', hostname: host });
+  }
+}
+
+const imgSources = [
+  "'self'",
+  'data:',
+  'blob:',
+  'https://*.supabase.co',
+  'https://*.r2.dev',
+  'https://*.r2.cloudflarestorage.com',
+  'https://*.amazonaws.com',
+];
+
+const connectSources = [
+  "'self'",
+  'https://*.supabase.co',
+  'https://*.r2.cloudflarestorage.com',
+  'https://*.amazonaws.com',
+];
+
+for (const host of [supabaseHost, storagePublicHost, storageEndpointHost]) {
+  if (host) {
+    const origin = `https://${host}`;
+    if (!imgSources.includes(origin)) imgSources.push(origin);
+    if (!connectSources.includes(origin)) connectSources.push(origin);
+  }
+}
+
+const cspDirectives = [
+  "default-src 'self'",
+  isProduction
+    ? "script-src 'self' 'unsafe-inline'"
+    : "script-src 'self' 'unsafe-eval' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  `img-src ${imgSources.join(' ')}`,
+  `connect-src ${connectSources.join(' ')}`,
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  ...(enforceHttpsHeaders ? ['upgrade-insecure-requests'] : []),
+];
+
 const nextConfig = {
-  output: 'standalone',
+  ...(process.env.NEXT_STANDALONE === 'true' ? { output: 'standalone' } : {}),
   reactStrictMode: true,
+  poweredByHeader: false,
   productionBrowserSourceMaps: false,
   images: {
-    remotePatterns: [
-      {
-        protocol: 'https',
-        hostname: '**',
-      },
-    ],
+    remotePatterns,
   },
-  experimental: {
-    serverComponentsExternalPackages: ['@prisma/client', 'argon2', '@aws-sdk/client-s3'],
-  },
+  serverExternalPackages: ['@prisma/client', 'argon2', '@aws-sdk/client-s3'],
   webpack: (config, { isServer }) => {
     if (!isServer) {
       config.resolve.fallback = {
@@ -29,16 +96,33 @@ const nextConfig = {
   async headers() {
     return [
       {
+        source: '/api/:path*',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'no-store, no-cache, must-revalidate, private',
+          },
+          {
+            key: 'X-Content-Type-Options',
+            value: 'nosniff',
+          },
+        ],
+      },
+      {
         source: '/:path*',
         headers: [
           {
             key: 'X-DNS-Prefetch-Control',
             value: 'on',
           },
-          {
-            key: 'Strict-Transport-Security',
-            value: 'max-age=63072000; includeSubDomains; preload',
-          },
+          ...(enforceHttpsHeaders
+            ? [
+                {
+                  key: 'Strict-Transport-Security',
+                  value: 'max-age=63072000; includeSubDomains; preload',
+                },
+              ]
+            : []),
           {
             key: 'X-Frame-Options',
             value: 'DENY',
@@ -57,17 +141,7 @@ const nextConfig = {
           },
           {
             key: 'Content-Security-Policy',
-            value: [
-              "default-src 'self'",
-              "script-src 'self' 'unsafe-eval' 'unsafe-inline'",
-              "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-              "font-src 'self' https://fonts.gstatic.com data:",
-              "img-src 'self' data: blob: https:",
-              "connect-src 'self' https: ws: wss:",
-              "frame-ancestors 'none'",
-              "base-uri 'self'",
-              "form-action 'self'",
-            ].join('; '),
+            value: cspDirectives.join('; '),
           },
         ],
       },

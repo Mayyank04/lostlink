@@ -1,42 +1,53 @@
 import crypto from 'crypto';
+import { getOtpHmacSecret } from '@/lib/config/env';
 
 /**
- * Generates a cryptographically secure 6-digit numeric OTP
+ * Generates a cryptographically secure 6-digit numeric handover OTP.
  */
 export function generateOTP(): string {
   return crypto.randomInt(100000, 1000000).toString();
 }
 
 /**
- * Generates a cryptographically secure URL-safe QR token
+ * Generates a cryptographically secure URL-safe QR token.
  */
 export function generateQrToken(): string {
   return crypto.randomBytes(24).toString('hex');
 }
 
 /**
- * Computes SHA-256 digest hex of a token or OTP
+ * Computes a keyed HMAC-SHA256 digest of a handover OTP or QR token.
  */
 export function hashToken(token: string): string {
-  return crypto.createHash('sha256').update(token.trim()).digest('hex');
+  return crypto
+    .createHmac('sha256', getOtpHmacSecret())
+    .update(`handover:${token.trim()}`)
+    .digest('hex');
 }
 
 /**
- * Timing-safe comparison of a candidate token against a stored SHA-256 hash
+ * Timing-safe comparison of a candidate token against a stored HMAC-SHA256 hash.
+ * Also supports legacy unsalted SHA-256 hashes for records created before migration.
  */
 export function verifyTokenHash(candidateToken: string, storedHash: string): boolean {
   try {
-    const candidateHash = hashToken(candidateToken);
-    const candidateBuf = Buffer.from(candidateHash, 'hex');
     const storedBuf = Buffer.from(storedHash, 'hex');
 
-    if (candidateBuf.length !== storedBuf.length) {
-      return false;
+    const hmacHash = hashToken(candidateToken);
+    const hmacBuf = Buffer.from(hmacHash, 'hex');
+    if (hmacBuf.length === storedBuf.length && crypto.timingSafeEqual(hmacBuf, storedBuf)) {
+      return true;
     }
 
-    return crypto.timingSafeEqual(candidateBuf, storedBuf);
+    // Legacy unsalted SHA-256 verification compatibility for pre-existing handover rows
+    const legacyHash = crypto.createHash('sha256').update(candidateToken.trim()).digest('hex');
+    const legacyBuf = Buffer.from(legacyHash, 'hex');
+    if (legacyBuf.length === storedBuf.length && crypto.timingSafeEqual(legacyBuf, storedBuf)) {
+      return true;
+    }
+
+    return false;
   } catch {
     return false;
   }
 }
-

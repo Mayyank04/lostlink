@@ -1,7 +1,36 @@
 import { NextRequest } from 'next/server';
 
+function getAllowedHosts(req: Request | NextRequest): Set<string> {
+  const hosts = new Set<string>();
+
+  const host = req.headers.get('host')?.trim().toLowerCase();
+  if (host) hosts.add(host);
+
+  const forwardedHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase();
+  if (forwardedHost) hosts.add(forwardedHost);
+
+  const appUrls = [
+    process.env.APP_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : undefined,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+  ];
+
+  for (const raw of appUrls) {
+    if (!raw) continue;
+    try {
+      hosts.add(new URL(raw).host.toLowerCase());
+    } catch {
+      // Ignore malformed env URL
+    }
+  }
+
+  return hosts;
+}
+
 /**
- * Validates Origin and Sec-Fetch-Site headers on state-changing requests to prevent CSRF
+ * Validates Origin, Referer, and Sec-Fetch-Site headers on state-changing requests to prevent CSRF.
  */
 export function validateCsrfOrigin(req: Request | NextRequest): { valid: boolean; reason?: string } {
   const method = req.method.toUpperCase();
@@ -12,33 +41,60 @@ export function validateCsrfOrigin(req: Request | NextRequest): { valid: boolean
   }
 
   // 1. Check Sec-Fetch-Site header (modern browsers)
-  const fetchSite = req.headers.get('sec-fetch-site');
+  const fetchSite = req.headers.get('sec-fetch-site')?.toLowerCase();
   if (fetchSite === 'cross-site') {
     return { valid: false, reason: 'Cross-site request blocked by Sec-Fetch-Site policy' };
   }
 
-  // 2. Validate Origin header
-  const origin = req.headers.get('origin');
-  const host = req.headers.get('host');
+  const allowedHosts = getAllowedHosts(req);
 
-  if (origin && host) {
+  // 2. Validate Origin header when present
+  const origin = req.headers.get('origin');
+  if (origin) {
+    if (origin === 'null') {
+      return { valid: false, reason: 'Opaque null Origin rejected' };
+    }
     try {
       const originUrl = new URL(origin);
-      // Origin host must match request Host
-      if (originUrl.host !== host) {
-        // In local development, permit localhost ports
+      const originHost = originUrl.host.toLowerCase();
+      if (!allowedHosts.has(originHost)) {
         if (
           process.env.NODE_ENV !== 'production' &&
-          originUrl.hostname === 'localhost' &&
-          (host.startsWith('localhost') || host.startsWith('127.0.0.1'))
+          (originUrl.hostname === 'localhost' || originUrl.hostname === '127.0.0.1') &&
+          Array.from(allowedHosts).some((h) => h.startsWith('localhost') || h.startsWith('127.0.0.1'))
         ) {
           return { valid: true };
         }
-        return { valid: false, reason: `Origin host mismatch: ${originUrl.host} vs ${host}` };
+        return { valid: false, reason: `Origin host mismatch: ${originHost}` };
       }
+      return { valid: true };
     } catch {
       return { valid: false, reason: 'Malformed Origin header' };
     }
+  }
+
+  // 3. Fallback to Referer header when Origin is absent on browser requests
+  const referer = req.headers.get('referer');
+  if (referer) {
+    try {
+      const refUrl = new URL(referer);
+      const refHost = refUrl.host.toLowerCase();
+      if (!allowedHosts.has(refHost)) {
+        return { valid: false, reason: `Referer host mismatch: ${refHost}` };
+      }
+      return { valid: true };
+    } catch {
+      return { valid: false, reason: 'Malformed Referer header' };
+    }
+  }
+
+  // 4. In production, reject cookie-authenticated browser mutations missing both Origin and Referer
+  if (
+    process.env.NODE_ENV === 'production' &&
+    req.headers.get('cookie')?.includes('lostlink_session=') &&
+    req.headers.get('sec-fetch-mode')
+  ) {
+    return { valid: false, reason: 'Missing Origin header on browser state-changing request' };
   }
 
   return { valid: true };

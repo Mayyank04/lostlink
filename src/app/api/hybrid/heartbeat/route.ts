@@ -1,68 +1,54 @@
 import { NextResponse } from 'next/server';
-import { validateCampusWorkerRequest } from '@/lib/hybrid/auth';
+import { z } from 'zod';
 import { prisma } from '@/lib/db';
+import { validateCampusWorkerRequest } from '@/lib/hybrid/auth';
 import { JobStatus } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(request: Request) {
+const heartbeatSchema = z.object({
+  workerId: z.string().max(120).optional(),
+  uptime: z.number().min(0).optional(),
+  memoryMb: z.number().min(0).optional(),
+  jobsCompleted: z.number().int().min(0).optional(),
+  timestamp: z.string().max(64).optional(),
+});
+
+export async function POST(req: Request) {
   try {
-    const auth = await validateCampusWorkerRequest(request);
+    const auth = await validateCampusWorkerRequest(req);
     if (!auth.authorized) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
 
-    const { worker } = auth;
-    let metrics: any = null;
-    try {
-      metrics = await request.json();
-    } catch {
-      metrics = {};
+    const body = await req.json().catch(() => ({}));
+    const parsed = heartbeatSchema.safeParse(body);
+
+    if (parsed.success) {
+      await prisma.campusWorkerKey.update({
+        where: { id: auth.worker.id },
+        data: {
+          lastHeartbeatAt: new Date(),
+          metrics: JSON.stringify(parsed.data),
+        },
+      });
     }
 
-    // Persist worker metrics snapshot
-    await prisma.campusWorkerKey.update({
-      where: { id: worker.id },
-      data: {
-        lastHeartbeatAt: new Date(),
-        metrics: JSON.stringify(metrics),
+    const queuedJobs = await prisma.matchingJob.count({
+      where: {
+        status: JobStatus.QUEUED,
+        ...(auth.worker.collegeId ? { collegeId: auth.worker.collegeId } : {}),
       },
     });
 
-    // Count pending work in queue
-    const [queuedJobsCount, activeLeasedCount] = await Promise.all([
-      prisma.matchingJob.count({
-        where: {
-          status: JobStatus.QUEUED,
-          ...(worker.collegeId ? { collegeId: worker.collegeId } : {}),
-        },
-      }),
-      prisma.matchingJob.count({
-        where: {
-          status: JobStatus.LEASED,
-          assignedWorkerId: worker.workerId,
-        },
-      }),
-    ]);
-
-    return NextResponse.json(
-      {
-        status: 'acknowledged',
-        workerId: worker.workerId,
-        serverTimestamp: new Date().toISOString(),
-        queueStatus: {
-          queuedJobs: queuedJobsCount,
-          activeLeasedJobs: activeLeasedCount,
-        },
-      },
-      { status: 200 }
-    );
-  } catch (error: any) {
-    console.error('[API:Hybrid:Heartbeat] Heartbeat processing failed:', error);
-    return NextResponse.json(
-      { error: 'Internal server error processing worker heartbeat' },
-      { status: 500 }
-    );
+    return NextResponse.json({
+      status: 'ok',
+      workerId: auth.worker.workerId,
+      queueStatus: { queuedJobs },
+    });
+  } catch (error) {
+    console.error('[HybridHeartbeat] Error:', error);
+    return NextResponse.json({ error: 'Heartbeat processing failed' }, { status: 500 });
   }
 }
-

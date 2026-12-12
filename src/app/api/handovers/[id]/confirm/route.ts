@@ -1,38 +1,50 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
-import { ClaimStatus, ItemStatus, HandoverStatus, UserRole } from '@prisma/client';
+import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
+import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { ClaimStatus, ItemStatus, HandoverStatus } from '@prisma/client';
 import { verifyTokenHash } from '@/lib/handover/crypto';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const confirmHandoverSchema = z.object({
-  code: z.string().optional(),
-  qrToken: z.string().optional(),
+  code: z.string().trim().max(16).optional(),
+  qrToken: z.string().trim().max(128).optional(),
   moderatorOverride: z.boolean().optional(),
-  notes: z.string().optional(),
+  notes: z.string().trim().max(1000).optional(),
 });
 
 export async function POST(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
-    const { id } = params;
+    const ip = getClientIp(req);
+    const { id } = await params;
+
+    // Rate limit OTP verification attempts per challenge to block 6-digit brute force
+    const rate = await checkDistributedRateLimit(`handover-confirm:${id}:${ip}`, 6, 15 * 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          error: rate.unavailable
+            ? 'Handover verification temporarily unavailable. Please try again shortly.'
+            : 'Too many verification attempts for this handover. Please wait 15 minutes or regenerate the code.',
+        },
+        { status: rate.unavailable ? 503 : 429 }
+      );
+    }
 
     const challenge = await prisma.handoverChallenge.findFirst({
-      where: {
-        OR: [{ id }, { claimId: id }],
-      },
+      where: { OR: [{ id }, { claimId: id }] },
       include: {
         claim: {
           include: {
-            claimant: true,
-            item: {
-              include: { college: true, campus: true },
-            },
+            claimant: { select: { id: true, name: true } },
+            item: { include: { college: true, campus: true } },
           },
         },
       },
@@ -42,46 +54,60 @@ export async function POST(
       return NextResponse.json({ error: 'Handover challenge not found' }, { status: 404 });
     }
 
-    if (challenge.status === HandoverStatus.CONFIRMED) {
-      return NextResponse.json({ error: 'This handover has already been confirmed and completed' }, { status: 400 });
-    }
-
-    const isClaimant = challenge.claim.claimantId === user.id;
     const isFinder = challenge.claim.item.reporterId === user.id;
-    const isCollegeAdmin =
-      user.role === UserRole.PLATFORM_ADMIN ||
-      user.memberships.some(
-        (m) =>
-          m.collegeId === challenge.claim.item.collegeId &&
-          (user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR)
-      );
+    const isCollegeAdmin = isCollegeAdminFor(user, challenge.claim.item.collegeId);
 
-    // The claimant possesses the code; either the finder or the desk officer enters/verifies it.
-    // In special cases, if both parties agree or a moderator facilitates, the desk officer or finder confirms.
-    if (!isFinder && !isCollegeAdmin && !isClaimant) {
+    // STRICT SECURITY: Claimants MUST NOT confirm their own handover!
+    // Only the item finder or a verified campus custodian may confirm physical pickup.
+    if (!isFinder && !isCollegeAdmin) {
       return NextResponse.json(
-        { error: 'You are not authorized to confirm this handover' },
+        {
+          error:
+            'Only the item finder or a verified campus custodian can confirm physical handover.',
+        },
         { status: 403 }
       );
     }
 
-    const body = await req.json();
-    const result = confirmHandoverSchema.safeParse(body);
-    if (!result.success) {
-      return NextResponse.json({ error: result.error.issues[0]?.message || 'Invalid input' }, { status: 400 });
+    if (challenge.status !== HandoverStatus.PENDING) {
+      return NextResponse.json(
+        { error: `This handover challenge is no longer active (status: ${challenge.status}).` },
+        { status: 400 }
+      );
     }
 
-    const { code, qrToken, moderatorOverride, notes } = result.data;
+    if (
+      challenge.claim.status !== ClaimStatus.HANDOVER_PENDING &&
+      challenge.claim.status !== ClaimStatus.APPROVED
+    ) {
+      return NextResponse.json(
+        { error: `Associated claim is not eligible for handover (status: ${challenge.claim.status}).` },
+        { status: 400 }
+      );
+    }
 
-    // Check expiration
     if (new Date() > challenge.expiresAt) {
+      await prisma.handoverChallenge.update({
+        where: { id: challenge.id },
+        data: { status: HandoverStatus.EXPIRED },
+      });
       return NextResponse.json(
         { error: 'Handover challenge has expired. Please generate a new verification code.' },
         { status: 400 }
       );
     }
 
-    // Verify code or QR token
+    const body = await req.json().catch(() => null);
+    const result = confirmHandoverSchema.safeParse(body);
+    if (!result.success) {
+      return NextResponse.json(
+        { error: result.error.issues[0]?.message || 'Invalid input' },
+        { status: 400 }
+      );
+    }
+
+    const { code, qrToken, moderatorOverride, notes } = result.data;
+
     let codeValid = false;
     if (code && verifyTokenHash(code, challenge.codeHash)) {
       codeValid = true;
@@ -93,16 +119,19 @@ export async function POST(
 
     if (!codeValid) {
       return NextResponse.json(
-        { error: 'Invalid verification exchange code. Please ensure you entered the exact 6-digit OTP.' },
+        { error: 'Invalid verification exchange code. Please verify the 6-digit OTP with the claimant.' },
         { status: 400 }
       );
     }
 
-    // Execute atomic completion
     const returnRecord = await prisma.$transaction(async (tx) => {
-      // 1. Update HandoverChallenge
-      const updatedChallenge = await tx.handoverChallenge.update({
-        where: { id: challenge.id },
+      // Atomic single-use confirmation guard prevents concurrent double-confirm
+      const confirmed = await tx.handoverChallenge.updateMany({
+        where: {
+          id: challenge.id,
+          status: HandoverStatus.PENDING,
+          expiresAt: { gt: new Date() },
+        },
         data: {
           status: HandoverStatus.CONFIRMED,
           confirmedByUserId: user.id,
@@ -110,73 +139,83 @@ export async function POST(
         },
       });
 
-      // 2. Update Claim to RETURNED / COMPLETED
+      if (confirmed.count === 0) {
+        throw new Error('Handover challenge was already confirmed or has expired.');
+      }
+
       const updatedClaim = await tx.claim.update({
         where: { id: challenge.claimId },
         data: {
           status: ClaimStatus.RETURNED,
           claimantConfirmed: true,
           finderConfirmed: true,
+          handoverCode: null,
         },
       });
 
-      // 3. Update Item to RETURNED
       const updatedItem = await tx.item.update({
         where: { id: challenge.itemId },
+        data: { status: ItemStatus.RETURNED },
+      });
+
+      // Automatically close any competing pending claims on the returned item
+      await tx.claim.updateMany({
+        where: {
+          itemId: challenge.itemId,
+          id: { not: challenge.claimId },
+          status: { in: [ClaimStatus.PENDING, ClaimStatus.UNDER_REVIEW] },
+        },
         data: {
-          status: ItemStatus.RETURNED,
+          status: ClaimStatus.REJECTED,
+          rejectionReason: 'Item was returned to verified owner via confirmed custody handover.',
         },
       });
 
-      // 4. Update status history
       await tx.claimStatusHistory.create({
         data: {
           claimId: challenge.claimId,
           fromStatus: challenge.claim.status,
           toStatus: ClaimStatus.RETURNED,
           actorId: user.id,
-          notes: notes || `Handover successfully verified via ${code ? '6-digit OTP' : qrToken ? 'QR token' : 'moderator verification'}.`,
+          notes:
+            notes ||
+            `Handover verified via ${code ? '6-digit OTP' : qrToken ? 'QR token' : 'custodian verification'}.`,
         },
       });
 
-      // 5. Dismiss any remaining active matches or pending claims on this item
+      // Resolve all remaining active/unreviewed matches for this item
       await tx.match.updateMany({
         where: {
           OR: [{ lostItemId: challenge.itemId }, { foundItemId: challenge.itemId }],
-          status: 'ACTIVE',
+          status: { in: ['ACTIVE', 'UNREVIEWED'] },
         },
-        data: {
-          status: 'RESOLVED',
-        },
+        data: { status: 'RESOLVED' },
       });
 
-      // 6. Notify Claimant
       await tx.notification.create({
         data: {
           userId: challenge.claim.claimantId,
           type: 'handover_completed',
-          title: 'Handover Confirmed! Item Returned 🎉',
-          message: `Your item "${challenge.claim.item.name}" has been successfully verified and returned. Thank you for using LostLink!`,
+          title: 'Handover Confirmed — Item Returned',
+          message: `Your item "${challenge.claim.item.name}" has been verified and marked as returned.`,
           resourceId: challenge.claimId,
           linkUrl: `/claims/${challenge.claimId}`,
         },
       });
 
-      // 7. Notify Finder
       if (challenge.claim.item.reporterId !== user.id) {
         await tx.notification.create({
           data: {
             userId: challenge.claim.item.reporterId,
             type: 'handover_completed',
-            title: 'Return Complete! Thank You 🌟',
-            message: `The return of "${challenge.claim.item.name}" has been officially completed. You helped reunite a student with their property!`,
+            title: 'Item Return Complete',
+            message: `The return of "${challenge.claim.item.name}" has been completed.`,
             resourceId: challenge.claimId,
             linkUrl: `/claims/${challenge.claimId}`,
           },
         });
       }
 
-      // 8. Audit log
       await tx.auditLog.create({
         data: {
           actorId: user.id,
@@ -187,24 +226,36 @@ export async function POST(
           metadata: JSON.stringify({
             claimId: challenge.claimId,
             itemId: challenge.itemId,
-            confirmedBy: user.name,
             method: code ? 'OTP' : qrToken ? 'QR' : 'ADMIN_OVERRIDE',
           }),
         },
       });
 
-      return { updatedChallenge, updatedClaim, updatedItem };
+      return { updatedClaim, updatedItem };
     });
 
+    // Safe response: NEVER expose codeHash, qrTokenHash, or privateEvidenceReference
     return NextResponse.json({
-      message: 'Physical handover verified! Item status updated to RETURNED.',
       success: true,
-      handover: returnRecord.updatedChallenge,
-      claim: returnRecord.updatedClaim,
-      item: returnRecord.updatedItem,
+      message: 'Physical handover verified. Item status updated to RETURNED.',
+      handover: {
+        id: challenge.id,
+        claimId: challenge.claimId,
+        status: HandoverStatus.CONFIRMED,
+        confirmedAt: new Date().toISOString(),
+      },
+      claim: {
+        id: returnRecord.updatedClaim.id,
+        referenceNumber: returnRecord.updatedClaim.referenceNumber,
+        status: returnRecord.updatedClaim.status,
+      },
+      item: {
+        id: returnRecord.updatedItem.id,
+        reportNumber: returnRecord.updatedItem.reportNumber,
+        status: returnRecord.updatedItem.status,
+      },
     });
   } catch (error) {
     return errorResponse(error);
   }
 }
-

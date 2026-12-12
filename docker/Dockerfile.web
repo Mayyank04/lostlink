@@ -1,10 +1,10 @@
 # ==============================================================================
 # LOSTLINK 2.0 — NEXT.JS PRODUCTION WEB APPLICATION CONTAINER
-# Multi-stage Docker build targeting Debian-slim (Node 20 LTS)
+# Multi-stage Docker build targeting Debian-slim (Node 24 LTS)
 # ==============================================================================
 
 # STAGE 1: Dependencies & Prisma Generation
-FROM node:20-slim AS deps
+FROM node:24-slim AS deps
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -21,7 +21,7 @@ COPY prisma ./prisma
 RUN npm ci && npx prisma generate
 
 # STAGE 2: Application Production Builder
-FROM node:20-slim AS builder
+FROM node:24-slim AS builder
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -34,14 +34,12 @@ COPY . .
 
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
-ENV DATABASE_URL="postgresql://lostlink:lostlink@localhost:5432/lostlink?schema=public"
-ENV NEXTAUTH_SECRET="build-time-secret-key-for-standalone-32chars"
-ENV NEXTAUTH_URL="http://localhost:3000"
+ENV NEXT_STANDALONE=true
 
 RUN npm run build
 
 # STAGE 3: Minimal Production Runner
-FROM node:20-slim AS runner
+FROM node:24-slim AS runner
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

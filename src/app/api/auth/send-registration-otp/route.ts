@@ -1,29 +1,34 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { checkRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { resolveCollegeFromEmail } from '@/lib/college/resolve-college';
 import { createEmailVerificationOTP } from '@/lib/auth/emailVerification';
+import { errorResponse } from '@/lib/auth/tenant';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const sendOtpSchema = z.object({
-  email: z.string().email('Valid institutional email required').toLowerCase().trim(),
+  email: z.string().trim().email('Valid institutional email required').toLowerCase(),
 });
 
 export async function POST(req: Request) {
   try {
     const ip = getClientIp(req);
-    // Rate limit: max 5 requests per 10 minutes per IP
-    const rate = checkRateLimit(`send-reg-otp:${ip}`, 5, 10 * 60 * 1000);
+    const rate = await checkDistributedRateLimit(`send-reg-otp:ip:${ip}`, 5, 10 * 60 * 1000);
     if (!rate.allowed) {
       return NextResponse.json(
-        { error: 'Too many OTP requests. Please wait a few minutes before trying again.' },
-        { status: 429 }
+        {
+          error: rate.unavailable
+            ? 'Verification service temporarily unavailable. Please try again shortly.'
+            : 'Too many OTP requests. Please wait a few minutes before trying again.',
+        },
+        { status: rate.unavailable ? 503 : 429 }
       );
     }
 
-    const body = await req.json().catch(() => ({}));
+    const body = await req.json().catch(() => null);
     const result = sendOtpSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -34,7 +39,18 @@ export async function POST(req: Request) {
 
     const { email } = result.data;
 
-    // 1. Authoritative Server-Side Institutional Domain Resolution
+    const emailRate = await checkDistributedRateLimit(`send-reg-otp:email:${email}`, 4, 15 * 60 * 1000);
+    if (!emailRate.allowed) {
+      return NextResponse.json(
+        {
+          error: emailRate.unavailable
+            ? 'Verification service temporarily unavailable. Please try again shortly.'
+            : 'Too many verification code requests for this email. Please wait a few minutes.',
+        },
+        { status: emailRate.unavailable ? 503 : 429 }
+      );
+    }
+
     const resolution = await resolveCollegeFromEmail(email);
     if (!resolution.success) {
       return NextResponse.json(
@@ -43,9 +59,9 @@ export async function POST(req: Request) {
       );
     }
 
-    // 2. Check if an account already exists
     const existingUser = await prisma.user.findUnique({
       where: { email },
+      select: { id: true },
     });
     if (existingUser) {
       return NextResponse.json(
@@ -54,12 +70,15 @@ export async function POST(req: Request) {
       );
     }
 
-    // 3. Dispatch OTP bound to email and college ID
-    await createEmailVerificationOTP(email, resolution.collegeId);
+    await createEmailVerificationOTP(email, resolution.collegeId, undefined, {
+      purpose: 'REGISTRATION',
+      collegeName: resolution.collegeName,
+      enforceCooldown: true,
+    });
 
     return NextResponse.json({
       success: true,
-      message: `A secure 6-digit verification code has been dispatched to ${email}.`,
+      message: `A 6-digit verification code has been sent to ${email}.`,
       college: {
         id: resolution.collegeId,
         name: resolution.collegeName,
@@ -69,10 +88,6 @@ export async function POST(req: Request) {
       },
     });
   } catch (error) {
-    console.error('Error dispatching registration OTP:', error);
-    return NextResponse.json(
-      { error: 'Failed to dispatch verification code. Please check your institutional email.' },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

@@ -1,27 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
+import { getAppBaseUrl } from '@/lib/config/env';
+import { sendAdminInvitationEmail } from '@/lib/email/provider';
+import { logger } from '@/lib/logger';
 import { UserRole, MembershipStatus } from '@prisma/client';
 import { z } from 'zod';
 import crypto from 'crypto';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 const inviteSchema = z.object({
   email: z.string().email('Valid institutional email required'),
   role: z.enum([UserRole.COLLEGE_ADMIN, UserRole.COLLEGE_MODERATOR]).default(UserRole.COLLEGE_ADMIN),
 });
 
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
+    const { id } = await params;
 
     const body = await req.json();
     const validated = inviteSchema.parse(body);
     const targetEmail = validated.email.trim().toLowerCase();
 
-    const college = await prisma.college.findUnique({
-      where: { id: params.id },
-    });
+    const college = await prisma.college.findUnique({ where: { id } });
     if (!college) {
       return NextResponse.json({ error: 'College not found' }, { status: 404 });
     }
@@ -32,23 +40,38 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       });
 
       if (existingUser) {
-        // Promote user
         const updatedUser = await tx.user.update({
           where: { id: existingUser.id },
-          data: { role: validated.role },
+          data: {
+            role:
+              existingUser.role === UserRole.PLATFORM_ADMIN
+                ? UserRole.PLATFORM_ADMIN
+                : validated.role,
+          },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            status: true,
+          },
         });
 
-        // Add verified college membership
         await tx.collegeMembership.upsert({
           where: {
             userId_collegeId: { userId: existingUser.id, collegeId: college.id },
           },
-          update: { status: MembershipStatus.VERIFIED, verifiedBy: user.email },
+          update: {
+            status: MembershipStatus.VERIFIED,
+            verifiedBy: user.email,
+            verifiedAt: new Date(),
+          },
           create: {
             userId: existingUser.id,
             collegeId: college.id,
             status: MembershipStatus.VERIFIED,
             verifiedBy: user.email,
+            verifiedAt: new Date(),
             verificationMethod: 'PLATFORM_ADMIN_ASSIGNMENT',
           },
         });
@@ -62,7 +85,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
             resourceId: existingUser.id,
             metadata: JSON.stringify({
               targetEmail,
-              assignedRole: validated.role,
+              assignedRole: updatedUser.role,
               collegeSlug: college.slug,
               assignedBy: user.email,
             }),
@@ -70,56 +93,103 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         });
 
         return {
-          status: 'ASSIGNED',
-          message: `User ${existingUser.name} (${existingUser.email}) promoted to ${validated.role} for ${college.name}`,
+          kind: 'ASSIGNED' as const,
           user: updatedUser,
         };
-      } else {
-        // Generate secure 32-byte invitation token
-        const token = `inv_${crypto.randomBytes(24).toString('hex')}`;
-        const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000); // 14 days
-
-        const invitation = await tx.collegeAdminInvitation.create({
-          data: {
-            collegeId: college.id,
-            email: targetEmail,
-            token,
-            role: validated.role,
-            invitedBy: user.email,
-            status: 'PENDING',
-            expiresAt,
-          },
-        });
-
-        await tx.auditLog.create({
-          data: {
-            actorId: user.id,
-            collegeId: college.id,
-            action: 'INVITE_COLLEGE_ADMIN',
-            resourceType: 'COLLEGE_INVITATION',
-            resourceId: invitation.id,
-            metadata: JSON.stringify({
-              targetEmail,
-              invitedRole: validated.role,
-              collegeSlug: college.slug,
-              expiresAt: expiresAt.toISOString(),
-            }),
-          },
-        });
-
-        return {
-          status: 'INVITED',
-          message: `Invitation issued for ${targetEmail}. Token created and active for 14 days.`,
-          invitation,
-        };
       }
+
+      // Revoke older pending invitations for same email + college
+      await tx.collegeAdminInvitation.updateMany({
+        where: {
+          collegeId: college.id,
+          email: targetEmail,
+          status: 'PENDING',
+        },
+        data: { status: 'REVOKED' },
+      });
+
+      const token = `inv_${crypto.randomBytes(24).toString('hex')}`;
+      const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+
+      const invitation = await tx.collegeAdminInvitation.create({
+        data: {
+          collegeId: college.id,
+          email: targetEmail,
+          token,
+          role: validated.role,
+          invitedBy: user.email,
+          status: 'PENDING',
+          expiresAt,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          collegeId: college.id,
+          action: 'INVITE_COLLEGE_ADMIN',
+          resourceType: 'COLLEGE_INVITATION',
+          resourceId: invitation.id,
+          metadata: JSON.stringify({
+            targetEmail,
+            invitedRole: validated.role,
+            collegeSlug: college.slug,
+            expiresAt: expiresAt.toISOString(),
+          }),
+        },
+      });
+
+      return {
+        kind: 'INVITED' as const,
+        invitation,
+      };
     });
 
-    return NextResponse.json(result, { status: 200 });
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: error.issues[0]?.message || 'Validation failed' }, { status: 400 });
+    if (result.kind === 'ASSIGNED') {
+      return NextResponse.json({
+        success: true,
+        status: 'ASSIGNED',
+        message: `User ${result.user.name} (${result.user.email}) assigned as ${result.user.role} for ${college.name}.`,
+        user: result.user,
+      });
     }
+
+    let emailDispatched = false;
+    try {
+      const baseUrl = getAppBaseUrl(req);
+      const inviteUrl = `${baseUrl}/auth/accept-invite?token=${encodeURIComponent(result.invitation.token)}`;
+      await sendAdminInvitationEmail({
+        to: targetEmail,
+        collegeName: college.name,
+        role: validated.role,
+        inviteUrl,
+        invitedBy: user.email,
+        expiresInDays: 14,
+      });
+      emailDispatched = true;
+    } catch (emailErr) {
+      logger.warn('[PlatformAdmin] Invitation created but email dispatch failed', {
+        collegeId: college.id,
+        error: emailErr instanceof Error ? emailErr.message : String(emailErr),
+      });
+    }
+
+    return NextResponse.json({
+      success: true,
+      status: 'INVITED',
+      emailDispatched,
+      message: emailDispatched
+        ? `Administrator invitation emailed to ${targetEmail} (valid for 14 days).`
+        : `Invitation created for ${targetEmail}, but email delivery is unavailable right now.`,
+      invitation: {
+        id: result.invitation.id,
+        email: result.invitation.email,
+        role: result.invitation.role,
+        status: result.invitation.status,
+        expiresAt: result.invitation.expiresAt,
+      },
+    });
+  } catch (error) {
     return errorResponse(error);
   }
 }

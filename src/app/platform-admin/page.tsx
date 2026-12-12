@@ -104,16 +104,16 @@ function PlatformAdminContent() {
 
         <div className="pt-3 flex flex-col sm:flex-row gap-2 justify-center">
           <Link
-            href="/auth/login?redirect=/platform-admin"
-            className="px-5 py-2.5 rounded-xl text-xs font-bold bg-purple-700 text-white hover:bg-purple-800 transition-colors shadow-sm"
+            href="/platform-admin/login"
+            className="px-5 py-2.5 rounded-lg text-xs font-semibold bg-brandTeal-700 text-white hover:bg-brandTeal-800 transition-colors"
           >
             Sign In with Administrator Credentials
           </Link>
           <Link
-            href="/dashboard"
-            className="px-4 py-2.5 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition-colors"
+            href="/"
+            className="px-4 py-2.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition-colors"
           >
-            Return to Student Dashboard
+            Return to Home
           </Link>
         </div>
       </div>
@@ -169,20 +169,20 @@ function PlatformAdminContent() {
       {/* Top Header */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-card flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-purple-700 text-white flex items-center justify-center font-bold shadow-sm shrink-0">
+          <div className="w-12 h-12 rounded-xl bg-brandTeal-700 text-white flex items-center justify-center font-bold shrink-0">
             <Globe2 className="w-6 h-6" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                Super Admin Command Center
+              <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white tracking-tight">
+                Platform Administration
               </h1>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300">
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-brandTeal-50 text-brandTeal-800 dark:bg-brandTeal-950 dark:text-brandTeal-300 border border-brandTeal-200 dark:border-brandTeal-900">
                 PLATFORM_ADMIN
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Federation Governance, Dynamic College Onboarding & Cloud Infrastructure Control
+              Multi-College Governance, Institutional Verification &amp; Serverless Operations
             </p>
           </div>
         </div>
@@ -212,14 +212,14 @@ function PlatformAdminContent() {
           pendingApplicationsCount={pendingAppsCount}
         />
 
-        <main className="flex-1 w-full min-w-0 space-y-4">
+        <section className="flex-1 w-full min-w-0 space-y-4" aria-label="Platform administration content">
           {/* Breadcrumbs */}
           <div className="flex items-center gap-2 text-xs text-slate-500 px-1">
             <Link href="/dashboard" className="hover:text-slate-900 dark:hover:text-white transition-colors">
               Platform
             </Link>
             <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-            <span className="font-semibold text-purple-600">Command Center</span>
+            <span className="font-semibold text-brandTeal-700 dark:text-brandTeal-400">Admin</span>
             <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
             <span className="font-bold text-slate-900 dark:text-white">
               {currentNav?.label || activeSection}
@@ -270,7 +270,7 @@ function PlatformAdminContent() {
           {activeSection === 'security' && <SecuritySection />}
 
           {activeSection === 'settings' && <SettingsSection />}
-        </main>
+        </section>
       </div>
     </div>
   );

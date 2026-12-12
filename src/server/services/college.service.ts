@@ -1,6 +1,7 @@
+import { prisma } from '@/lib/db';
 import { collegeRepository, CollegeFilters } from '../repositories/college.repository';
 import { NotFoundError, ConflictError } from '@/lib/errors';
-import { CollegeStatus, DomainStatus, Prisma } from '@prisma/client';
+import { DomainStatus } from '@prisma/client';
 
 export const collegeService = {
   async getColleges(filters: CollegeFilters) {
@@ -30,33 +31,88 @@ export const collegeService = {
   async addDomain(
     collegeId: string,
     domain: string,
-    verificationStatus: DomainStatus = DomainStatus.VERIFIED,
+    verificationStatus: DomainStatus = DomainStatus.PENDING_VERIFICATION,
     verificationSource?: string,
-    isPrimary: boolean = false
+    isPrimary = false
   ) {
-    const college = await collegeRepository.findById(collegeId);
-    if (!college) throw new NotFoundError('College not found');
-
-    const result = await collegeRepository.addDomain(
-      collegeId,
-      domain,
-      verificationStatus,
-      verificationSource,
-      isPrimary
-    );
-
-    // Keep emailDomains array synced on College for backward compatibility
     const normalized = domain.toLowerCase().trim();
-    if (!college.emailDomains.includes(normalized)) {
-      await collegeRepository.update(collegeId, {
-        emailDomains: [...college.emailDomains, normalized],
-      });
-    }
 
-    return result;
+    return prisma.$transaction(async (tx) => {
+      const college = await tx.college.findUnique({ where: { id: collegeId } });
+      if (!college) throw new NotFoundError('College not found');
+
+      const existing = await tx.collegeEmailDomain.findUnique({
+        where: { domain: normalized },
+      });
+      if (existing && existing.collegeId !== collegeId) {
+        throw new ConflictError(`Domain "${normalized}" is already registered to another institution.`);
+      }
+
+      const record = existing
+        ? await tx.collegeEmailDomain.update({
+            where: { id: existing.id },
+            data: {
+              verificationStatus,
+              verifiedAt: verificationStatus === DomainStatus.VERIFIED ? new Date() : null,
+              verificationSource,
+              isPrimary,
+            },
+          })
+        : await tx.collegeEmailDomain.create({
+            data: {
+              collegeId,
+              domain: normalized,
+              verificationStatus,
+              verifiedAt: verificationStatus === DomainStatus.VERIFIED ? new Date() : null,
+              verificationSource,
+              isPrimary,
+            },
+          });
+
+      // Only add domain to verified emailDomains array when VERIFIED
+      const verifiedDomains = new Set(college.emailDomains.map((d) => d.toLowerCase()));
+      if (verificationStatus === DomainStatus.VERIFIED) {
+        verifiedDomains.add(normalized);
+      } else {
+        verifiedDomains.delete(normalized);
+      }
+
+      await tx.college.update({
+        where: { id: collegeId },
+        data: {
+          emailDomains: Array.from(verifiedDomains),
+        },
+      });
+
+      return record;
+    });
   },
 
   async updateDomainVerification(domainId: string, status: DomainStatus) {
-    return collegeRepository.updateDomainStatus(domainId, status);
+    return prisma.$transaction(async (tx) => {
+      const record = await tx.collegeEmailDomain.update({
+        where: { id: domainId },
+        data: {
+          verificationStatus: status,
+          verifiedAt: status === DomainStatus.VERIFIED ? new Date() : null,
+        },
+      });
+
+      const college = await tx.college.findUnique({ where: { id: record.collegeId } });
+      if (college) {
+        const verifiedSet = new Set(college.emailDomains.map((d) => d.toLowerCase()));
+        if (status === DomainStatus.VERIFIED) {
+          verifiedSet.add(record.domain.toLowerCase());
+        } else {
+          verifiedSet.delete(record.domain.toLowerCase());
+        }
+        await tx.college.update({
+          where: { id: college.id },
+          data: { emailDomains: Array.from(verifiedSet) },
+        });
+      }
+
+      return record;
+    });
   },
 };

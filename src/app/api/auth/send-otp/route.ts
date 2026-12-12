@@ -1,28 +1,37 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { checkRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { prisma } from '@/lib/db';
+import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { resolveCollegeFromEmail } from '@/lib/college/resolve-college';
 import { createEmailVerificationOTP } from '@/lib/auth/emailVerification';
 import { isSandboxModeEnabled, SANDBOX_OTP } from '@/lib/auth/sandbox';
+import { errorResponse } from '@/lib/auth/tenant';
+import { UserRole, UserStatus } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const sendOtpSchema = z.object({
-  email: z.string().email('Valid institutional email required').toLowerCase().trim(),
+  email: z.string().trim().email('Valid institutional email required').toLowerCase(),
+  purpose: z.enum(['LOGIN_OTP', 'REGISTRATION', 'EMAIL_VERIFICATION']).optional(),
 });
 
 export async function POST(req: Request) {
   try {
     const ip = getClientIp(req);
-    const rate = checkRateLimit(`send-otp:${ip}`, 10, 5 * 60 * 1000);
-    if (!rate.allowed) {
+    const ipRate = await checkDistributedRateLimit(`send-otp:ip:${ip}`, 10, 5 * 60 * 1000);
+    if (!ipRate.allowed) {
       return NextResponse.json(
-        { error: 'Too many OTP requests. Please wait a few minutes before trying again.' },
-        { status: 429 }
+        {
+          error: ipRate.unavailable
+            ? 'Verification service temporarily unavailable. Please try again shortly.'
+            : 'Too many OTP requests. Please wait a few minutes before trying again.',
+        },
+        { status: ipRate.unavailable ? 503 : 429 }
       );
     }
 
-    const body = await req.json().catch(() => ({}));
+    const body = await req.json().catch(() => null);
     const result = sendOtpSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -31,7 +40,20 @@ export async function POST(req: Request) {
       );
     }
 
-    const { email } = result.data;
+    const { email, purpose } = result.data;
+
+    // Per-email abuse protection
+    const emailRate = await checkDistributedRateLimit(`send-otp:email:${email}`, 5, 15 * 60 * 1000);
+    if (!emailRate.allowed) {
+      return NextResponse.json(
+        {
+          error: emailRate.unavailable
+            ? 'Verification service temporarily unavailable. Please try again shortly.'
+            : 'Too many verification code requests for this email. Please wait a few minutes.',
+        },
+        { status: emailRate.unavailable ? 503 : 429 }
+      );
+    }
 
     // 1. Authoritative Server-Side Institutional Domain Resolution
     const resolution = await resolveCollegeFromEmail(email);
@@ -42,18 +64,50 @@ export async function POST(req: Request) {
       );
     }
 
+    // 2. Prevent issuing student login OTPs for suspended accounts or admin roles
+    const existingUser = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, role: true, status: true },
+    });
+
+    if (
+      existingUser &&
+      (existingUser.role === UserRole.PLATFORM_ADMIN ||
+        existingUser.role === UserRole.COLLEGE_ADMIN ||
+        existingUser.role === UserRole.COLLEGE_MODERATOR)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'Administrator accounts must sign in via the dedicated administrator portal using password authentication.',
+        },
+        { status: 403 }
+      );
+    }
+
+    if (existingUser && existingUser.status !== UserStatus.ACTIVE) {
+      return NextResponse.json(
+        { error: 'This account is suspended or inactive. Please contact institutional support.' },
+        { status: 403 }
+      );
+    }
+
     const sandbox = isSandboxModeEnabled();
 
-    // 2. Dispatch OTP bound to email and college ID
-    await createEmailVerificationOTP(email, resolution.collegeId);
+    // 3. Dispatch real OTP email bound to email, college, and purpose (with cooldown guard)
+    await createEmailVerificationOTP(email, resolution.collegeId, existingUser?.id, {
+      purpose: purpose || 'LOGIN_OTP',
+      collegeName: resolution.collegeName,
+      enforceCooldown: true,
+    });
 
     return NextResponse.json({
       success: true,
       sandboxMode: sandbox,
-      sandboxOtp: sandbox ? SANDBOX_OTP : undefined,
+      ...(sandbox ? { sandboxOtp: SANDBOX_OTP } : {}),
       message: sandbox
-        ? `SANDBOX MODE ACTIVE — Use test verification OTP: ${SANDBOX_OTP}`
-        : `A secure 6-digit verification code has been dispatched to ${email}.`,
+        ? `LOCAL SANDBOX MODE — Use test verification OTP: ${SANDBOX_OTP}`
+        : `A 6-digit verification code has been sent to ${email}.`,
       college: {
         id: resolution.collegeId,
         name: resolution.collegeName,
@@ -66,10 +120,6 @@ export async function POST(req: Request) {
       },
     });
   } catch (error) {
-    console.error('Error dispatching OTP:', error);
-    return NextResponse.json(
-      { error: 'Failed to dispatch verification code. Please check your institutional email.' },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

@@ -1,11 +1,13 @@
+import crypto from 'crypto';
 import { itemRepository, ItemFilters } from '../repositories/item.repository';
 import { AuthenticatedUser } from '@/lib/auth/session';
-import { requireCollegeMembership } from '@/lib/auth/tenant';
+import { requireCollegeMembership, isCollegeAdminFor } from '@/lib/auth/tenant';
 import { encryptEvidence } from '@/lib/crypto/evidenceEncryption';
 import { triggerMatchingEngineForItem } from '@/lib/matching/matchEngine';
 import { enqueueMatchingJob } from '@/lib/hybrid/queue';
+import { validateSafeUrl } from '@/lib/security/ssrf';
 import { NotFoundError, AuthorizationError, ValidationError } from '@/lib/errors';
-import { ItemReportType, ItemStatus } from '@prisma/client';
+import { ItemReportType, ItemStatus, JobStatus, WorkerType } from '@prisma/client';
 import { prisma } from '@/lib/db';
 
 export interface CreateReportInput {
@@ -23,7 +25,7 @@ export interface CreateReportInput {
   locationDescription: string;
   isPublic?: boolean;
   depositedWithOffice?: boolean;
-  images?: Array<{ url: string; isPrimary?: boolean }>;
+  images?: Array<{ url: string; objectKey?: string; isPrimary?: boolean }>;
   privateEvidence?: Array<{
     evidenceType: string;
     description?: string | null;
@@ -42,25 +44,91 @@ export const itemService = {
 
   async getItemById(id: string) {
     const item = await itemRepository.findById(id);
-    if (!item) {
+    if (!item || item.isArchived) {
       throw new NotFoundError('Item not found');
     }
     return item;
   },
 
   async createReport(user: AuthenticatedUser, input: CreateReportInput) {
+    // 1. Strict server-side verified membership check for target college
     requireCollegeMembership(user, input.collegeId);
 
-    let campusId = input.campusId;
-    if (!campusId) {
-      const defaultCampus = await prisma.campus.findFirst({
-        where: { collegeId: input.collegeId },
-      });
-      campusId = defaultCampus?.id || '';
+    // 2. Validate incident date
+    const occurredAt = new Date(input.dateIncident);
+    if (Number.isNaN(occurredAt.getTime())) {
+      throw new ValidationError('Invalid incident date provided.');
     }
 
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+    // 3. Validate campusId strictly belongs to input.collegeId (prevents cross-tenant campus injection)
+    let campusId = input.campusId || null;
+    if (campusId) {
+      const validCampus = await prisma.campus.findFirst({
+        where: { id: campusId, collegeId: input.collegeId },
+        select: { id: true },
+      });
+      if (!validCampus) {
+        throw new ValidationError('Selected campus does not belong to your institution.');
+      }
+    } else {
+      const defaultCampus = await prisma.campus.findFirst({
+        where: { collegeId: input.collegeId, status: 'ACTIVE' },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      });
+      if (!defaultCampus) {
+        throw new ValidationError(
+          'No active campus is configured for this institution yet. Please contact your campus administrator.'
+        );
+      }
+      campusId = defaultCampus.id;
+    }
+
+    // 4. Validate optional locationId belongs to resolved campusId
+    let verifiedLocationId: string | null = null;
+    if (input.locationId) {
+      const validLoc = await prisma.campusLocation.findFirst({
+        where: { id: input.locationId, campusId },
+        select: { id: true },
+      });
+      if (!validLoc) {
+        throw new ValidationError('Selected campus location does not belong to the chosen campus.');
+      }
+      verifiedLocationId = validLoc.id;
+    }
+
+    // 5. Validate image URLs (block javascript:, data:, blob:, SSRF URLs)
+    const validatedImages: Array<{ url: string; objectKey?: string }> = [];
+    for (const img of (input.images || []).slice(0, 6)) {
+      const check = validateSafeUrl(img.url, {
+        allowedProtocols: ['https:', 'http:'],
+        allowRelative: true,
+      });
+      if (!check.safe) {
+        throw new ValidationError('One or more uploaded image URLs are invalid.');
+      }
+      validatedImages.push({
+        url: check.normalizedUrl || img.url,
+        objectKey: img.objectKey,
+      });
+    }
+
+    // Validate optional private evidence file URLs
+    const sanitizedEvidence = (input.privateEvidence || []).map((ev) => {
+      if (ev.fileUrl) {
+        const check = validateSafeUrl(ev.fileUrl, {
+          allowedProtocols: ['https:', 'http:'],
+          allowRelative: true,
+        });
+        if (!check.safe) {
+          throw new ValidationError('Invalid private evidence file URL.');
+        }
+      }
+      return ev;
+    });
+
     const prefix = input.type === 'LOST' ? 'LL' : 'FD';
+    const randomSuffix = `${crypto.randomInt(100000, 1000000)}`;
     const reportNumber = `${prefix}-${new Date().getFullYear()}-${randomSuffix}`;
 
     const createdItem = await prisma.$transaction(async (tx) => {
@@ -68,38 +136,48 @@ export const itemService = {
         data: {
           reportNumber,
           type: input.type === 'LOST' ? ItemReportType.LOST : ItemReportType.FOUND,
-          name: input.title,
-          category: input.category,
-          brand: input.brand || null,
-          color: input.color || 'Unspecified',
-          description: input.description,
-          occurredAt: new Date(input.dateIncident),
+          name: input.title.trim(),
+          category: input.category.trim(),
+          brand: input.brand?.trim() || null,
+          color: input.color?.trim() || 'Unspecified',
+          description: input.description.trim(),
+          occurredAt,
           collegeId: input.collegeId,
-          campusId: campusId!,
-          locationId: input.locationId || null,
-          locationBuilding: input.locationDescription,
-          depositedWithOffice: input.depositedWithOffice || false,
+          campusId,
+          locationId: verifiedLocationId,
+          locationBuilding: input.locationDescription.trim(),
+          depositedWithOffice: Boolean(input.depositedWithOffice),
           reporterId: user.id,
           status: ItemStatus.OPEN,
         },
       });
 
-      if (input.images && input.images.length > 0) {
+      if (validatedImages.length > 0) {
         await tx.itemImage.createMany({
-          data: input.images.map((img, idx) => ({
+          data: validatedImages.map((img, idx) => ({
             itemId: item.id,
-            objectKey: `uploads/${item.id}-${idx}`,
+            collegeId: input.collegeId,
+            uploaderId: user.id,
+            objectKey: img.objectKey || `items/${item.id}-${idx}`,
             url: img.url,
             visibility: 'PUBLIC',
           })),
         });
+
+        const objectKeys = validatedImages.map((img) => img.objectKey).filter((k): k is string => Boolean(k));
+        if (objectKeys.length > 0) {
+          await tx.storedFile.updateMany({
+            where: { objectKey: { in: objectKeys }, uploaderId: user.id },
+            data: { itemId: item.id, status: 'ATTACHED' },
+          });
+        }
       }
 
-      if (input.privateEvidence && input.privateEvidence.length > 0) {
+      if (sanitizedEvidence.length > 0) {
         await tx.privateItemEvidence.create({
           data: {
             itemId: item.id,
-            encryptedEvidence: encryptEvidence(input.privateEvidence),
+            encryptedEvidence: encryptEvidence(sanitizedEvidence),
           },
         });
       }
@@ -114,7 +192,7 @@ export const itemService = {
           metadata: JSON.stringify({
             reportNumber,
             type: input.type,
-            hasEvidence: (input.privateEvidence?.length || 0) > 0,
+            hasEvidence: sanitizedEvidence.length > 0,
           }),
         },
       });
@@ -122,27 +200,71 @@ export const itemService = {
       return item;
     });
 
-    triggerMatchingEngineForItem(createdItem.id).catch((err) =>
-      console.error('Match engine execution failed:', err)
-    );
-
-    enqueueMatchingJob(createdItem.id).catch((err) =>
-      console.error('[HybridQueue] Failed to enqueue matching job:', err)
-    );
+    // SERVERLESS-SAFE BOUNDED MATCHING: Await synchronous bounded deterministic matching directly
+    // so serverless containers never drop work upon response return.
+    const matchStart = Date.now();
+    try {
+      const matchesFound = await triggerMatchingEngineForItem(createdItem.id);
+      await prisma.matchingJob
+        .create({
+          data: {
+            collegeId: createdItem.collegeId,
+            reportId: createdItem.id,
+            itemType: createdItem.type,
+            ruleVersion: 'v2.0-deterministic',
+            status: JobStatus.COMPLETED,
+            attempts: 1,
+            assignedWorkerId: 'vercel-serverless-inline',
+            workerType: WorkerType.CLOUD_FALLBACK,
+            leasedAt: new Date(matchStart),
+            completedAt: new Date(),
+            payload: JSON.stringify({ reportId: createdItem.id, mode: 'serverless-inline' }),
+            result: JSON.stringify({ matchesFound, executionTimeMs: Date.now() - matchStart }),
+          },
+        })
+        .catch(() => {});
+    } catch (err) {
+      console.error('[Matching] Inline serverless matching failed; enqueueing durable retry job:', err);
+      await enqueueMatchingJob(createdItem.id).catch((queueErr) =>
+        console.error('[Matching] Failed to enqueue retry job:', queueErr)
+      );
+    }
 
     return createdItem;
   },
 
   async archiveItem(user: AuthenticatedUser, itemId: string) {
-    const item = await itemRepository.findById(itemId);
-    if (!item) {
+    const item = await prisma.item.findUnique({ where: { id: itemId } });
+    if (!item || item.isArchived) {
       throw new NotFoundError('Item not found');
     }
 
-    if (item.reporterId !== user.id && user.role !== 'PLATFORM_ADMIN' && user.role !== 'COLLEGE_ADMIN') {
-      throw new AuthorizationError('You are not authorized to archive this report');
+    // STRICT INSTITUTION-SCOPED AUTHORIZATION (fixes cross-tenant archive IDOR!)
+    const isOwner = item.reporterId === user.id;
+    const isAuthorizedAdmin = isCollegeAdminFor(user, item.collegeId);
+
+    if (!isOwner && !isAuthorizedAdmin) {
+      throw new AuthorizationError('You are not authorized to archive this report.');
     }
 
-    return itemRepository.archive(itemId);
+    return prisma.$transaction(async (tx) => {
+      const archived = await tx.item.update({
+        where: { id: itemId },
+        data: { isArchived: true, status: ItemStatus.CLOSED },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          collegeId: item.collegeId,
+          action: 'ARCHIVE_REPORT',
+          resourceType: 'ITEM',
+          resourceId: itemId,
+          metadata: JSON.stringify({ previousStatus: item.status }),
+        },
+      });
+
+      return archived;
+    });
   },
 };

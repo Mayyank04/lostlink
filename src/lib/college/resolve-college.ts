@@ -5,7 +5,10 @@ export const PUBLIC_EMAIL_PROVIDERS = new Set([
   'gmail.com',
   'googlemail.com',
   'yahoo.com',
+  'yahoo.co.in',
+  'yahoo.co.uk',
   'ymail.com',
+  'rocketmail.com',
   'outlook.com',
   'hotmail.com',
   'live.com',
@@ -15,10 +18,13 @@ export const PUBLIC_EMAIL_PROVIDERS = new Set([
   'mac.com',
   'protonmail.com',
   'proton.me',
+  'pm.me',
   'mail.com',
   'aol.com',
   'zoho.com',
   'zohomail.com',
+  'zohomail.in',
+  'rediffmail.com',
   'gmx.com',
   'gmx.net',
   'yandex.com',
@@ -26,6 +32,13 @@ export const PUBLIC_EMAIL_PROVIDERS = new Set([
   'fastmail.com',
   'tutanota.com',
   'tutamail.com',
+  'tuta.io',
+  'hey.com',
+  'duck.com',
+  'mailinator.com',
+  'guerrillamail.com',
+  'tempmail.com',
+  '10minutemail.com',
 ]);
 
 export interface CollegeResolutionSuccess {
@@ -49,6 +62,7 @@ export interface CollegeResolutionFailure {
     | 'PUBLIC_EMAIL_PROVIDER'
     | 'NON_EDUCATIONAL_DOMAIN'
     | 'UNREGISTERED_DOMAIN'
+    | 'AMBIGUOUS_DOMAIN'
     | 'COLLEGE_INACTIVE'
     | 'DOMAIN_PENDING_VERIFICATION'
     | 'DOMAIN_REJECTED';
@@ -59,40 +73,27 @@ export interface CollegeResolutionFailure {
 
 export type CollegeResolutionResult = CollegeResolutionSuccess | CollegeResolutionFailure;
 
-/**
- * Extracts and normalizes the domain from an email address
- */
 export function extractDomainFromEmail(email: string): string | null {
   if (!email || typeof email !== 'string') return null;
   const parts = email.trim().toLowerCase().split('@');
   if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
   const domain = parts[1].trim();
-  // Basic validation of domain structure (contains dot, no spaces)
-  if (!domain.includes('.') || domain.startsWith('.') || domain.endsWith('.')) {
+  if (!domain.includes('.') || domain.startsWith('.') || domain.endsWith('.') || /\s/.test(domain)) {
     return null;
   }
   return domain;
 }
 
-/**
- * Checks if the given domain belongs to a consumer / public email provider
- */
 export function isPublicEmailProvider(domain: string): boolean {
   if (!domain) return false;
-  const normalized = domain.toLowerCase().trim();
-  return PUBLIC_EMAIL_PROVIDERS.has(normalized);
+  return PUBLIC_EMAIL_PROVIDERS.has(domain.toLowerCase().trim());
 }
 
-/**
- * Validates whether an email has a plausible educational structure and is not a public provider
- */
 export function isValidEducationalEmail(email: string): boolean {
   const domain = extractDomainFromEmail(email);
-  if (!domain) return false;
-  if (isPublicEmailProvider(domain)) return false;
+  if (!domain || isPublicEmailProvider(domain)) return false;
 
-  // Recognized institutional educational TLDs or subdomains
-  const isEduTld =
+  return (
     domain.endsWith('.edu') ||
     domain.endsWith('.ac.in') ||
     domain.endsWith('.edu.in') ||
@@ -100,20 +101,19 @@ export function isValidEducationalEmail(email: string): boolean {
     domain.endsWith('.edu.au') ||
     domain.endsWith('.edu.sg') ||
     domain.endsWith('.ac.nz') ||
-    domain.endsWith('.res.in');
-
-  return isEduTld;
+    domain.endsWith('.res.in')
+  );
 }
 
 /**
- * Authoritatively resolves a college from a verified student/faculty email address.
- * 
- * Strict Server Authority Rules:
- * 1. Checks relational CollegeEmailDomain first.
- * 2. Falls back to College.emailDomains array for backwards compatibility.
- * 3. Enforces College status === ACTIVE.
- * 4. Enforces Domain verification status === VERIFIED.
- * 5. Rejects personal/public email providers with descriptive guidance.
+ * Authoritatively resolves an active, verified institution from a student email address.
+ *
+ * Security Invariants:
+ * 1. Rejects public/consumer email providers.
+ * 2. Checks relational CollegeEmailDomain first (case-insensitive).
+ * 3. Rejects archived or non-ACTIVE colleges.
+ * 4. Rejects unverified, pending, rejected, or revoked domains.
+ * 5. Detects and rejects ambiguous multi-college domain matches safely.
  */
 export async function resolveCollegeFromEmail(email: string): Promise<CollegeResolutionResult> {
   const domain = extractDomainFromEmail(email);
@@ -131,17 +131,20 @@ export async function resolveCollegeFromEmail(email: string): Promise<CollegeRes
       code: 'PUBLIC_EMAIL_PROVIDER',
       domain,
       message:
-        'Personal email addresses (e.g. @gmail.com, @yahoo.com, @outlook.com) are not allowed. Please enter your official campus-issued institutional email.',
+        'Personal email addresses (e.g. @gmail.com, @yahoo.com, @outlook.com) cannot auto-verify a campus. Use your college-issued email, or request administrator-reviewed membership if your college does not issue student emails.',
     };
   }
 
-  // 1. Check relational CollegeEmailDomain model first
-  const domainRecord = await prisma.collegeEmailDomain.findUnique({
-    where: { domain },
+  // 1. Check relational CollegeEmailDomain first (case-insensitive)
+  const domainRecord = await prisma.collegeEmailDomain.findFirst({
+    where: {
+      domain: { equals: domain, mode: 'insensitive' },
+    },
     include: {
       college: {
         include: {
           campuses: {
+            where: { status: 'ACTIVE' },
             take: 1,
             orderBy: { createdAt: 'asc' },
           },
@@ -153,13 +156,13 @@ export async function resolveCollegeFromEmail(email: string): Promise<CollegeRes
   if (domainRecord) {
     const { college } = domainRecord;
 
-    if (college.status !== CollegeStatus.ACTIVE) {
+    if (college.status !== CollegeStatus.ACTIVE || college.isArchived) {
       return {
         success: false,
         code: 'COLLEGE_INACTIVE',
         collegeName: college.name,
         domain,
-        message: `${college.name} is currently suspended or inactive on LostLink. Please contact campus administration.`,
+        message: `${college.name} is currently inactive or suspended on LostLink. Please contact campus administration.`,
       };
     }
 
@@ -169,24 +172,68 @@ export async function resolveCollegeFromEmail(email: string): Promise<CollegeRes
         code: 'DOMAIN_PENDING_VERIFICATION',
         collegeName: college.name,
         domain,
-        message: `The institutional domain "@${domain}" for ${college.name} is currently pending official verification. Access will be enabled once administrative verification completes.`,
+        message: `The domain "@${domain}" is currently pending official institutional verification.`,
       };
     }
 
-    if (
-      domainRecord.verificationStatus === DomainStatus.REJECTED ||
-      domainRecord.verificationStatus === DomainStatus.REVOKED
-    ) {
+    if (domainRecord.verificationStatus !== DomainStatus.VERIFIED) {
       return {
         success: false,
         code: 'DOMAIN_REJECTED',
         collegeName: college.name,
         domain,
-        message: `The institutional domain "@${domain}" is not authorized or has been revoked for ${college.name}.`,
+        message: `The domain "@${domain}" is not authorized or has been revoked.`,
       };
     }
 
-    if (domainRecord.verificationStatus === DomainStatus.VERIFIED) {
+    const defaultCampusSlug = college.campuses[0]?.code?.toLowerCase() || college.slug;
+    return {
+      success: true,
+      collegeId: college.id,
+      collegeName: college.name,
+      shortName: college.shortName,
+      slug: college.slug,
+      domain,
+      status: 'ACTIVE',
+      domainStatus: 'VERIFIED',
+      campusSlug: defaultCampusSlug,
+      primaryColor: college.primaryColor,
+      logoUrl: college.logoUrl,
+    };
+  }
+
+  // 2. Fallback to College.emailDomains array (strictly requiring ACTIVE, non-archived, and VERIFIED)
+  const legacyMatches = await prisma.college.findMany({
+    where: {
+      emailDomains: { has: domain },
+      isArchived: false,
+    },
+    include: {
+      campuses: {
+        where: { status: 'ACTIVE' },
+        take: 1,
+        orderBy: { createdAt: 'asc' },
+      },
+    },
+    take: 5,
+  });
+
+  if (legacyMatches.length > 0) {
+    const activeVerifiedMatches = legacyMatches.filter(
+      (c) => c.status === CollegeStatus.ACTIVE && c.domainVerificationStatus === 'VERIFIED'
+    );
+
+    if (activeVerifiedMatches.length > 1) {
+      return {
+        success: false,
+        code: 'AMBIGUOUS_DOMAIN',
+        domain,
+        message: `The domain "@${domain}" matches multiple institutions. Please select your institution manually or contact support.`,
+      };
+    }
+
+    if (activeVerifiedMatches.length === 1) {
+      const college = activeVerifiedMatches[0];
       const defaultCampusSlug = college.campuses[0]?.code?.toLowerCase() || college.slug;
       return {
         success: true,
@@ -202,76 +249,34 @@ export async function resolveCollegeFromEmail(email: string): Promise<CollegeRes
         logoUrl: college.logoUrl,
       };
     }
-  }
 
-  // 2. Fallback to College.emailDomains array for backward compatibility
-  // Prefer an ACTIVE and VERIFIED college first if multiple exist
-  let legacyCollege = await prisma.college.findFirst({
-    where: {
-      emailDomains: { has: domain },
-      status: CollegeStatus.ACTIVE,
-      domainVerificationStatus: 'VERIFIED',
-    },
-    include: {
-      campuses: {
-        take: 1,
-        orderBy: { createdAt: 'asc' },
-      },
-    },
-  });
-
-  if (!legacyCollege) {
-    legacyCollege = await prisma.college.findFirst({
-      where: {
-        emailDomains: { has: domain },
-      },
-      include: {
-        campuses: {
-          take: 1,
-          orderBy: { createdAt: 'asc' },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-  }
-
-  if (legacyCollege) {
-    if (legacyCollege.status !== CollegeStatus.ACTIVE) {
+    const first = legacyMatches[0];
+    if (first.status !== CollegeStatus.ACTIVE) {
       return {
         success: false,
         code: 'COLLEGE_INACTIVE',
-        collegeName: legacyCollege.name,
+        collegeName: first.name,
         domain,
-        message: `${legacyCollege.name} is currently suspended or inactive on LostLink. Please contact campus administration.`,
+        message: `${first.name} is currently inactive or suspended on LostLink.`,
       };
     }
 
-    if (
-      legacyCollege.domainVerificationStatus &&
-      legacyCollege.domainVerificationStatus !== 'VERIFIED'
-    ) {
+    if (first.domainVerificationStatus === 'REJECTED') {
       return {
         success: false,
-        code: 'DOMAIN_PENDING_VERIFICATION',
-        collegeName: legacyCollege.name,
+        code: 'DOMAIN_REJECTED',
+        collegeName: first.name,
         domain,
-        message: `The institutional domain "@${domain}" for ${legacyCollege.name} is currently pending official verification.`,
+        message: `The domain "@${domain}" is not authorized for registration.`,
       };
     }
 
-    const defaultCampusSlug = legacyCollege.campuses[0]?.code?.toLowerCase() || legacyCollege.slug;
     return {
-      success: true,
-      collegeId: legacyCollege.id,
-      collegeName: legacyCollege.name,
-      shortName: legacyCollege.shortName,
-      slug: legacyCollege.slug,
+      success: false,
+      code: 'DOMAIN_PENDING_VERIFICATION',
+      collegeName: first.name,
       domain,
-      status: 'ACTIVE',
-      domainStatus: 'VERIFIED',
-      campusSlug: defaultCampusSlug,
-      primaryColor: legacyCollege.primaryColor,
-      logoUrl: legacyCollege.logoUrl,
+      message: `The domain "@${domain}" is currently pending official verification.`,
     };
   }
 
@@ -279,6 +284,6 @@ export async function resolveCollegeFromEmail(email: string): Promise<CollegeRes
     success: false,
     code: 'UNREGISTERED_DOMAIN',
     domain,
-    message: `The email domain "@${domain}" is not currently registered on LostLink. Please ensure you are using your official university-issued email or apply to register your campus.`,
+    message: `The email domain "@${domain}" is not registered on LostLink. Use your official college email, select your college to request administrator verification, or apply to add your institution.`,
   };
 }

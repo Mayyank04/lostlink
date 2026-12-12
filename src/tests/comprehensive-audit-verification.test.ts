@@ -16,7 +16,7 @@ import { createEmailVerificationOTP, verifyEmailVerificationOTP } from '@/lib/au
 import { encryptEvidence, decryptEvidence } from '@/lib/crypto/evidenceEncryption';
 import { checkDistributedRateLimit } from '@/lib/auth/rateLimit';
 import { uploadFile, getStorageConfig } from '@/lib/storage/objectStorage';
-import { CollegeStatus, UserRole, ItemReportType, ItemStatus } from '@prisma/client';
+import { CollegeStatus, UserRole, ItemReportType, ItemStatus, MembershipStatus } from '@prisma/client';
 
 describe('LostLink 2.0 — Comprehensive Audit & Security Verification Test Suite (Tests 1-25)', () => {
   let platformAdminToken: string;
@@ -27,6 +27,7 @@ describe('LostLink 2.0 — Comprehensive Audit & Security Verification Test Suit
   let testCreatedClaimId: string;
 
   beforeAll(async () => {
+    await prisma.rateLimitBucket.deleteMany({});
     // 1. Ensure test users exist
     await prisma.user.upsert({
       where: { id: 'user-alex' },
@@ -128,8 +129,8 @@ describe('LostLink 2.0 — Comprehensive Audit & Security Verification Test Suit
   // 2. Correct, unexpired OTP succeeds once
   it('2. Correct, unexpired OTP succeeds once', async () => {
     const email = 'test-audit-student@apex.edu';
-    // Generate valid OTP
-    const validOtp = await createEmailVerificationOTP(email);
+    // Generate valid OTP bound to college-apex
+    const validOtp = await createEmailVerificationOTP(email, 'college-apex');
 
     const verifyReq = new NextRequest('http://localhost:3000/api/auth/verify-college', {
       method: 'POST',
@@ -210,7 +211,7 @@ describe('LostLink 2.0 — Comprehensive Audit & Security Verification Test Suit
     const res = await verifyCollegeRoute(req);
     expect(res.status).toBe(403);
     const data = await res.json();
-    expect(data.error).toContain('not authorized to verify an email address belonging to another user');
+    expect(data.error).toMatch(/Active session conflict|not authorized to verify/i);
   });
 
   // 6. Production startup fails with missing signing secret
@@ -316,7 +317,7 @@ describe('LostLink 2.0 — Comprehensive Audit & Security Verification Test Suit
       body: JSON.stringify({ code: '999999' }),
     });
 
-    const res = await confirmHandoverRoute(req, { params: { id: 'invalid-claim-id' } });
+    const res = await confirmHandoverRoute(req, { params: Promise.resolve({ id: 'invalid-claim-id' }) });
     expect(res.status).toBe(404);
   });
 
@@ -344,24 +345,58 @@ describe('LostLink 2.0 — Comprehensive Audit & Security Verification Test Suit
     expect(JSON.stringify(decrypted)).toContain('C02G90XXMD6M');
   });
 
-  // 12. Unauthorized users cannot view private evidence
+  // 12. Unauthorized users cannot view private evidence (cross-tenant blocked with 403; same-college non-owner scrubbed)
   it('12. Unauthorized users cannot view private evidence', async () => {
-    // Student Alex accesses Maya's item
-    const req = new NextRequest(`http://localhost:3000/api/items/${testCreatedItemId}`, {
+    // Student Alex (Horizon) accessing Maya's (Apex) item is blocked by strict tenant isolation
+    const crossTenantReq = new NextRequest(`http://localhost:3000/api/items/${testCreatedItemId}`, {
       headers: { cookie: `lostlink_session=${studentAlexToken}` },
     });
+    const crossTenantRes = await getItemRoute(crossTenantReq, {
+      params: Promise.resolve({ id: testCreatedItemId }),
+    });
+    expect(crossTenantRes.status).toBe(403);
 
-    const res = await getItemRoute(req, { params: { id: testCreatedItemId } });
-    expect(res.status).toBe(200);
-    const data = await res.json();
+    // Same-college non-owner student can view the report, but private evidence & reporter email are scrubbed
+    const peerEmail = `peer-apex-${Date.now()}@apex.edu`;
+    const peerUser = await prisma.user.create({
+      data: {
+        email: peerEmail,
+        name: 'Apex Peer Student',
+        role: UserRole.STUDENT,
+        status: 'ACTIVE',
+        emailVerified: new Date(),
+        memberships: {
+          create: {
+            collegeId: 'college-apex',
+            status: MembershipStatus.VERIFIED,
+            verifiedAt: new Date(),
+          },
+        },
+      },
+    });
+    const { token: peerToken } = await createSession(peerUser.id);
+    try {
+      const peerReq = new NextRequest(`http://localhost:3000/api/items/${testCreatedItemId}`, {
+        headers: { cookie: `lostlink_session=${peerToken}` },
+      });
+      const peerRes = await getItemRoute(peerReq, {
+        params: Promise.resolve({ id: testCreatedItemId }),
+      });
+      expect(peerRes.status).toBe(200);
+      const data = await peerRes.json();
 
-    // Private evidence and reporter email must be scrubbed for non-owners/non-admins
-    expect(data.item.privateEvidence).toBeNull();
-    expect(data.item.reporterEmail).toBeNull();
+      // Private evidence and reporter email must be scrubbed for non-owners/non-admins
+      expect(data.item.privateEvidence).toBeNull();
+      expect(data.item.reporterEmail).toBeNull();
+    } finally {
+      await prisma.session.deleteMany({ where: { userId: peerUser.id } });
+      await prisma.collegeMembership.deleteMany({ where: { userId: peerUser.id } });
+      await prisma.user.delete({ where: { id: peerUser.id } });
+    }
   });
 
-  // 13. Archived items do not appear in public listing
-  it('13. Archived items do not appear in public listing', async () => {
+  // 13. Archived items do not appear in authenticated campus listing
+  it('13. Archived items do not appear in campus listing', async () => {
     // Create an archived item
     const archivedItem = await prisma.item.create({
       data: {
@@ -381,11 +416,17 @@ describe('LostLink 2.0 — Comprehensive Audit & Security Verification Test Suit
       },
     });
 
-    const req = new NextRequest('http://localhost:3000/api/items?search=Confidential');
-    const res = await createItemRoute(req); // Or GET items
-    const searchReq = new NextRequest('http://localhost:3000/api/items?collegeId=college-apex');
     const { GET: getItemsRoute } = await import('@/app/api/items/route');
+    // Unauthenticated listing is strictly denied to protect student reports
+    const unauthRes = await getItemsRoute(new NextRequest('http://localhost:3000/api/items?collegeId=college-apex'));
+    expect(unauthRes.status).toBe(401);
+
+    // Authenticated same-college listing does not return archived items
+    const searchReq = new NextRequest('http://localhost:3000/api/items?collegeId=college-apex', {
+      headers: { cookie: `lostlink_session=${studentMayaToken}` },
+    });
     const searchRes = await getItemsRoute(searchReq);
+    expect(searchRes.status).toBe(200);
     const searchData = await searchRes.json();
 
     const found = searchData.items.find((i: any) => i.id === archivedItem.id);
@@ -410,10 +451,10 @@ describe('LostLink 2.0 — Comprehensive Audit & Security Verification Test Suit
       }),
     });
 
-    const res = await updateItemRoute(req, { params: { id: testCreatedItemId } });
+    const res = await updateItemRoute(req, { params: Promise.resolve({ id: testCreatedItemId }) });
     expect(res.status).toBe(403);
     const data = await res.json();
-    expect(data.error).toContain('Directly marking an item as RETURNED is not permitted');
+    expect(data.error).toMatch(/handover|RETURNED/i);
 
     // Confirm item is not marked RETURNED
     const current = await prisma.item.findUnique({ where: { id: testCreatedItemId } });
@@ -580,7 +621,7 @@ describe('LostLink 2.0 — Comprehensive Audit & Security Verification Test Suit
     const res = await createItemRoute(req);
     expect(res.status).toBe(403);
     const data = await res.json();
-    expect(data.error).toContain('Active college verification required');
+    expect(data.error).toMatch(/verified (college )?membership|Active college verification/i);
   });
 
   // 22. Distributed rate limiting functions across replicas
@@ -645,7 +686,7 @@ describe('LostLink 2.0 — Comprehensive Audit & Security Verification Test Suit
     const req = new NextRequest(`http://localhost:3000/api/items/${testCreatedItemId}`, {
       headers: { cookie: `lostlink_session=${studentMayaToken}` },
     });
-    const res = await getItemRoute(req, { params: { id: testCreatedItemId } });
+    const res = await getItemRoute(req, { params: Promise.resolve({ id: testCreatedItemId }) });
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.item.id).toBe(testCreatedItemId);

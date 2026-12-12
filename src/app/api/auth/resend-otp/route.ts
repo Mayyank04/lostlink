@@ -1,91 +1,99 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { checkRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { createEmailVerificationOTP } from '@/lib/auth/emailVerification';
+import { resolveCollegeFromEmail } from '@/lib/college/resolve-college';
 import { isSandboxModeEnabled, SANDBOX_OTP } from '@/lib/auth/sandbox';
+import { errorResponse } from '@/lib/auth/tenant';
+import { UserStatus } from '@prisma/client';
 
-const RESEND_COOLDOWN_MS = 60 * 1000; // 60-second cooldown between resends
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 const resendSchema = z.object({
-  email: z.string().email().toLowerCase().trim(),
-  collegeId: z.string().optional(),
+  email: z.string().trim().email().toLowerCase(),
 });
 
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const result = resendSchema.safeParse(body);
 
     if (!result.success) {
       return NextResponse.json({ error: 'Valid email address is required' }, { status: 400 });
     }
 
-    const { email, collegeId } = result.data;
+    const { email } = result.data;
 
-    // Rate limit: max 3 resends per 5 minutes per IP + email
-    const rate = checkRateLimit(`resend-otp:${ip}:${email}`, 3, 5 * 60 * 1000);
+    // Distributed rate limit: max 3 resends per 5 minutes per IP + email
+    const rate = await checkDistributedRateLimit(`resend-otp:${ip}:${email}`, 3, 5 * 60 * 1000);
     if (!rate.allowed) {
       return NextResponse.json(
-        { error: 'Too many verification code requests. Please wait a few minutes before trying again.' },
-        { status: 429 }
+        {
+          error: rate.unavailable
+            ? 'Verification service temporarily unavailable. Please try again shortly.'
+            : 'Too many verification code requests. Please wait a few minutes before trying again.',
+        },
+        { status: rate.unavailable ? 503 : 429 }
       );
     }
 
-    // Enforce 60-second resend cooldown on active challenge
-    const recentToken = await prisma.verificationToken.findFirst({
-      where: { identifier: email },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    if (recentToken) {
-      const timeSinceCreation = Date.now() - recentToken.createdAt.getTime();
-      if (timeSinceCreation < RESEND_COOLDOWN_MS) {
-        const secondsRemaining = Math.ceil((RESEND_COOLDOWN_MS - timeSinceCreation) / 1000);
-        return NextResponse.json(
-          { error: `Please wait ${secondsRemaining} second(s) before requesting another verification code.` },
-          { status: 429 }
-        );
-      }
-    }
-
-    // Verify user exists and is not yet verified
     const user = await prisma.user.findUnique({
       where: { email },
-      include: { memberships: true },
+      include: { memberships: { include: { college: true } } },
     });
 
-    if (!user) {
-      // Do not reveal email existence to prevent user enumeration
-      return NextResponse.json({
-        success: true,
-        message: 'If an account exists, a fresh verification code has been dispatched.',
-      });
-    }
-
-    if (user.emailVerified) {
-      return NextResponse.json({
-        success: true,
-        message: 'This account email is already verified. You may proceed to sign in.',
-      });
-    }
-
-    const effectiveCollegeId = collegeId || user.memberships[0]?.collegeId;
-
-    // Invalidate previous challenges and issue fresh bound OTP
-    await createEmailVerificationOTP(email, effectiveCollegeId, user.id);
+    // Anti-enumeration: uniform response if account doesn't exist, is suspended, or is already verified
     const sandbox = isSandboxModeEnabled();
+    const uniformMessage = sandbox
+      ? `LOCAL SANDBOX MODE — If an unverified account exists, use test OTP: ${SANDBOX_OTP}`
+      : 'If an unverified account matches that email, a fresh 6-digit verification code has been sent.';
+
+    if (!user || user.status !== UserStatus.ACTIVE || user.emailVerified) {
+      return NextResponse.json({
+        success: true,
+        sandboxMode: sandbox,
+        message: uniformMessage,
+      });
+    }
+
+    // Authoritatively resolve college (never trust client-supplied collegeId!)
+    const resolution = await resolveCollegeFromEmail(email);
+    let effectiveCollegeId: string | undefined;
+    let effectiveCollegeName: string | undefined;
+
+    if (resolution.success) {
+      effectiveCollegeId = resolution.collegeId;
+      effectiveCollegeName = resolution.collegeName;
+    } else {
+      const pendingManual = user.memberships.find(
+        (m) => m.verificationMethod === 'ADMIN_MANUAL_REVIEW' && m.college.status === 'ACTIVE' && !m.college.isArchived
+      );
+      if (!pendingManual) {
+        return NextResponse.json({
+          success: true,
+          sandboxMode: sandbox,
+          message: uniformMessage,
+        });
+      }
+      effectiveCollegeId = pendingManual.collegeId;
+      effectiveCollegeName = pendingManual.college.name;
+    }
+
+    await createEmailVerificationOTP(email, effectiveCollegeId, user.id, {
+      purpose: 'REGISTRATION',
+      collegeName: effectiveCollegeName,
+      enforceCooldown: true,
+    });
 
     return NextResponse.json({
       success: true,
       sandboxMode: sandbox,
-      message: sandbox
-        ? `SANDBOX MODE ACTIVE — Use test verification OTP: ${SANDBOX_OTP}`
-        : 'A fresh 6-digit verification code has been sent to your institutional email.',
+      message: uniformMessage,
     });
   } catch (error) {
-    console.error('Error resending verification OTP:', error);
-    return NextResponse.json({ error: 'Failed to dispatch verification code' }, { status: 500 });
+    return errorResponse(error);
   }
 }

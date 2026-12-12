@@ -262,26 +262,41 @@ describe('OWASP ASVS 5.0 Security & Vulnerability Test Suite', () => {
     });
 
     it('enforces upload size boundary (rejects files exceeding size limit)', async () => {
-      const oversizedBuffer = Buffer.alloc(11 * 1024 * 1024); // 11 MB
+      const oversizedBuffer = Buffer.alloc(6 * 1024 * 1024); // 6 MB > 5MB cap
+      oversizedBuffer[0] = 0xff;
+      oversizedBuffer[1] = 0xd8;
+      oversizedBuffer[2] = 0xff;
       await expect(
         uploadFile({
           buffer: oversizedBuffer,
           filename: 'photo.jpg',
           contentType: 'image/jpeg',
         })
-      ).rejects.toThrow(/exceeds 10MB limit/i);
+      ).rejects.toThrow(/exceeds 5MB limit/i);
     });
 
     it('accepts legitimate image uploads (JPEG, PNG, WebP)', async () => {
       const validFiles = [
-        { filename: 'earbuds.jpg', contentType: 'image/jpeg' },
-        { filename: 'bottle.png', contentType: 'image/png' },
-        { filename: 'idcard.webp', contentType: 'image/webp' },
+        {
+          filename: 'earbuds.jpg',
+          contentType: 'image/jpeg',
+          buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
+        },
+        {
+          filename: 'bottle.png',
+          contentType: 'image/png',
+          buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        },
+        {
+          filename: 'idcard.webp',
+          contentType: 'image/webp',
+          buffer: Buffer.from('RIFF\x12\x00\x00\x00WEBP', 'latin1'),
+        },
       ];
 
       for (const f of validFiles) {
         const result = await uploadFile({
-          buffer: Buffer.from('fake-valid-image-bytes'),
+          buffer: f.buffer,
           filename: f.filename,
           contentType: f.contentType,
         });

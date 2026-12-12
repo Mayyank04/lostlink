@@ -8,16 +8,12 @@ import { useToast } from '@/context/ToastContext';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import {
-  GraduationCap,
-  ShieldCheck,
   CheckCircle2,
   AlertCircle,
   ArrowRight,
   ArrowLeft,
   KeyRound,
   RefreshCw,
-  Sparkles,
-  Lock,
   Eye,
   EyeOff,
 } from 'lucide-react';
@@ -50,7 +46,12 @@ function StudentLoginFormContent() {
     if (user && serverAuthenticated) {
       if (user.role === 'platform_admin' || (user.role as any) === 'PLATFORM_ADMIN') {
         router.replace('/platform-admin');
-      } else if (user.role === 'college_admin' || (user.role as any) === 'COLLEGE_ADMIN') {
+      } else if (
+        user.role === 'college_admin' ||
+        user.role === 'college_moderator' ||
+        (user.role as string) === 'COLLEGE_ADMIN' ||
+        (user.role as string) === 'COLLEGE_MODERATOR'
+      ) {
         router.replace('/college-admin');
       } else if (!user.isOnboarded) {
         router.replace('/onboarding/student');
@@ -78,11 +79,11 @@ function StudentLoginFormContent() {
   const [detectionError, setDetectionError] = useState<string | null>(null);
   const [isDetecting, setIsDetecting] = useState(false);
 
-  // Sandbox status
+  // Sandbox status (only ever enabled in local non-production environments)
   const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus>({
-    enabled: process.env.NEXT_PUBLIC_AUTH_SANDBOX_MODE === 'true',
-    sandboxOtp: process.env.NEXT_PUBLIC_AUTH_SANDBOX_MODE === 'true' ? '123456' : null,
-    label: process.env.NEXT_PUBLIC_AUTH_SANDBOX_MODE === 'true' ? 'SANDBOX MODE — TEST OTP: 123456' : null,
+    enabled: false,
+    sandboxOtp: null,
+    label: null,
   });
 
   // Resend cooldown timer (60s)
@@ -257,8 +258,8 @@ function StudentLoginFormContent() {
     <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
       {/* Sandbox Mode Notification Banner */}
       {sandboxStatus.enabled && (
-        <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/80 dark:bg-amber-950/30 p-3.5 flex items-start gap-3 text-xs animate-in fade-in duration-200">
-          <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+        <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/80 dark:bg-amber-950/30 p-3.5 flex items-start gap-3 text-xs">
+          <KeyRound className="w-4 h-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
           <div className="space-y-0.5">
             <div className="font-black text-amber-900 dark:text-amber-200 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
               <span>SANDBOX MODE — TEST OTP: 123456</span>
@@ -502,8 +503,8 @@ function StudentLoginFormContent() {
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
-                tabIndex={-1}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>

@@ -141,10 +141,11 @@ export function OverviewSection({
         {cards.map((card, i) => {
           const Icon = card.icon;
           return (
-            <div
+            <button
+              type="button"
               key={i}
               onClick={card.action}
-              className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-card hover:border-purple-300 dark:hover:border-purple-700 transition-all cursor-pointer group"
+              className="text-left p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-brandTeal-400 dark:hover:border-brandTeal-700 transition-colors cursor-pointer group"
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -154,14 +155,14 @@ export function OverviewSection({
                   <Icon className="w-4 h-4" />
                 </div>
               </div>
-              <p className="text-2xl font-black text-slate-900 dark:text-white mt-2 group-hover:text-purple-600 transition-colors">
+              <p className="text-2xl font-bold text-slate-900 dark:text-white mt-2 tabular-nums group-hover:text-brandTeal-700 dark:group-hover:text-brandTeal-400 transition-colors">
                 {card.value}
               </p>
-              <div className="flex items-center justify-between mt-1 text-[11px] text-slate-400">
+              <div className="flex items-center justify-between mt-1 text-xs text-slate-500">
                 <span>{card.sub}</span>
                 <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity" />
               </div>
-            </div>
+            </button>
           );
         })}
       </div>

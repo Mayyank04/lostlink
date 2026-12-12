@@ -1,14 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, requireCollegeAdmin, errorResponse, AuthError } from '@/lib/auth/tenant';
-import { MembershipStatus } from '@prisma/client';
+import { requireAuth, requireCollegeAdmin, errorResponse } from '@/lib/auth/tenant';
 import { z } from 'zod';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 const createLocationSchema = z.object({
   campusId: z.string().min(1, 'Campus ID is required'),
-  name: z.string().min(2, 'Location name is required'),
-  building: z.string().min(1, 'Building name is required'),
-  floorLabel: z.string().optional(),
+  name: z.string().trim().min(2, 'Location name is required'),
+  building: z.string().trim().min(1, 'Building name is required'),
+  floorLabel: z.string().trim().optional(),
   locationType: z.string().default('building'),
   hasDesk: z.boolean().default(false),
 });
@@ -19,17 +21,15 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const parsed = createLocationSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: 'Validation failed', details: parsed.error.flatten() }, { status: 400 });
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Validation failed', details: parsed.error.flatten() },
+        { status: 400 }
+      );
     }
 
     const { campusId, name, building, floorLabel, locationType, hasDesk } = parsed.data;
 
-    // Verify campus exists and user has college admin rights over its college
-    const campus = await prisma.campus.findUnique({
-      where: { id: campusId },
-      include: { college: true },
-    });
-
+    const campus = await prisma.campus.findUnique({ where: { id: campusId } });
     if (!campus) {
       return NextResponse.json({ error: 'Campus not found' }, { status: 404 });
     }

@@ -1,6 +1,9 @@
 import { CollegeAdminAnalytics, PlatformAdminAnalytics } from '@/types/analytics';
 import { getStoredReports, getStoredClaims } from '@/lib/storage/localStore';
 
+const IS_DEMO_ALLOWED =
+  process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
+
 /**
  * Analytics Service for College Admin and Platform Admin
  * Backed by authoritative PostgreSQL aggregate database queries
@@ -8,7 +11,9 @@ import { getStoredReports, getStoredClaims } from '@/lib/storage/localStore';
 export const AnalyticsService = {
   async getCollegeAnalytics(collegeId: string): Promise<CollegeAdminAnalytics> {
     try {
-      const res = await fetch(`/api/admin/stats?collegeId=${collegeId}`, { cache: 'no-store' });
+      const res = await fetch(`/api/admin/stats?collegeId=${encodeURIComponent(collegeId)}`, {
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = await res.json();
         if (data.analytics) {
@@ -20,16 +25,45 @@ export const AnalyticsService = {
             activeMatchesCount: a.activeMatchesCount || 0,
             pendingClaimsCount: a.pendingClaimsCount || 0,
             successfulReturnsCount: a.successfulReturnsCount || 0,
-            averageResolutionDays: a.successfulReturnsCount > 0 ? 2.5 : 0,
+            averageResolutionDays: a.averageResolutionDays || 0,
             recoveryRatePercent: a.recoveryRatePercent || 0,
-            categoryStats: [],
-            monthlyTrends: [],
-            campusStats: [],
+            categoryStats: a.categoryStats || [],
+            monthlyTrends: a.monthlyTrends || [],
+            campusStats: a.campusStats || [],
           };
         }
       }
+      if (!IS_DEMO_ALLOWED) {
+        return {
+          collegeId,
+          totalLostReports: 0,
+          totalFoundReports: 0,
+          activeMatchesCount: 0,
+          pendingClaimsCount: 0,
+          successfulReturnsCount: 0,
+          averageResolutionDays: 0,
+          recoveryRatePercent: 0,
+          categoryStats: [],
+          monthlyTrends: [],
+          campusStats: [],
+        };
+      }
     } catch {
-      // Offline fallback
+      if (!IS_DEMO_ALLOWED) {
+        return {
+          collegeId,
+          totalLostReports: 0,
+          totalFoundReports: 0,
+          activeMatchesCount: 0,
+          pendingClaimsCount: 0,
+          successfulReturnsCount: 0,
+          averageResolutionDays: 0,
+          recoveryRatePercent: 0,
+          categoryStats: [],
+          monthlyTrends: [],
+          campusStats: [],
+        };
+      }
     }
 
     const reports = getStoredReports().filter(
@@ -42,7 +76,9 @@ export const AnalyticsService = {
     const lostCount = reports.filter((r) => r.type === 'lost').length;
     const foundCount = reports.filter((r) => r.type === 'found').length;
     const returnedCount = reports.filter((r) => r.status === 'returned').length;
-    const pendingClaims = claims.filter((c) => c.status === 'pending' || c.status === 'under_review').length;
+    const pendingClaims = claims.filter(
+      (c) => c.status === 'pending' || c.status === 'under_review'
+    ).length;
     const recoveryRate = foundCount > 0 ? Math.round((returnedCount / foundCount) * 100) : 0;
 
     return {
@@ -52,7 +88,7 @@ export const AnalyticsService = {
       activeMatchesCount: 0,
       pendingClaimsCount: pendingClaims,
       successfulReturnsCount: returnedCount,
-      averageResolutionDays: returnedCount > 0 ? 2.5 : 0,
+      averageResolutionDays: 0,
       recoveryRatePercent: recoveryRate,
       categoryStats: [],
       monthlyTrends: [],
@@ -68,7 +104,8 @@ export const AnalyticsService = {
         if (data.summary) {
           const s = data.summary;
           const totalReports = (s.lostReports || 0) + (s.foundReports || 0);
-          const recoveryRate = s.foundReports > 0 ? Math.round(((s.returnedItems || 0) / s.foundReports) * 100) : 0;
+          const recoveryRate =
+            totalReports > 0 ? Math.round(((s.returnedItems || 0) / totalReports) * 100) : 0;
 
           return {
             totalCollegesCount: s.totalColleges || 0,
@@ -80,7 +117,7 @@ export const AnalyticsService = {
               status: 'healthy',
               uptimePercent: 100,
               apiLatencyMs: 0,
-              databasePoolStatus: 'Active',
+              databasePoolStatus: 'Connected',
               k8sPodsHealthy: s.activeWorkers || 0,
               k8sPodsTotal: s.totalWorkers || 0,
             },
@@ -88,7 +125,9 @@ export const AnalyticsService = {
           };
         }
       }
-    } catch {}
+    } catch {
+      // ignore
+    }
 
     return {
       totalCollegesCount: 0,
@@ -97,10 +136,10 @@ export const AnalyticsService = {
       totalPlatformReturns: 0,
       averagePlatformRecoveryRate: 0,
       systemHealth: {
-        status: 'healthy',
-        uptimePercent: 100,
+        status: 'degraded',
+        uptimePercent: 0,
         apiLatencyMs: 0,
-        databasePoolStatus: 'Database Connected',
+        databasePoolStatus: 'Unavailable',
         k8sPodsHealthy: 0,
         k8sPodsTotal: 0,
       },

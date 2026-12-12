@@ -1,17 +1,17 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
-import { UserRole } from '@prisma/client';
+import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
-    const { id } = params;
+    const { id } = await params;
 
     const match = await prisma.match.findUnique({
       where: { id },
@@ -20,14 +20,14 @@ export async function GET(
           include: {
             college: { select: { id: true, name: true } },
             campus: { select: { id: true, name: true } },
-            images: true,
+            images: { where: { visibility: 'PUBLIC' }, take: 1 },
           },
         },
         foundItem: {
           include: {
             college: { select: { id: true, name: true } },
             campus: { select: { id: true, name: true } },
-            images: true,
+            images: { where: { visibility: 'PUBLIC' }, take: 1 },
           },
         },
       },
@@ -38,22 +38,16 @@ export async function GET(
     }
 
     const isParty = match.lostItem.reporterId === user.id || match.foundItem.reporterId === user.id;
-    const isCollegeAdmin =
-      user.role === UserRole.PLATFORM_ADMIN ||
-      user.memberships.some(
-        (m) =>
-          m.collegeId === match.lostItem.collegeId &&
-          (user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR)
-      );
+    const isCollegeAdmin = isCollegeAdminFor(user, match.lostItem.collegeId);
 
     if (!isParty && !isCollegeAdmin) {
       return NextResponse.json(
-        { error: 'You are not authorized to view this match recommendation' },
+        { error: 'You are not authorized to view this match recommendation.' },
         { status: 403 }
       );
     }
 
-    let parsed: any = {};
+    let parsed: Record<string, any> = {};
     try {
       parsed = JSON.parse(match.explanation);
     } catch {
@@ -107,4 +101,3 @@ export async function GET(
     return errorResponse(error);
   }
 }
-

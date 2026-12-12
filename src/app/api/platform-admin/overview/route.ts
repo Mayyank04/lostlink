@@ -3,6 +3,9 @@ import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
 import { ItemReportType, ItemStatus, ClaimStatus, UserStatus, CollegeStatus } from '@prisma/client';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
 export async function GET(req: NextRequest) {
   try {
     const user = await requireAuth(req);
@@ -12,29 +15,35 @@ export async function GET(req: NextRequest) {
       totalColleges,
       activeColleges,
       pendingColleges,
+      pendingApplications,
       registeredStudents,
+      totalUsers,
       verifiedStudents,
       lostReports,
       foundReports,
       activeMatches,
       pendingClaims,
+      totalClaims,
       returnedItems,
       suspendedAccounts,
       totalWorkers,
       activeWorkers,
       recentAuditLogs,
     ] = await Promise.all([
-      prisma.college.count(),
+      prisma.college.count({ where: { isArchived: false } }),
       prisma.college.count({ where: { status: CollegeStatus.ACTIVE, isArchived: false } }),
-      prisma.college.count({ where: { status: CollegeStatus.PENDING } }),
+      prisma.college.count({ where: { status: CollegeStatus.PENDING, isArchived: false } }),
+      prisma.collegeApplication.count({ where: { status: 'PENDING' } }),
       prisma.user.count({ where: { role: 'STUDENT' } }),
+      prisma.user.count(),
       prisma.collegeMembership.count({ where: { status: 'VERIFIED' } }),
-      prisma.item.count({ where: { type: ItemReportType.LOST } }),
-      prisma.item.count({ where: { type: ItemReportType.FOUND } }),
+      prisma.item.count({ where: { type: ItemReportType.LOST, isArchived: false } }),
+      prisma.item.count({ where: { type: ItemReportType.FOUND, isArchived: false } }),
       prisma.match.count(),
       prisma.claim.count({
         where: { status: { in: [ClaimStatus.PENDING, ClaimStatus.UNDER_REVIEW] } },
       }),
+      prisma.claim.count(),
       prisma.item.count({ where: { status: ItemStatus.RETURNED } }),
       prisma.user.count({ where: { status: UserStatus.SUSPENDED } }),
       prisma.campusWorkerKey.count(),
@@ -66,28 +75,40 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const totalReports = lostReports + foundReports;
+    const recoveryRate = totalReports > 0 ? Math.round((returnedItems / totalReports) * 100) : 0;
+
+    const summary = {
+      totalColleges,
+      activeColleges,
+      pendingColleges,
+      pendingApplications,
+      registeredStudents,
+      totalUsers,
+      verifiedStudents,
+      lostReports,
+      foundReports,
+      totalReports,
+      activeMatches,
+      totalMatches: activeMatches,
+      pendingClaims,
+      totalClaims,
+      returnedItems,
+      recoveryRate,
+      suspendedAccounts,
+      totalWorkers,
+      activeWorkers,
+    };
+
     return NextResponse.json({
       success: true,
-      summary: {
-        totalColleges,
-        activeColleges,
-        pendingColleges,
-        registeredStudents,
-        verifiedStudents,
-        lostReports,
-        foundReports,
-        activeMatches,
-        pendingClaims,
-        returnedItems,
-        suspendedAccounts,
-        totalWorkers,
-        activeWorkers,
-      },
+      summary,
+      stats: summary,
       queue: queueCounts,
       recentActivity: recentAuditLogs,
+      recentAuditLogs,
     });
   } catch (error) {
     return errorResponse(error);
   }
 }
-

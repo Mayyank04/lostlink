@@ -2,30 +2,28 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
 export async function PATCH(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
-    const { id } = params;
+    const { id } = await params;
 
-    const notification = await prisma.notification.findUnique({
-      where: { id },
-    });
-
-    if (!notification || notification.userId !== user.id) {
-      return NextResponse.json({ error: 'Notification not found' }, { status: 404 });
-    }
-
-    await prisma.notification.update({
-      where: { id },
+    const updated = await prisma.notification.updateMany({
+      where: { id, userId: user.id },
       data: { isRead: true },
     });
 
-    return NextResponse.json({ message: 'Marked as read' });
+    if (updated.count === 0) {
+      return NextResponse.json({ error: 'Notification not found' }, { status: 404 });
+    }
+
+    return NextResponse.json({ success: true, message: 'Notification marked as read' });
   } catch (error) {
     return errorResponse(error);
   }
 }
-

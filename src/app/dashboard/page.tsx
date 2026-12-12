@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { ItemReport } from '@/types/report';
@@ -12,6 +13,7 @@ import { StatCard } from '@/components/analytics/StatCard';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { MatchScore } from '@/components/matching/MatchScore';
 import { EmptyState } from '@/components/common/EmptyState';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Button } from '@/components/ui/Button';
 import { DashboardStatsSkeleton, TableRowSkeleton } from '@/components/common/LoadingSkeleton';
 import { formatDate } from '@/lib/utils';
@@ -24,10 +26,6 @@ import {
   Clock,
   ArrowRight,
   School,
-  Building,
-  UserCheck,
-  Trash2,
-  Edit,
   Search,
   Bell,
   User as UserIcon,
@@ -35,11 +33,11 @@ import {
   FolderOpen,
   GraduationCap,
 } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 
 export default function StudentDashboardPage() {
   const router = useRouter();
-  const { user, activeCollege, activeCampus, logout, serverAuthenticated, isDemoMode } = useAuth();
+  const { user, activeCollege, logout, serverAuthenticated, isDemoMode, isLoadingSession } =
+    useAuth();
   const { success, error } = useToast();
 
   const [myReports, setMyReports] = useState<ItemReport[]>([]);
@@ -47,67 +45,75 @@ export default function StudentDashboardPage() {
   const [pendingClaims, setPendingClaims] = useState<ClaimRequest[]>([]);
   const [returnedCount, setReturnedCount] = useState<number>(0);
   const [isLoading, setIsLoading] = useState(true);
+  const [closingReportId, setClosingReportId] = useState<string | null>(null);
+  const [isClosing, setIsClosing] = useState(false);
 
-  // Unauthenticated users visiting /dashboard are redirected to /login
   useEffect(() => {
-    const timer = setTimeout(() => {
-      if (!user && !serverAuthenticated && !isDemoMode) {
-        router.push('/login');
-      }
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [user, serverAuthenticated, isDemoMode, router]);
+    if (!isLoadingSession && !user && !serverAuthenticated && !isDemoMode) {
+      router.replace('/login');
+    }
+  }, [isLoadingSession, user, serverAuthenticated, isDemoMode, router]);
 
-  const loadDashboardData = async () => {
+  const loadDashboardData = useCallback(async () => {
+    if (!user) return;
     setIsLoading(true);
     try {
-      const allReports = await ReportService.getReports();
-      const userReports = allReports.filter((r) => r.reporterId === user?.id);
+      const [userReports, allMatches, claims] = await Promise.all([
+        ReportService.getMyReports(),
+        MatchingService.getAllMatches(activeCollege.id || undefined),
+        ClaimService.getClaims({ claimantId: user.id }),
+      ]);
+
       setMyReports(userReports);
-
-      // Matches for user's lost reports
-      const userLost = userReports.filter((r) => r.type === 'lost');
-      const allUserMatches: MatchResult[] = [];
-      for (const lost of userLost) {
-        const matches = await MatchingService.findMatchesForReport(lost.id);
-        allUserMatches.push(...matches);
-      }
-      setSuggestedMatches(allUserMatches.slice(0, 3));
-
-      // Claims
-      const claims = await ClaimService.getClaims({ claimantId: user?.id });
+      const myLostIds = new Set(
+        userReports.filter((r) => r.type === 'lost').map((r) => r.id)
+      );
+      const userMatches = allMatches.filter((m) => myLostIds.has(m.lostReportId));
+      setSuggestedMatches(userMatches.slice(0, 4));
       setPendingClaims(claims.filter((c) => c.status !== 'completed' && c.status !== 'rejected'));
-
-      // Returned count across user's items
-      const returned = userReports.filter((r) => r.status === 'returned').length;
-      setReturnedCount(returned);
-    } catch (e) {
-      console.error(e);
+      setReturnedCount(userReports.filter((r) => r.status === 'returned').length);
+    } catch {
+      // keep existing state
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [user, activeCollege.id]);
 
   useEffect(() => {
-    loadDashboardData();
-  }, [user?.id, activeCollege.id]);
+    void loadDashboardData();
+  }, [loadDashboardData]);
 
   const lostCount = myReports.filter((r) => r.type === 'lost').length;
   const foundCount = myReports.filter((r) => r.type === 'found').length;
 
-  const handleCloseReport = async (reportId: string) => {
+  const confirmCloseReport = async () => {
+    if (!closingReportId) return;
+    setIsClosing(true);
     try {
-      await ReportService.updateReport(reportId, { status: 'closed' });
+      await ReportService.updateReport(closingReportId, { status: 'closed' });
       success('Report Closed', 'Your report has been marked closed.');
-      loadDashboardData();
-    } catch (e) {
-      error('Error', 'Unable to close report.');
+      setClosingReportId(null);
+      await loadDashboardData();
+    } catch (err: unknown) {
+      error('Unable to Close Report', err instanceof Error ? err.message : 'Please try again.');
+    } finally {
+      setIsClosing(false);
     }
   };
 
+  const academicDetails = [
+    user?.studentProfile?.course,
+    user?.studentProfile?.department || user?.department,
+    user?.studentProfile?.batch ? `Batch ${user.studentProfile.batch}` : null,
+    user?.studentProfile?.currentYear ? `Year ${user.studentProfile.currentYear}` : null,
+    user?.studentProfile?.section ? `Section ${user.studentProfile.section}` : null,
+    user?.studentProfile?.studentIdNumber || user?.studentIdNumber
+      ? `ID: ${user?.studentProfile?.studentIdNumber || user?.studentIdNumber}`
+      : null,
+  ].filter(Boolean);
+
   return (
     <div className="container mx-auto px-4 sm:px-6 py-8 space-y-8 max-w-6xl">
-      {/* Incomplete Onboarding Banner */}
       {user && !user.isOnboarded && !user.studentProfile?.isOnboardingDone && (
         <div className="rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/60 dark:bg-amber-950/20 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -116,69 +122,74 @@ export default function StudentDashboardPage() {
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Complete Your Academic Profile
+                Complete Your Student Profile
               </h2>
-              <p className="text-xs text-slate-500">
-                Register your course, enrollment number, department, and section to activate institutional item release permissions.
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Add your academic program and student ID to speed up custody desk verification.
               </p>
             </div>
           </div>
           <Link href="/onboarding/student">
-            <Button size="sm" variant="primary" className="text-xs whitespace-nowrap">
+            <Button type="button" size="sm" variant="primary" className="text-xs whitespace-nowrap">
               Complete Profile <ArrowRight className="w-3.5 h-3.5 ml-1" />
             </Button>
           </Link>
         </div>
       )}
 
-      {/* Personalized Greeting & Profile Header */}
-      <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-card flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-        <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-brandTeal-700 text-white flex items-center justify-center font-black text-2xl shadow-sm overflow-hidden">
+      {/* Header Card */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="w-16 h-16 rounded-2xl bg-brandTeal-700 text-white flex items-center justify-center font-display font-extrabold text-2xl overflow-hidden shrink-0">
             {user?.avatarUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={user.avatarUrl} alt={user.name} className="w-full h-full object-cover" />
             ) : (
-              user?.name?.charAt(0) || 'U'
+              user?.name?.charAt(0).toUpperCase() || 'U'
             )}
           </div>
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+              <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
                 Welcome back, {user?.name?.split(' ')[0] || 'Student'}
               </h1>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                Verified Student
-              </span>
+              {user?.isVerified && (
+                <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900">
+                  Verified Student
+                </span>
+              )}
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
-              {activeCollege.name}
-            </p>
-            <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span>{user?.studentProfile?.course || 'B.Tech Computer Science'}</span>
-              <span>•</span>
-              <span>{user?.studentProfile?.department || user?.department || 'Department of Computer Science'}</span>
-              <span>•</span>
-              <span className="font-mono">Batch: {user?.studentProfile?.batch || '2023-2027'}</span>
-              <span>•</span>
-              <span>Year: {user?.studentProfile?.currentYear ? `Year ${user.studentProfile.currentYear}` : 'Year 2'}</span>
-              <span>•</span>
-              <span>Section: {user?.studentProfile?.section || 'A'}</span>
-              <span>•</span>
-              <span className="font-mono text-slate-400">ID: {user?.studentProfile?.studentIdNumber || user?.studentIdNumber || 'APX-2027'}</span>
-            </div>
+            {activeCollege?.id && (
+              <p className="text-xs text-slate-700 dark:text-slate-300 font-medium">
+                {activeCollege.name}
+              </p>
+            )}
+            {academicDetails.length > 0 && (
+              <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                {academicDetails.map((detail, idx) => (
+                  <React.Fragment key={idx}>
+                    {idx > 0 && <span aria-hidden="true">·</span>}
+                    <span>{detail}</span>
+                  </React.Fragment>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Quick Report CTAs */}
-        <div className="flex items-center gap-2.5 w-full md:w-auto">
+        <div className="flex items-center gap-2.5 w-full md:w-auto shrink-0">
           <Link href="/report/lost" className="flex-1 md:flex-none">
-            <Button size="md" variant="outline" className="w-full text-rose-700 border-rose-200 hover:bg-rose-50 text-xs">
+            <Button
+              type="button"
+              size="md"
+              variant="outline"
+              className="w-full text-rose-700 border-rose-200 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300 text-xs"
+            >
               Report Lost Item
             </Button>
           </Link>
           <Link href="/report/found" className="flex-1 md:flex-none">
-            <Button size="md" variant="primary" className="w-full text-xs">
+            <Button type="button" size="md" variant="primary" className="w-full text-xs">
               <PlusCircle className="w-4 h-4 mr-1" />
               Report Found Item
             </Button>
@@ -186,130 +197,82 @@ export default function StudentDashboardPage() {
         </div>
       </div>
 
-      {/* Student Campus Navigation Bar */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 shadow-subtle flex items-center justify-between gap-1 overflow-x-auto text-xs">
+      {/* Quick Sub-Navigation */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 flex items-center justify-between gap-1 overflow-x-auto text-xs">
         <div className="flex items-center gap-1 min-w-max">
           <Link
             href="/dashboard"
-            className="px-3 py-2 rounded-xl bg-brandTeal-50 dark:bg-brandTeal-950/60 text-brandTeal-700 dark:text-brandTeal-300 font-bold flex items-center gap-1.5"
+            className="px-3 py-2 rounded-lg bg-brandTeal-50 dark:bg-brandTeal-950/60 text-brandTeal-700 dark:text-brandTeal-300 font-semibold flex items-center gap-1.5"
           >
-            <School className="w-3.5 h-3.5" />
-            Dashboard
-          </Link>
-          <Link
-            href="/report/lost"
-            className="px-3 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5 transition"
-          >
-            <PlusCircle className="w-3.5 h-3.5 text-rose-600" />
-            Report Lost
-          </Link>
-          <Link
-            href="/report/found"
-            className="px-3 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5 transition"
-          >
-            <PlusCircle className="w-3.5 h-3.5 text-emerald-600" />
-            Report Found
+            <School className="w-3.5 h-3.5" /> Dashboard
           </Link>
           <Link
             href="/discover?type=lost"
-            className="px-3 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5 transition"
+            className="px-3 py-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5"
           >
-            <Search className="w-3.5 h-3.5 text-slate-400" />
-            Browse Lost
+            <Search className="w-3.5 h-3.5 text-slate-400" /> Browse Lost
           </Link>
           <Link
             href="/discover?type=found"
-            className="px-3 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5 transition"
+            className="px-3 py-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5"
           >
-            <Search className="w-3.5 h-3.5 text-slate-400" />
-            Browse Found
+            <Search className="w-3.5 h-3.5 text-slate-400" /> Browse Found
           </Link>
           <a
             href="#my-reports"
-            className="px-3 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5 transition"
+            className="px-3 py-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5"
           >
-            <FolderOpen className="w-3.5 h-3.5 text-slate-400" />
-            My Reports
+            <FolderOpen className="w-3.5 h-3.5 text-slate-400" /> My Reports
           </a>
           <Link
             href="/claims"
-            className="px-3 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5 transition"
+            className="px-3 py-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5"
           >
-            <ShieldCheck className="w-3.5 h-3.5 text-amber-500" />
-            My Claims
+            <ShieldCheck className="w-3.5 h-3.5 text-slate-400" /> My Claims
           </Link>
           <Link
             href="/notifications"
-            className="px-3 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5 transition"
+            className="px-3 py-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5"
           >
-            <Bell className="w-3.5 h-3.5 text-slate-400" />
-            Notifications
+            <Bell className="w-3.5 h-3.5 text-slate-400" /> Notifications
           </Link>
           <Link
             href="/profile"
-            className="px-3 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5 transition"
+            className="px-3 py-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium flex items-center gap-1.5"
           >
-            <UserIcon className="w-3.5 h-3.5 text-slate-400" />
-            My Profile
+            <UserIcon className="w-3.5 h-3.5 text-slate-400" /> Profile
           </Link>
         </div>
 
         <button
-          onClick={() => logout()}
-          className="px-3 py-2 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-medium flex items-center gap-1.5 transition shrink-0"
+          type="button"
+          onClick={() => void logout()}
+          className="px-3 py-2 rounded-lg text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-medium flex items-center gap-1.5 shrink-0"
         >
-          <LogOut className="w-3.5 h-3.5" />
-          Logout
+          <LogOut className="w-3.5 h-3.5" /> Sign Out
         </button>
       </div>
 
-      {/* Dynamic Counter Metrics from Active Data Source */}
+      {/* Metrics */}
       {isLoading ? (
         <DashboardStatsSkeleton />
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <StatCard
-            title="My Lost Reports"
-            value={lostCount}
-            subtitle="Currently active"
-            icon={FileText}
-            variant="amber"
-          />
-          <StatCard
-            title="Items I Found"
-            value={foundCount}
-            subtitle="In safe custody"
-            icon={ShieldCheck}
-            variant="teal"
-          />
-          <StatCard
-            title="Potential Matches"
-            value={suggestedMatches.length}
-            subtitle="Algorithmic radar"
-            icon={Target}
-            variant="blue"
-          />
-          <StatCard
-            title="Returned to Me"
-            value={returnedCount}
-            subtitle="Safe handovers"
-            icon={CheckCircle2}
-            variant="emerald"
-          />
+          <StatCard title="My Lost Reports" value={lostCount} subtitle="Reported missing" icon={FileText} variant="amber" />
+          <StatCard title="Items I Found" value={foundCount} subtitle="Reported found" icon={ShieldCheck} variant="teal" />
+          <StatCard title="Suggested Matches" value={suggestedMatches.length} subtitle="Candidate alerts" icon={Target} variant="blue" />
+          <StatCard title="Returned Items" value={returnedCount} subtitle="Completed handovers" icon={CheckCircle2} variant="emerald" />
         </div>
       )}
 
-      {/* Grid: Suggested Matches & Pending Claims */}
+      {/* Matches & Claims */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        {/* Suggested Matches Section */}
         <div className="lg:col-span-7 space-y-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Target className="w-4 h-4 text-brandTeal-600" />
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                Suggested Matches for You
-              </h2>
-            </div>
+              Suggested Matches
+            </h2>
             <Link href="/matches" className="text-xs font-semibold text-brandTeal-700 dark:text-brandTeal-400 hover:underline">
               View All Matches →
             </Link>
@@ -320,22 +283,21 @@ export default function StudentDashboardPage() {
               {suggestedMatches.map((m) => (
                 <div
                   key={m.id}
-                  className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-subtle flex items-center justify-between gap-4"
+                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-4"
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <MatchScore score={m.totalScore} confidenceTier={m.confidenceTier} size="sm" />
-                    <div>
-                      <h4 className="text-xs font-bold text-slate-900 dark:text-white line-clamp-1">
+                    <div className="min-w-0">
+                      <h3 className="text-xs font-bold text-slate-900 dark:text-white truncate">
                         {m.foundReport.title}
-                      </h4>
-                      <p className="text-[11px] text-slate-500">
-                        Found at {m.foundReport.locationBuilding} • {formatDate(m.foundReport.dateOccurred)}
+                      </h3>
+                      <p className="text-xs text-slate-500 truncate">
+                        Found at {m.foundReport.locationBuilding} · {formatDate(m.foundReport.dateOccurred)}
                       </p>
                     </div>
                   </div>
-
                   <Link href={`/items/${m.foundReport.id}`}>
-                    <Button size="sm" variant="outline" className="text-xs">
+                    <Button type="button" size="sm" variant="outline" className="text-xs shrink-0">
                       Inspect
                     </Button>
                   </Link>
@@ -343,21 +305,18 @@ export default function StudentDashboardPage() {
               ))}
             </div>
           ) : (
-            <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500">
-              No potential matches detected for your lost items yet. We will notify you when a match appears.
+            <div className="p-6 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500">
+              No potential matches for your lost reports yet. You will be notified automatically when a candidate aligns.
             </div>
           )}
         </div>
 
-        {/* Pending Claims Section */}
         <div className="lg:col-span-5 space-y-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Clock className="w-4 h-4 text-blue-600" />
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                Active Verification Claims
-              </h2>
-            </div>
+              Active Claims
+            </h2>
             <Link href="/claims" className="text-xs font-semibold text-brandTeal-700 dark:text-brandTeal-400 hover:underline">
               All Claims →
             </Link>
@@ -368,89 +327,92 @@ export default function StudentDashboardPage() {
               {pendingClaims.map((claim) => (
                 <div
                   key={claim.id}
-                  className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-subtle space-y-2"
+                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-[10px] font-bold text-slate-500">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] font-semibold text-slate-500">
                       {claim.referenceNumber}
                     </span>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 capitalize">
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 capitalize">
                       {claim.status.replace('_', ' ')}
                     </span>
                   </div>
-                  <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-white truncate">
                     {claim.report?.title}
-                  </h4>
+                  </h3>
                   <div className="flex items-center justify-between pt-1">
-                    <span className="text-[11px] text-slate-400">
+                    <span className="text-xs text-slate-500">
                       Submitted {formatDate(claim.createdAt)}
                     </span>
-                    <Link href={`/claims/${claim.id}`}>
-                      <span className="text-xs font-semibold text-brandTeal-700 hover:underline">
-                        Track Status →
-                      </span>
+                    <Link href={`/claims/${claim.id}`} className="text-xs font-semibold text-brandTeal-700 dark:text-brandTeal-400 hover:underline">
+                      Track Status →
                     </Link>
                   </div>
                 </div>
               ))}
             </div>
           ) : (
-            <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500">
-              No active claims in progress.
+            <div className="p-6 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500">
+              No active ownership claims in progress.
             </div>
           )}
         </div>
       </div>
 
       {/* My Reports Table */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
+      <section id="my-reports" className="space-y-4 scroll-mt-20">
+        <div className="flex items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white">My Active Listings</h2>
-            <p className="text-xs text-slate-500">Manage and track your reported lost & found items</p>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">My Reports</h2>
+            <p className="text-xs text-slate-500">Track and manage your submitted lost and found reports.</p>
           </div>
           <Link href="/discover">
-            <Button size="sm" variant="outline" className="text-xs">
-              View Public Catalog
+            <Button type="button" size="sm" variant="outline" className="text-xs">
+              Browse Campus Directory
             </Button>
           </Link>
         </div>
 
         {isLoading ? (
-          <TableRowSkeleton columns={7} rows={4} />
+          <TableRowSkeleton columns={7} rows={3} />
         ) : myReports.length > 0 ? (
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-subtle">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase text-[10px] tracking-wider">
+                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
                   <tr>
-                    <th className="p-4">Reference</th>
-                    <th className="p-4">Item Details</th>
-                    <th className="p-4">Type</th>
-                    <th className="p-4">Status</th>
-                    <th className="p-4">Location</th>
-                    <th className="p-4">Date</th>
-                    <th className="p-4 text-right">Actions</th>
+                    <th className="p-4 font-semibold">Reference</th>
+                    <th className="p-4 font-semibold">Item</th>
+                    <th className="p-4 font-semibold">Type</th>
+                    <th className="p-4 font-semibold">Status</th>
+                    <th className="p-4 font-semibold">Location</th>
+                    <th className="p-4 font-semibold">Date</th>
+                    <th className="p-4 font-semibold text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {myReports.map((report) => (
                     <tr key={report.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
-                      <td className="p-4 font-mono text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                      <td className="p-4 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                         {report.referenceNumber}
                       </td>
                       <td className="p-4">
-                        <Link href={`/items/${report.id}`} className="font-bold text-slate-900 dark:text-white hover:text-brandTeal-600 line-clamp-1">
+                        <Link
+                          href={`/items/${report.id}`}
+                          className="font-bold text-slate-900 dark:text-white hover:text-brandTeal-700 line-clamp-1"
+                        >
                           {report.title}
                         </Link>
-                        <span className="text-[11px] text-slate-400 capitalize">{report.category.replace('_', ' ')}</span>
+                        <span className="text-[11px] text-slate-500 capitalize">
+                          {report.category.replace('_', ' ')}
+                        </span>
                       </td>
                       <td className="p-4">
                         <span
-                          className={`font-bold px-2 py-0.5 rounded text-[10px] uppercase ${
+                          className={`font-semibold px-2 py-0.5 rounded-md text-[11px] uppercase ${
                             report.type === 'lost'
-                              ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
-                              : 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300'
+                              ? 'bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
+                              : 'bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300'
                           }`}
                         >
                           {report.type}
@@ -462,21 +424,20 @@ export default function StudentDashboardPage() {
                       <td className="p-4 text-slate-600 dark:text-slate-300">
                         {report.locationBuilding}
                       </td>
-                      <td className="p-4 text-slate-500">
-                        {formatDate(report.dateOccurred)}
-                      </td>
-                      <td className="p-4 text-right space-x-1">
+                      <td className="p-4 text-slate-500">{formatDate(report.dateOccurred)}</td>
+                      <td className="p-4 text-right space-x-1 whitespace-nowrap">
                         <Link href={`/items/${report.id}`}>
-                          <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]">
+                          <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs">
                             View
                           </Button>
                         </Link>
                         {report.status !== 'closed' && report.status !== 'returned' && (
                           <Button
+                            type="button"
                             size="sm"
                             variant="outline"
-                            onClick={() => handleCloseReport(report.id)}
-                            className="h-7 px-2 text-[11px] text-slate-500 hover:text-rose-600"
+                            onClick={() => setClosingReportId(report.id)}
+                            className="h-7 px-2 text-xs text-slate-600 hover:text-rose-600"
                           >
                             Close
                           </Button>
@@ -491,13 +452,23 @@ export default function StudentDashboardPage() {
         ) : (
           <EmptyState
             title="No Items Reported Yet"
-            description="You have not published any lost or found items. Submit a report to get started."
+            description="You have not published any lost or found items yet."
             actionLabel="Report Lost Item"
-            onAction={() => (window.location.href = '/report/lost')}
+            onAction={() => router.push('/report/lost')}
           />
         )}
-      </div>
+      </section>
+
+      <ConfirmDialog
+        isOpen={Boolean(closingReportId)}
+        onClose={() => setClosingReportId(null)}
+        onConfirm={() => void confirmCloseReport()}
+        title="Close This Report?"
+        message="Closing marks this listing as resolved and stops future match alerts for it."
+        confirmLabel="Close Report"
+        variant="destructive"
+        isLoading={isClosing}
+      />
     </div>
   );
 }
-

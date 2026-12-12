@@ -5,31 +5,42 @@ interface RateLimitRecord {
   resetTime: number;
 }
 
+const MAX_MEMORY_ENTRIES = 2000;
 const rateLimitMap = new Map<string, RateLimitRecord>();
 
-// Clean up expired in-memory keys periodically
-if (typeof setInterval !== 'undefined') {
-  setInterval(() => {
-    const now = Date.now();
-    for (const [key, record] of rateLimitMap.entries()) {
-      if (record.resetTime <= now) {
-        rateLimitMap.delete(key);
-      }
+function pruneMemoryMap(now: number): void {
+  if (rateLimitMap.size < MAX_MEMORY_ENTRIES) return;
+  for (const [key, record] of rateLimitMap.entries()) {
+    if (record.resetTime <= now) {
+      rateLimitMap.delete(key);
     }
-  }, 60000);
+  }
+  if (rateLimitMap.size >= MAX_MEMORY_ENTRIES) {
+    const firstKey = rateLimitMap.keys().next().value;
+    if (firstKey) rateLimitMap.delete(firstKey);
+  }
+}
+
+export interface RateLimitResult {
+  allowed: boolean;
+  remaining: number;
+  resetInMs: number;
+  unavailable?: boolean;
 }
 
 /**
- * In-memory sliding window rate limiter (fast sub-millisecond check)
+ * Lightweight in-memory fallback rate limiter (strictly bounded, ZERO setInterval timers).
+ * Use checkDistributedRateLimit() for all security-sensitive API routes.
  */
 export function checkRateLimit(
   identifier: string,
   maxAttempts = 10,
   windowMs = 60 * 1000
-): { allowed: boolean; remaining: number; resetInMs: number } {
+): RateLimitResult {
   const now = Date.now();
-  const record = rateLimitMap.get(identifier);
+  pruneMemoryMap(now);
 
+  const record = rateLimitMap.get(identifier);
   if (!record || record.resetTime <= now) {
     rateLimitMap.set(identifier, {
       count: 1,
@@ -37,7 +48,7 @@ export function checkRateLimit(
     });
     return {
       allowed: true,
-      remaining: maxAttempts - 1,
+      remaining: Math.max(0, maxAttempts - 1),
       resetInMs: windowMs,
     };
   }
@@ -53,87 +64,120 @@ export function checkRateLimit(
   record.count += 1;
   return {
     allowed: true,
-    remaining: maxAttempts - record.count,
+    remaining: Math.max(0, maxAttempts - record.count),
     resetInMs: Math.max(0, record.resetTime - now),
   };
 }
 
+export interface DistributedRateLimitOptions {
+  /**
+   * When true (default in production for sensitive security endpoints),
+   * denies the request if shared database rate limiting is unavailable.
+   */
+  failClosed?: boolean;
+}
+
 /**
- * Distributed rate limiter backed by PostgreSQL RateLimitBucket.
- * Coordinates rate limiting across multiple Kubernetes web Pod replicas.
+ * Concurrency-safe, atomic PostgreSQL-backed distributed rate limiter.
+ * Uses a single atomic INSERT ... ON CONFLICT DO UPDATE ... RETURNING statement
+ * so concurrent requests across Vercel serverless functions cannot race past maxAttempts.
  */
 export async function checkDistributedRateLimit(
   identifier: string,
   maxAttempts = 10,
-  windowMs = 60 * 1000
-): Promise<{ allowed: boolean; remaining: number; resetInMs: number }> {
-  // Always perform local fast-check first
-  const localCheck = checkRateLimit(identifier, maxAttempts, windowMs);
-  if (!localCheck.allowed) {
-    return localCheck;
-  }
-
-  const now = new Date();
-  const expireAt = new Date(Date.now() + windowMs);
+  windowMs = 60 * 1000,
+  options: DistributedRateLimitOptions = {}
+): Promise<RateLimitResult> {
+  const failClosed = options.failClosed ?? process.env.NODE_ENV === 'production';
+  const nowMs = Date.now();
+  const nextExpireAt = new Date(nowMs + windowMs);
 
   try {
-    const bucket = await prisma.rateLimitBucket.findUnique({
-      where: { key: identifier },
-    });
+    const rows = await prisma.$queryRaw<Array<{ points: number; expireAt: Date }>>`
+      INSERT INTO "RateLimitBucket" ("key", "points", "expireAt", "updatedAt")
+      VALUES (${identifier}, 1, ${nextExpireAt}, NOW())
+      ON CONFLICT ("key") DO UPDATE
+      SET
+        "points" = CASE
+          WHEN "RateLimitBucket"."expireAt" <= NOW() THEN 1
+          ELSE "RateLimitBucket"."points" + 1
+        END,
+        "expireAt" = CASE
+          WHEN "RateLimitBucket"."expireAt" <= NOW() THEN EXCLUDED."expireAt"
+          ELSE "RateLimitBucket"."expireAt"
+        END,
+        "updatedAt" = NOW()
+      RETURNING "points", "expireAt"
+    `;
 
-    if (!bucket || bucket.expireAt <= now) {
-      await prisma.rateLimitBucket.upsert({
-        where: { key: identifier },
-        update: { points: 1, expireAt },
-        create: { key: identifier, points: 1, expireAt },
-      });
-      return {
-        allowed: true,
-        remaining: maxAttempts - 1,
-        resetInMs: windowMs,
-      };
+    const row = rows[0];
+    if (!row) {
+      throw new Error('Atomic rate limit query returned no row');
     }
 
-    if (bucket.points >= maxAttempts) {
+    const resetInMs = Math.max(0, new Date(row.expireAt).getTime() - Date.now());
+    const allowed = row.points <= maxAttempts;
+
+    return {
+      allowed,
+      remaining: Math.max(0, maxAttempts - row.points),
+      resetInMs,
+    };
+  } catch (error) {
+    if (failClosed) {
+      console.error('[RateLimit] Shared PostgreSQL rate limiter unavailable (fail-closed):', error);
       return {
         allowed: false,
         remaining: 0,
-        resetInMs: Math.max(0, bucket.expireAt.getTime() - now.getTime()),
+        resetInMs: 30_000,
+        unavailable: true,
       };
     }
 
-    const updated = await prisma.rateLimitBucket.update({
-      where: { key: identifier },
-      data: { points: { increment: 1 } },
-    });
-
-    return {
-      allowed: true,
-      remaining: Math.max(0, maxAttempts - updated.points),
-      resetInMs: Math.max(0, bucket.expireAt.getTime() - now.getTime()),
-    };
-  } catch (error) {
-    console.warn('[RateLimit] Database rate limit fallback to memory:', error);
-    return localCheck;
+    // Non-production fallback for unit tests without DB
+    return checkRateLimit(identifier, maxAttempts, windowMs);
   }
 }
 
 /**
- * Extracts and sanitizes client IP address, handling proxy headers securely
+ * Cleans up expired rate-limit buckets (invoked from maintenance cron or admin cleanup).
+ */
+export async function cleanupExpiredRateLimitBuckets(): Promise<number> {
+  const res = await prisma.rateLimitBucket.deleteMany({
+    where: { expireAt: { lt: new Date() } },
+  });
+  return res.count;
+}
+
+/**
+ * Extracts and sanitizes the client IP address safely for Vercel and standard reverse proxies.
+ * Prioritizes platform-injected headers that cannot be trivially spoofed when running on Vercel.
  */
 export function getClientIp(req: Request): string {
-  // If behind Cloudflare or trusted reverse proxy
-  const cfIp = req.headers.get('cf-connecting-ip');
-  if (cfIp) return cfIp.trim();
+  const sanitize = (raw: string | null): string | null => {
+    if (!raw) return null;
+    const candidate = raw.split(',')[0]?.trim();
+    if (!candidate || candidate.length > 64) return null;
+    // Allow IPv4 and IPv6 literal characters only
+    if (!/^[a-fA-F0-9:.]+$/.test(candidate)) return null;
+    return candidate;
+  };
 
-  const realIp = req.headers.get('x-real-ip');
-  if (realIp) return realIp.trim();
+  // Vercel's trusted edge-injected header takes highest priority
+  const vercelIp = sanitize(req.headers.get('x-vercel-forwarded-for'));
+  if (vercelIp) return vercelIp;
 
-  const forwarded = req.headers.get('x-forwarded-for');
-  if (forwarded) {
-    const ips = forwarded.split(',').map((ip) => ip.trim());
-    return ips[0] || '127.0.0.1';
-  }
+  // Cloudflare trusted edge header (only when deployed behind Cloudflare)
+  const cfIp = sanitize(req.headers.get('cf-connecting-ip'));
+  if (cfIp) return cfIp;
+
+  // Real-IP header set by Vercel/Nginx ingress
+  const realIp = sanitize(req.headers.get('x-real-ip'));
+  if (realIp) return realIp;
+
+  // Standard X-Forwarded-For fallback
+  const forwarded = sanitize(req.headers.get('x-forwarded-for'));
+  if (forwarded) return forwarded;
 
   return '127.0.0.1';
 }

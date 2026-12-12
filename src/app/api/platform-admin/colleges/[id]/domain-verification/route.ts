@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
+import { PUBLIC_EMAIL_PROVIDERS } from '@/lib/college/resolve-college';
 import { CollegeStatus, DomainStatus } from '@prisma/client';
 import { z } from 'zod';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const domainRegex = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/i;
 
 const domainActionSchema = z.object({
   action: z.enum([
@@ -20,12 +26,12 @@ const domainActionSchema = z.object({
 
 export async function GET(
   req: NextRequest,
-  { params }: { params: { id: string } | Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
-    const { id } = await Promise.resolve(params);
+    const { id } = await params;
 
     const college = await prisma.college.findUnique({
       where: { id },
@@ -50,7 +56,6 @@ export async function GET(
       return NextResponse.json({ error: 'College not found' }, { status: 404 });
     }
 
-    // Retrieve domain verification audit events
     const auditLogs = await prisma.auditLog.findMany({
       where: {
         collegeId: id,
@@ -84,12 +89,12 @@ export async function GET(
 
 export async function POST(
   req: NextRequest,
-  { params }: { params: { id: string } | Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
-    const { id } = await Promise.resolve(params);
+    const { id } = await params;
 
     const body = await req.json();
     const result = domainActionSchema.safeParse(body);
@@ -102,19 +107,16 @@ export async function POST(
 
     const { action, reason, domain, metadata } = result.data;
 
-    const college = await prisma.college.findUnique({
-      where: { id },
-    });
-
+    const college = await prisma.college.findUnique({ where: { id } });
     if (!college) {
       return NextResponse.json({ error: 'College not found' }, { status: 404 });
     }
 
-    let updatedCollege;
     let auditAction = '';
     let newStatus = college.domainVerificationStatus;
     let newEmailDomains = [...college.emailDomains];
-    let newPendingDomains = [...college.pendingDomains];
+    const newPendingDomains = [...college.pendingDomains];
+    let cleanDomain: string | null = null;
 
     if (action === 'APPROVE') {
       newStatus = 'VERIFIED';
@@ -132,22 +134,39 @@ export async function POST(
       if (!domain) {
         return NextResponse.json({ error: 'Domain name is required for ADD_DOMAIN' }, { status: 400 });
       }
-      const cleanDomain = domain.trim().toLowerCase().replace(/^@/, '');
+      cleanDomain = domain.trim().toLowerCase().replace(/^@/, '');
+      if (!domainRegex.test(cleanDomain) || PUBLIC_EMAIL_PROVIDERS.has(cleanDomain)) {
+        return NextResponse.json(
+          { error: `Invalid or consumer domain "${cleanDomain}". Only institutional domains are allowed.` },
+          { status: 400 }
+        );
+      }
+      const existingOwner = await prisma.collegeEmailDomain.findUnique({
+        where: { domain: cleanDomain },
+        include: { college: { select: { name: true } } },
+      });
+      if (existingOwner && existingOwner.collegeId !== id) {
+        return NextResponse.json(
+          { error: `Domain "${cleanDomain}" is already registered to ${existingOwner.college.name}.` },
+          { status: 409 }
+        );
+      }
+
       if (!newEmailDomains.includes(cleanDomain)) {
         newEmailDomains.push(cleanDomain);
       }
-      newStatus = 'UNDER_REVIEW'; // Adding domain triggers re-review
+      newStatus = 'UNDER_REVIEW';
       auditAction = 'ADD_COLLEGE_DOMAIN';
     } else if (action === 'REMOVE_DOMAIN') {
       if (!domain) {
         return NextResponse.json({ error: 'Domain name is required for REMOVE_DOMAIN' }, { status: 400 });
       }
-      const cleanDomain = domain.trim().toLowerCase().replace(/^@/, '');
+      cleanDomain = domain.trim().toLowerCase().replace(/^@/, '');
       newEmailDomains = newEmailDomains.filter((d) => d !== cleanDomain);
       auditAction = 'REMOVE_COLLEGE_DOMAIN';
     }
 
-    updatedCollege = await prisma.$transaction(async (tx) => {
+    const updatedCollege = await prisma.$transaction(async (tx) => {
       const col = await tx.college.update({
         where: { id },
         data: {
@@ -156,14 +175,12 @@ export async function POST(
           pendingDomains: newPendingDomains,
           domainMetadata: metadata || college.domainMetadata,
           reviewNotes: reason,
-          // When domains are approved, college also transitions to ACTIVE if pending
           ...(action === 'APPROVE' && college.status === CollegeStatus.PENDING
             ? { status: CollegeStatus.ACTIVE }
             : {}),
         },
       });
 
-      // Synchronize relational CollegeEmailDomain records
       if (action === 'APPROVE') {
         await tx.collegeEmailDomain.updateMany({
           where: { collegeId: id },
@@ -188,14 +205,21 @@ export async function POST(
             verifiedAt: null,
           },
         });
-      } else if (action === 'ADD_DOMAIN' && domain) {
-        const cleanDomain = domain.trim().toLowerCase().replace(/^@/, '');
+      } else if (action === 'SET_UNDER_REVIEW') {
+        await tx.collegeEmailDomain.updateMany({
+          where: { collegeId: id },
+          data: {
+            verificationStatus: DomainStatus.PENDING_VERIFICATION,
+            verifiedAt: null,
+          },
+        });
+      } else if (action === 'ADD_DOMAIN' && cleanDomain) {
         await tx.collegeEmailDomain.upsert({
           where: { domain: cleanDomain },
           update: {
-            collegeId: id,
             verificationStatus: DomainStatus.PENDING_VERIFICATION,
             verificationSource: reason,
+            verifiedAt: null,
           },
           create: {
             collegeId: id,
@@ -204,10 +228,12 @@ export async function POST(
             verificationSource: reason,
           },
         });
-      } else if (action === 'REMOVE_DOMAIN' && domain) {
-        const cleanDomain = domain.trim().toLowerCase().replace(/^@/, '');
+      } else if (action === 'REMOVE_DOMAIN' && cleanDomain) {
         await tx.collegeEmailDomain.deleteMany({
-          where: { domain: cleanDomain },
+          where: {
+            collegeId: id,
+            domain: cleanDomain,
+          },
         });
       }
 
@@ -221,7 +247,7 @@ export async function POST(
           metadata: JSON.stringify({
             action,
             reason,
-            affectedDomain: domain || null,
+            affectedDomain: cleanDomain,
             previousVerificationStatus: college.domainVerificationStatus,
             newVerificationStatus: newStatus,
             emailDomains: newEmailDomains,

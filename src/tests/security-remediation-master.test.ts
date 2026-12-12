@@ -15,7 +15,7 @@ import {
 import { sanitizeUrl } from '@/lib/utils';
 import { redactSensitiveData } from '@/lib/logger';
 import { validateCsrfOrigin } from '@/lib/auth/csrf';
-import { checkRateLimit } from '@/lib/auth/rateLimit';
+import { checkRateLimit, checkDistributedRateLimit } from '@/lib/auth/rateLimit';
 import { uploadFile } from '@/lib/storage/objectStorage';
 import { GET as getPrivateUpload } from '@/app/api/uploads/private/route';
 import { POST as resetPasswordRoute } from '@/app/api/auth/reset-password/route';
@@ -171,7 +171,8 @@ describe('LostLink 2.0 — Master Security Remediation & Penetration Testing Sui
       });
 
       expect(result.url).toBeDefined();
-      expect(result.key).toContain('valid-test.png');
+      expect(result.key).toMatch(/\.png$/);
+      expect(result.key).not.toContain('valid-test.png');
     });
   });
 
@@ -373,26 +374,31 @@ describe('LostLink 2.0 — Master Security Remediation & Penetration Testing Sui
       expect(exhausted.resetInMs).toBeGreaterThan(0);
     });
 
-    it('returns HTTP 429 when reset-password attempts exceed limit', async () => {
-      const ipKey = `reset-pass:192.0.2.1`;
-      // Exhaust rate limit for this IP
-      for (let i = 0; i < 5; i++) {
-        checkRateLimit(ipKey, 5, 60000);
+    it('returns HTTP 429 when reset-password attempts exceed distributed PostgreSQL limit', async () => {
+      const testIp = `198.51.100.${Math.floor(Math.random() * 200) + 1}`;
+      const ipKey = `reset-pass:ip:${testIp}`;
+      await prisma.rateLimitBucket.deleteMany({ where: { key: ipKey } });
+
+      // Exhaust distributed rate limit (8 requests / 15 minutes)
+      for (let i = 0; i < 8; i++) {
+        await checkDistributedRateLimit(ipKey, 8, 15 * 60 * 1000);
       }
 
       const req = new NextRequest('http://localhost:3000/api/auth/reset-password', {
         method: 'POST',
         headers: {
-          'x-forwarded-for': '192.0.2.1',
+          'x-forwarded-for': testIp,
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ token: 'fake-token', password: 'newpassword123' }),
+        body: JSON.stringify({ token: 'fake-token-1234567890', password: 'newpassword123' }),
       });
 
       const res = await resetPasswordRoute(req);
       expect(res.status).toBe(429);
       const data = await res.json();
       expect(data.error).toContain('Too many password reset attempts');
+
+      await prisma.rateLimitBucket.deleteMany({ where: { key: ipKey } });
     });
   });
 });

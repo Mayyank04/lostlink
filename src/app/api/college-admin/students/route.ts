@@ -1,23 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, requireCollegeAdmin, errorResponse, AuthError } from '@/lib/auth/tenant';
+import {
+  requireAuth,
+  resolveAuthorizedAdminCollegeId,
+  errorResponse,
+  AuthError,
+} from '@/lib/auth/tenant';
 import { MembershipStatus } from '@prisma/client';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
     const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
 
-    let collegeId = searchParams.get('collegeId');
-    if (user.role !== 'PLATFORM_ADMIN' || !collegeId) {
-      const membership = user.memberships.find((m) => m.status === MembershipStatus.VERIFIED) || user.memberships[0];
-      if (!membership) {
-        throw new AuthError('No college association found for this administrator', 403);
-      }
-      collegeId = membership.collegeId;
+    let collegeId = resolveAuthorizedAdminCollegeId(user, searchParams.get('collegeId'));
+    if (!collegeId) {
+      const firstCollege = await prisma.college.findFirst({
+        where: { isArchived: false },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      });
+      if (!firstCollege) throw new AuthError('No college found', 404);
+      collegeId = firstCollege.id;
     }
-
-    requireCollegeAdmin(user, collegeId);
 
     const status = searchParams.get('status') as MembershipStatus | null;
     const search = searchParams.get('search');
@@ -25,7 +33,7 @@ export async function GET(req: NextRequest) {
     const limit = Math.min(50, Math.max(1, parseInt(searchParams.get('limit') || '20', 10)));
     const skip = (page - 1) * limit;
 
-    const where: any = { collegeId };
+    const where: Record<string, unknown> = { collegeId };
 
     if (status && Object.values(MembershipStatus).includes(status)) {
       where.status = status;
@@ -55,7 +63,7 @@ export async function GET(req: NextRequest) {
               email: true,
               role: true,
               status: true,
-              avatarUrl: true,
+              image: true,
               createdAt: true,
             },
           },
@@ -73,9 +81,11 @@ export async function GET(req: NextRequest) {
         email: m.user.email,
         role: m.user.role,
         userStatus: m.user.status,
-        avatarUrl: m.user.avatarUrl,
+        avatarUrl: m.user.image,
         membershipStatus: m.status,
         studentIdentifier: m.studentIdentifier,
+        verificationMethod: m.verificationMethod,
+        verificationNotes: m.verificationNotes,
         verifiedAt: m.verifiedAt,
         createdAt: m.createdAt,
       })),
@@ -90,4 +100,3 @@ export async function GET(req: NextRequest) {
     return errorResponse(error);
   }
 }
-

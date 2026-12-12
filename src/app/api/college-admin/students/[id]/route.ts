@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, requireCollegeAdmin, errorResponse, AuthError } from '@/lib/auth/tenant';
+import { requireAuth, requireCollegeAdmin, errorResponse } from '@/lib/auth/tenant';
 import { MembershipStatus } from '@prisma/client';
 import { z } from 'zod';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
 const updateMembershipSchema = z.object({
   status: z.enum([MembershipStatus.VERIFIED, MembershipStatus.REJECTED, MembershipStatus.SUSPENDED]),
-  notes: z.string().optional(),
+  notes: z.string().max(500).optional(),
 });
 
 export async function PATCH(
@@ -34,7 +37,10 @@ export async function PATCH(
     const body = await req.json();
     const parsed = updateMembershipSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: 'Invalid membership update data', details: parsed.error.flatten() }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Invalid membership update data', details: parsed.error.flatten() },
+        { status: 400 }
+      );
     }
 
     const { status, notes } = parsed.data;
@@ -45,8 +51,22 @@ export async function PATCH(
         data: {
           status,
           verifiedAt: status === MembershipStatus.VERIFIED ? new Date() : null,
+          verifiedBy: status === MembershipStatus.VERIFIED ? user.email : membership.verifiedBy,
+          verificationNotes: notes ?? membership.verificationNotes,
         },
       });
+
+      if (status === MembershipStatus.VERIFIED) {
+        await tx.notification.create({
+          data: {
+            userId: membership.userId,
+            type: 'SYSTEM',
+            title: 'Campus Membership Verified',
+            message: `Your membership for ${membership.college.name} has been verified. You can now report and claim campus items.`,
+            linkUrl: '/dashboard',
+          },
+        });
+      }
 
       await tx.auditLog.create({
         data: {

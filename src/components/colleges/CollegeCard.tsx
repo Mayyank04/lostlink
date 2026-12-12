@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { School, MapPin, Building2, CheckCircle2, Users, Package, ArrowRight, Check, AlertCircle, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 
@@ -47,6 +47,7 @@ export const CollegeCard: React.FC<CollegeCardProps> = ({
 }) => {
   const campusCount = college.campuses?.length || 1;
   const initial = (college.shortName || college.name || 'C').charAt(0).toUpperCase();
+  const [logoFailed, setLogoFailed] = useState(false);
 
   return (
     <div
@@ -64,11 +65,12 @@ export const CollegeCard: React.FC<CollegeCardProps> = ({
               className="w-11 h-11 rounded-xl flex items-center justify-center font-black text-sm text-white shrink-0 shadow-xs overflow-hidden"
               style={{ backgroundColor: college.primaryColor || '#0F766E' }}
             >
-              {college.logoUrl ? (
+              {college.logoUrl && !logoFailed ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={college.logoUrl}
                   alt={college.name}
+                  onError={() => setLogoFailed(true)}
                   className="w-full h-full object-cover"
                 />
               ) : (

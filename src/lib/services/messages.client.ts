@@ -6,8 +6,11 @@ import {
   createConversation,
 } from '@/lib/storage/localStore';
 
+const IS_DEMO_ALLOWED =
+  process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
+
 /**
- * Message Service
+ * Message Service — PostgreSQL-backed cursor-paginated conversations
  */
 export const MessageService = {
   async getConversations(userId: string): Promise<Conversation[]> {
@@ -15,12 +18,12 @@ export const MessageService = {
       const res = await fetch('/api/conversations', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        if (data.conversations && Array.isArray(data.conversations)) {
+        if (Array.isArray(data.conversations)) {
           return data.conversations.map((c: any) => ({
             id: c.id,
             reportId: c.itemId,
             claimId: c.claimId,
-            itemTitle: c.item?.name || c.title || 'Inquiry',
+            itemTitle: c.item?.name || c.title || 'Campus Inquiry',
             itemReference: c.item?.reportNumber || (c.claim ? c.claim.referenceNumber : 'INQ'),
             participants: (c.participants || []).map((p: any) => ({
               id: p.id,
@@ -30,24 +33,29 @@ export const MessageService = {
             lastMessage: c.latestMessage?.content || '',
             lastMessageTimestamp: c.latestMessage?.createdAt || c.updatedAt,
             unreadCount: c.unreadCount || 0,
-            isBlocked: false,
+            isBlocked: Boolean(c.isBlocked),
           }));
         }
       }
+      if (!IS_DEMO_ALLOWED) return [];
     } catch {
-      // Fallback
+      if (!IS_DEMO_ALLOWED) return [];
     }
 
     const all = getStoredConversations();
     return all.filter((conv) => conv.participants.some((p) => p.id === userId));
   },
 
-  async getMessages(conversationId: string): Promise<Message[]> {
+  async getMessages(conversationId: string, cursor?: string): Promise<Message[]> {
     try {
-      const res = await fetch(`/api/conversations/${conversationId}/messages`, { cache: 'no-store' });
+      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+      const res = await fetch(
+        `/api/conversations/${encodeURIComponent(conversationId)}/messages${query}`,
+        { cache: 'no-store' }
+      );
       if (res.ok) {
         const data = await res.json();
-        if (data.messages && Array.isArray(data.messages)) {
+        if (Array.isArray(data.messages)) {
           return data.messages.map((m: any) => ({
             id: m.id,
             conversationId: m.conversationId,
@@ -56,12 +64,13 @@ export const MessageService = {
             senderRole: m.senderRole?.toLowerCase() === 'student' ? 'student' : 'admin',
             content: m.content,
             createdAt: m.createdAt,
-            isRead: !m.isSender,
+            isRead: Boolean(m.isRead ?? !m.isSender),
           }));
         }
       }
+      if (!IS_DEMO_ALLOWED) return [];
     } catch {
-      // Fallback
+      if (!IS_DEMO_ALLOWED) return [];
     }
 
     const all = getStoredMessages();
@@ -70,28 +79,34 @@ export const MessageService = {
 
   async sendMessage(message: Message): Promise<Message> {
     try {
-      const res = await fetch(`/api/conversations/${message.conversationId}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: message.content }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.data) {
-          return {
-            id: data.data.id,
-            conversationId: data.data.conversationId,
-            senderId: data.data.senderId,
-            senderName: data.data.senderName,
-            senderRole: data.data.senderRole?.toLowerCase() === 'student' ? 'student' : 'admin',
-            content: data.data.content,
-            createdAt: data.data.createdAt,
-            isRead: false,
-          };
+      const res = await fetch(
+        `/api/conversations/${encodeURIComponent(message.conversationId)}/messages`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: message.content }),
         }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (!IS_DEMO_ALLOWED) {
+          throw new Error(data.error || 'Unable to send message');
+        }
+      } else if (data.data || data.message) {
+        const d = data.data || data.message;
+        return {
+          id: d.id,
+          conversationId: d.conversationId || message.conversationId,
+          senderId: d.senderId || message.senderId,
+          senderName: d.senderName || message.senderName,
+          senderRole: d.senderRole?.toLowerCase() === 'student' ? 'student' : 'admin',
+          content: d.content || message.content,
+          createdAt: d.createdAt || new Date().toISOString(),
+          isRead: false,
+        };
       }
-    } catch {
-      // Fallback
+    } catch (e: unknown) {
+      if (!IS_DEMO_ALLOWED) throw e;
     }
 
     saveMessage(message);
@@ -112,34 +127,66 @@ export const MessageService = {
             initialMessage: conv.lastMessage,
           }),
         });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.conversation) {
-            conv.id = data.conversation.id;
-          }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok && !IS_DEMO_ALLOWED) {
+          throw new Error(data.error || 'Could not start conversation');
+        }
+        if (data.conversation) {
+          conv.id = data.conversation.id;
+          return conv;
         }
       }
-    } catch {
-      // Fallback
+    } catch (e: unknown) {
+      if (!IS_DEMO_ALLOWED) throw e;
     }
 
-    createConversation(conv);
+    if (IS_DEMO_ALLOWED) {
+      createConversation(conv);
+    }
     return conv;
   },
 
   async markAsRead(conversationId: string): Promise<void> {
     try {
-      await fetch(`/api/conversations/${conversationId}/read`, { method: 'POST' });
-    } catch {}
+      await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/read`, {
+        method: 'POST',
+      });
+    } catch {
+      // Non-blocking
+    }
   },
 
-  async reportMessage(messageId: string, reason: string): Promise<void> {
+  async toggleBlock(conversationId: string, blocked: boolean): Promise<{ success: boolean; error?: string }> {
     try {
-      await fetch(`/api/messages/${messageId}/report`, {
+      const res = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isBlocked: blocked }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, error: data.error || 'Could not update conversation block status' };
+      }
+      return { success: true };
+    } catch {
+      return { success: false, error: 'Network error updating conversation status' };
+    }
+  },
+
+  async reportMessage(messageId: string, reason: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const res = await fetch(`/api/messages/${encodeURIComponent(messageId)}/report`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reason }),
       });
-    } catch {}
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, error: data.error || 'Could not report message' };
+      }
+      return { success: true };
+    } catch {
+      return { success: false, error: 'Network error reporting message' };
+    }
   },
 };

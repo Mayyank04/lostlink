@@ -1,16 +1,11 @@
 import crypto from 'crypto';
+import { getEvidenceEncryptionSecret } from '@/lib/config/env';
 
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12; // 96-bit IV recommended for GCM
 
 function getEncryptionKey(): Buffer {
-  const secret =
-    process.env.EVIDENCE_ENCRYPTION_KEY ||
-    process.env.AUTH_SECRET ||
-    process.env.SESSION_SECRET ||
-    'lostlink_default_evidence_encryption_key_32bytes_min';
-
-  // Derive deterministic 256-bit (32 bytes) key using SHA-256
+  const secret = getEvidenceEncryptionSecret();
   return crypto.createHash('sha256').update(secret).digest();
 }
 
@@ -25,8 +20,8 @@ export interface EncryptedPayload {
  * Encrypts sensitive ownership evidence (serial numbers, proof receipts, notes)
  * using AES-256-GCM authenticated encryption at rest.
  */
-export function encryptEvidence(data: any): string {
-  if (!data) return '';
+export function encryptEvidence(data: unknown): string {
+  if (data === null || data === undefined || data === '') return '';
   const plainText = typeof data === 'string' ? data : JSON.stringify(data);
   const key = getEncryptionKey();
   const iv = crypto.randomBytes(IV_LENGTH);
@@ -56,7 +51,6 @@ export function decryptEvidence(rawCipher: string): any {
   try {
     const parsed = JSON.parse(rawCipher);
 
-    // If payload follows encrypted schema (v: 1, iv, tag, data)
     if (parsed && parsed.v === 1 && parsed.iv && parsed.tag && parsed.data) {
       const key = getEncryptionKey();
       const iv = Buffer.from(parsed.iv, 'hex');
@@ -75,11 +69,8 @@ export function decryptEvidence(rawCipher: string): any {
       }
     }
 
-    // Legacy unencrypted JSON fallback
     return parsed;
   } catch {
-    // Return raw string if not JSON
     return rawCipher;
   }
 }
-

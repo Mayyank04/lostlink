@@ -98,19 +98,15 @@ export default function CampusDashboardPage() {
     const loadData = async () => {
       setIsLoading(true);
       try {
-        const allReports = await ReportService.getReports();
-        const userReports = allReports.filter((r) => r.reporterId === user?.id);
+        const [userReports, allMatches, claims] = await Promise.all([
+          ReportService.getMyReports(),
+          MatchingService.getAllMatches(college?.id || activeCollege?.id || undefined),
+          ClaimService.getClaims({ claimantId: user?.id }),
+        ]);
         setMyReports(userReports);
 
-        const userLost = userReports.filter((r) => r.type === 'lost');
-        const allUserMatches: MatchResult[] = [];
-        for (const lost of userLost) {
-          const matches = await MatchingService.findMatchesForReport(lost.id);
-          allUserMatches.push(...matches);
-        }
-        setSuggestedMatches(allUserMatches.slice(0, 3));
-
-        const claims = await ClaimService.getClaims({ claimantId: user?.id });
+        const myLostIds = new Set(userReports.filter((r) => r.type === 'lost').map((r) => r.id));
+        setSuggestedMatches(allMatches.filter((m) => myLostIds.has(m.lostReportId)).slice(0, 3));
         setPendingClaims(claims.filter((c) => c.status !== 'completed' && c.status !== 'rejected'));
 
         const returned = userReports.filter((r) => r.status === 'returned').length;
@@ -228,9 +224,9 @@ export default function CampusDashboardPage() {
             icon={CheckCircle2}
           />
           <StatCard
-            title="Match Matches"
+            title="Potential Matches"
             value={suggestedMatches.length}
-            subtitle="Algorithmic matches"
+            subtitle="Deterministic matches"
             icon={Target}
           />
           <StatCard

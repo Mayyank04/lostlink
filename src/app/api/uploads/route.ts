@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import { requireAuth, getVerifiedCollegeIds, errorResponse } from '@/lib/auth/tenant';
 import { uploadFile } from '@/lib/storage/objectStorage';
-import { checkRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { storageConfig } from '@/lib/config/storage';
+import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
@@ -10,12 +12,16 @@ export async function POST(req: Request) {
     const user = await requireAuth(req);
     const ip = getClientIp(req);
 
-    // Rate limit: 30 uploads per 10 minutes per user/IP
-    const rate = checkRateLimit(`upload:${user.id}:${ip}`, 30, 10 * 60 * 1000);
+    // Distributed rate limit: 25 uploads per 10 minutes per user + IP
+    const rate = await checkDistributedRateLimit(`upload:${user.id}:${ip}`, 25, 10 * 60 * 1000);
     if (!rate.allowed) {
       return NextResponse.json(
-        { error: 'Upload rate limit exceeded. Please wait a few minutes before uploading more files.' },
-        { status: 429 }
+        {
+          error: rate.unavailable
+            ? 'Upload service temporarily unavailable. Please try again shortly.'
+            : 'Upload rate limit exceeded. Please wait a few minutes before uploading more files.',
+        },
+        { status: rate.unavailable ? 503 : 429 }
       );
     }
 
@@ -23,14 +29,35 @@ export async function POST(req: Request) {
     const file = formData.get('file') as File | null;
     const isPrivate = formData.get('isPrivate') === 'true';
     const rawPrefix = (formData.get('prefix') as string) || 'items';
-
-    // Sanitize prefix to prevent directory traversal
-    const prefix = rawPrefix.replace(/[^a-zA-Z0-9_-]/g, '');
+    const requestedCollegeId = (formData.get('collegeId') as string) || undefined;
 
     if (!file) {
       return NextResponse.json({ error: 'No file provided' }, { status: 400 });
     }
 
+    // Check file size BEFORE buffering into serverless RAM
+    if (file.size <= 0 || file.size > storageConfig.maxUploadSizeBytes) {
+      return NextResponse.json(
+        {
+          error: `File size exceeds the ${(storageConfig.maxUploadSizeBytes / (1024 * 1024)).toFixed(0)}MB limit.`,
+        },
+        { status: 413 }
+      );
+    }
+
+    const verifiedColleges = getVerifiedCollegeIds(user);
+    let scopedCollegeId: string | null = verifiedColleges[0] || null;
+    if (requestedCollegeId) {
+      if (user.role !== 'PLATFORM_ADMIN' && !verifiedColleges.includes(requestedCollegeId)) {
+        return NextResponse.json(
+          { error: 'You are not authorized to upload files for this institution.' },
+          { status: 403 }
+        );
+      }
+      scopedCollegeId = requestedCollegeId;
+    }
+
+    const prefix = rawPrefix.replace(/[^a-zA-Z0-9_-]/g, '') || 'items';
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
 
@@ -40,10 +67,13 @@ export async function POST(req: Request) {
       contentType: file.type,
       isPrivate,
       prefix: isPrivate ? 'evidence' : prefix,
+      uploaderId: user.id,
+      collegeId: scopedCollegeId,
     });
 
     return NextResponse.json(
       {
+        success: true,
         message: 'File uploaded successfully',
         ...result,
       },

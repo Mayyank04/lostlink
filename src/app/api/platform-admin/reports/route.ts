@@ -4,12 +4,20 @@ import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/ten
 import { ItemStatus, ItemReportType } from '@prisma/client';
 import { z } from 'zod';
 
-const updateReportSchema = z.object({
-  id: z.string(),
-  isArchived: z.boolean().optional(),
-  status: z.nativeEnum(ItemStatus).optional(),
-  actionReason: z.string().optional(),
-});
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const updateReportSchema = z
+  .object({
+    id: z.string().optional(),
+    reportId: z.string().optional(),
+    isArchived: z.boolean().optional(),
+    status: z.nativeEnum(ItemStatus).optional(),
+    actionReason: z.string().optional(),
+  })
+  .refine((data) => Boolean(data.id || data.reportId), {
+    message: 'Report id is required',
+  });
 
 export async function GET(req: NextRequest) {
   try {
@@ -21,11 +29,11 @@ export async function GET(req: NextRequest) {
     const collegeId = searchParams.get('collegeId');
     const type = searchParams.get('type');
     const status = searchParams.get('status');
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1'));
-    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '20')));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '20', 10)));
     const skip = (page - 1) * limit;
 
-    const where: any = {};
+    const where: Record<string, unknown> = {};
     if (search) {
       where.OR = [
         { name: { contains: search, mode: 'insensitive' } },
@@ -55,7 +63,7 @@ export async function GET(req: NextRequest) {
           campus: { select: { id: true, name: true } },
           reporter: { select: { id: true, name: true, email: true } },
           images: { take: 1, select: { id: true, url: true } },
-          _count: { select: { claims: true, potentialMatchesAsLost: true, potentialMatchesAsFound: true } },
+          _count: { select: { claims: true, lostMatches: true, foundMatches: true } },
         },
       }),
     ]);
@@ -83,9 +91,10 @@ export async function PATCH(req: NextRequest) {
 
     const body = await req.json();
     const validated = updateReportSchema.parse(body);
+    const targetId = (validated.id || validated.reportId)!;
 
     const item = await prisma.item.findUnique({
-      where: { id: validated.id },
+      where: { id: targetId },
       include: { college: true },
     });
     if (!item) {
@@ -94,22 +103,25 @@ export async function PATCH(req: NextRequest) {
 
     const updated = await prisma.$transaction(async (tx) => {
       const it = await tx.item.update({
-        where: { id: validated.id },
+        where: { id: targetId },
         data: {
           isArchived: validated.isArchived !== undefined ? validated.isArchived : undefined,
           status: validated.status !== undefined ? validated.status : undefined,
         },
       });
 
-      // Log moderation action
       await tx.moderationAction.create({
         data: {
           actorId: user.id,
           collegeId: item.collegeId,
           targetType: 'ITEM',
           targetId: item.id,
-          action: validated.isArchived ? 'HIDE_REPORT' : validated.status ? 'UPDATE_STATUS' : 'MODERATE_REPORT',
-          reason: validated.actionReason || 'Super Admin moderation review',
+          action: validated.isArchived
+            ? 'HIDE_REPORT'
+            : validated.status
+            ? 'UPDATE_STATUS'
+            : 'MODERATE_REPORT',
+          reason: validated.actionReason || 'Platform Admin moderation review',
           metadata: JSON.stringify({
             previousStatus: item.status,
             newStatus: validated.status,
@@ -122,11 +134,12 @@ export async function PATCH(req: NextRequest) {
       return it;
     });
 
-    return NextResponse.json({ message: 'Report updated successfully', item: updated });
+    return NextResponse.json({
+      success: true,
+      message: 'Report updated successfully',
+      item: updated,
+    });
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: error.issues[0]?.message || 'Validation failed' }, { status: 400 });
-    }
     return errorResponse(error);
   }
 }

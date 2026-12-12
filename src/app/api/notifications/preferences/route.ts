@@ -3,29 +3,26 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const updatePrefSchema = z.object({
   emailMatches: z.boolean().optional(),
   emailClaims: z.boolean().optional(),
   emailMessages: z.boolean().optional(),
-  emailUpdates: z.boolean().optional(),
-  inAppAlerts: z.boolean().optional(),
+  emailHandovers: z.boolean().optional(),
 });
 
 export async function GET(req: Request) {
   try {
     const user = await requireAuth(req);
 
-    let pref = await prisma.notificationPreference.findUnique({
+    // Atomic upsert prevents concurrent P2002 race on first-time read
+    const pref = await prisma.notificationPreference.upsert({
       where: { userId: user.id },
+      create: { userId: user.id },
+      update: {},
     });
-
-    if (!pref) {
-      pref = await prisma.notificationPreference.create({
-        data: { userId: user.id },
-      });
-    }
 
     return NextResponse.json({ preferences: pref });
   } catch (error) {
@@ -36,11 +33,14 @@ export async function GET(req: Request) {
 export async function PATCH(req: Request) {
   try {
     const user = await requireAuth(req);
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
 
     const result = updatePrefSchema.safeParse(body);
     if (!result.success) {
-      return NextResponse.json({ error: result.error.issues[0]?.message || 'Invalid input' }, { status: 400 });
+      return NextResponse.json(
+        { error: result.error.issues[0]?.message || 'Invalid notification preferences' },
+        { status: 400 }
+      );
     }
 
     const pref = await prisma.notificationPreference.upsert({
@@ -52,9 +52,12 @@ export async function PATCH(req: Request) {
       update: result.data,
     });
 
-    return NextResponse.json({ message: 'Notification preferences updated', preferences: pref });
+    return NextResponse.json({
+      success: true,
+      message: 'Notification preferences updated',
+      preferences: pref,
+    });
   } catch (error) {
     return errorResponse(error);
   }
 }
-

@@ -1,12 +1,24 @@
-import { env } from './env';
-
 export const storageConfig = {
-  provider: env.STORAGE_PROVIDER,
-  bucketName: env.STORAGE_BUCKET_NAME,
-  endpoint: env.STORAGE_ENDPOINT,
-  accessKeyId: env.STORAGE_ACCESS_KEY_ID,
-  secretAccessKey: env.STORAGE_SECRET_ACCESS_KEY,
-  publicUrl: env.STORAGE_PUBLIC_URL || '/uploads',
-  maxUploadSizeBytes: 10 * 1024 * 1024, // 10MB
-  allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/heic'],
-} as const;
+  get provider(): string {
+    return (
+      process.env.STORAGE_PROVIDER ||
+      process.env.STORAGE_DRIVER ||
+      (process.env.NODE_ENV === 'production' ? 'supabase' : 'local')
+    ).toLowerCase();
+  },
+  get bucketName(): string {
+    return (
+      process.env.STORAGE_BUCKET_NAME ||
+      process.env.S3_BUCKET_NAME ||
+      process.env.S3_BUCKET ||
+      'lostlink-media'
+    );
+  },
+  get privateBucketName(): string {
+    return process.env.STORAGE_PRIVATE_BUCKET_NAME || 'lostlink-private-evidence';
+  },
+  maxUploadSizeBytes: 5 * 1024 * 1024, // 5MB max upload to protect free-tier storage & Vercel limits
+  maxUserQuotaBytes: 25 * 1024 * 1024, // 25MB per student account
+  maxCollegeQuotaBytes: 500 * 1024 * 1024, // 500MB per college soft quota
+  allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'] as const,
+};

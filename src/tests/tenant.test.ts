@@ -6,7 +6,7 @@ import {
   hasCollegeMembership,
   AuthError,
 } from '@/lib/auth/tenant';
-import { UserRole, MembershipStatus, UserStatus } from '@prisma/client';
+import { UserRole, MembershipStatus, UserStatus, CollegeStatus } from '@prisma/client';
 import { AuthenticatedUser } from '@/lib/auth/session';
 
 describe('Multi-Tenant Cross-College Authorization', () => {
@@ -32,6 +32,8 @@ describe('Multi-Tenant Cross-College Authorization', () => {
           logoUrl: null,
           city: 'Cambridge',
           state: 'MA',
+          status: CollegeStatus.ACTIVE,
+          isArchived: false,
         },
       },
     ],
@@ -59,6 +61,8 @@ describe('Multi-Tenant Cross-College Authorization', () => {
           logoUrl: null,
           city: 'Cambridge',
           state: 'MA',
+          status: CollegeStatus.ACTIVE,
+          isArchived: false,
         },
       },
     ],

@@ -168,14 +168,18 @@ describe('LOSTLINK 2.0 — LOGIN ROUTING, 404 & COLLEGE IDENTITY REPAIR', () => 
   });
 
   // =========================================================================
-  // TEST 1: Root route redirects to /login when unauthenticated
+  // TEST 1: Root route serves public landing page; /dashboard redirects to /login
   // =========================================================================
-  it('1. Confirms root route / redirects unauthenticated users to /login', async () => {
-    const unauthReq = new NextRequest('http://localhost:3000/');
-    const response = await middleware(unauthReq);
+  it('1. Confirms root route / serves public landing page and /dashboard redirects unauthenticated users to /login', async () => {
+    const landingReq = new NextRequest('http://localhost:3000/');
+    const landingRes = await middleware(landingReq);
+    expect(landingRes.status).toBe(200);
+    expect(landingRes.headers.get('location')).toBeNull();
 
-    expect(response.status).toBe(307);
-    expect(response.headers.get('location')).toBe('http://localhost:3000/login');
+    const unauthDashReq = new NextRequest('http://localhost:3000/dashboard');
+    const dashRes = await middleware(unauthDashReq);
+    expect(dashRes.status).toBe(307);
+    expect(dashRes.headers.get('location')).toContain('/login');
   });
 
   // =========================================================================

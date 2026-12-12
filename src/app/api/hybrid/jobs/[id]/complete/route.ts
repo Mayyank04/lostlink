@@ -1,70 +1,64 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { validateCampusWorkerRequest } from '@/lib/hybrid/auth';
 import { completeMatchingJob } from '@/lib/hybrid/queue';
-import { z } from 'zod';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const completeJobSchema = z.object({
-  matches: z.array(
-    z.object({
-      lostItemId: z.string(),
-      foundItemId: z.string(),
-      totalScore: z.number().min(0).max(100),
-      confidenceTier: z.string(),
-      matchingAttributes: z.array(z.string()),
-      safeExplanation: z.string(),
-      breakdown: z.record(z.string(), z.any()),
-    })
-  ),
-  executionTimeMs: z.number().nonnegative(),
+  matches: z
+    .array(
+      z.object({
+        lostItemId: z.string(),
+        foundItemId: z.string(),
+        totalScore: z.number().min(0).max(100),
+        confidenceTier: z.string(),
+        matchingAttributes: z.array(z.string()),
+        safeExplanation: z.string(),
+        breakdown: z.record(z.string(), z.any()),
+      })
+    )
+    .max(100),
+  executionTimeMs: z.number().min(0).max(300000).default(0),
 });
 
 export async function POST(
-  request: Request,
-  { params }: { params: { id: string } }
+  req: Request,
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await validateCampusWorkerRequest(request);
+    const auth = await validateCampusWorkerRequest(req);
     if (!auth.authorized) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
 
-    const { worker } = auth;
-    const body = await request.json();
-    const parseResult = completeJobSchema.safeParse(body);
-
-    if (!parseResult.success) {
+    const { id } = await params;
+    const body = await req.json().catch(() => null);
+    const parsed = completeJobSchema.safeParse(body);
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: 'Invalid completion payload', details: parseResult.error.flatten() },
+        { error: parsed.error.issues[0]?.message || 'Invalid completion payload' },
         { status: 400 }
       );
     }
 
-    const result = await completeMatchingJob(params.id, worker.workerId, {
-      matches: parseResult.data.matches,
-      executionTimeMs: parseResult.data.executionTimeMs,
-      workerId: worker.workerId,
+    const result = await completeMatchingJob(id, auth.worker.workerId, {
+      matches: parsed.data.matches,
+      executionTimeMs: parsed.data.executionTimeMs,
+      workerId: auth.worker.workerId,
     });
 
     if (!result.success) {
-      return NextResponse.json({ error: result.error }, { status: 409 });
+      return NextResponse.json({ error: result.error }, { status: 400 });
     }
 
-    return NextResponse.json(
-      {
-        success: true,
-        jobId: params.id,
-        matchesRecorded: result.matchesRecorded,
-        completedAt: new Date().toISOString(),
-      },
-      { status: 200 }
-    );
-  } catch (error: any) {
-    console.error('[API:Hybrid:Complete] Error completing job:', error);
-    return NextResponse.json(
-      { error: 'Internal server error while completing matching job' },
-      { status: 500 }
-    );
+    return NextResponse.json({
+      success: true,
+      matchesRecorded: result.matchesRecorded,
+    });
+  } catch (error) {
+    console.error('[HybridComplete] Error:', error);
+    return NextResponse.json({ error: 'Failed to complete matching job' }, { status: 500 });
   }
 }

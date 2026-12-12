@@ -47,6 +47,7 @@ export function ApplicationsSection() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          action: decision === 'APPROVED' ? 'APPROVE' : 'REJECT',
           status: decision,
           reviewNotes: decision === 'APPROVED' ? 'Approved by platform administrator' : 'Application declined',
         }),
@@ -101,11 +102,11 @@ export function ApplicationsSection() {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase text-[10px] tracking-wider">
               <tr>
-                <th className="p-3.5">Institution & Location</th>
-                <th className="p-3.5">Contact Person</th>
-                <th className="p-3.5">Email Domain</th>
-                <th className="p-3.5">Est. Students</th>
-                <th className="p-3.5">Date Submitted</th>
+                <th className="p-3.5">Institution &amp; Location</th>
+                <th className="p-3.5">Applicant</th>
+                <th className="p-3.5">Email Domains</th>
+                <th className="p-3.5">Initial Campus</th>
+                <th className="p-3.5">Submitted</th>
                 <th className="p-3.5">Status</th>
                 <th className="p-3.5 text-right">Decision</th>
               </tr>
@@ -127,20 +128,26 @@ export function ApplicationsSection() {
                 applications.map((app) => (
                   <tr key={app.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
                     <td className="p-3.5">
-                      <p className="font-bold text-slate-900 dark:text-white">{app.institutionName}</p>
-                      <p className="text-[10px] text-slate-400">
+                      <p className="font-bold text-slate-900 dark:text-white">
+                        {app.collegeName || app.institutionName}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
                         {app.city}, {app.state}
                       </p>
                     </td>
                     <td className="p-3.5">
                       <p className="font-semibold text-slate-800 dark:text-slate-200">{app.applicantName}</p>
-                      <p className="text-[10px] text-slate-400">{app.applicantEmail}</p>
+                      <p className="text-[11px] text-slate-500">{app.applicantEmail}</p>
                     </td>
-                    <td className="p-3.5 font-mono text-purple-600 font-semibold">
-                      @{app.emailDomain}
+                    <td className="p-3.5 font-mono text-brandTeal-700 dark:text-brandTeal-400 font-semibold">
+                      {Array.isArray(app.emailDomains) && app.emailDomains.length > 0
+                        ? app.emailDomains.map((d: string) => `@${d}`).join(', ')
+                        : app.emailDomain
+                        ? `@${app.emailDomain}`
+                        : '—'}
                     </td>
                     <td className="p-3.5 text-slate-700 dark:text-slate-300">
-                      {app.estimatedStudents?.toLocaleString() || 'N/A'}
+                      {app.initialCampus || 'Main Campus'}
                     </td>
                     <td className="p-3.5 text-slate-500">
                       {new Date(app.createdAt).toLocaleDateString()}

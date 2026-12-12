@@ -1,40 +1,55 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { CollegeStatus, ItemStatus, MembershipStatus } from '@prisma/client';
+import { CollegeStatus, MembershipStatus } from '@prisma/client';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(
-  req: Request,
-  { params }: { params: { id: string } }
+  _req: Request,
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = params;
+    const { id } = await params;
 
     const college = await prisma.college.findFirst({
       where: {
         OR: [{ id }, { slug: id }],
         status: CollegeStatus.ACTIVE,
+        isArchived: false,
       },
-      include: {
+      select: {
+        id: true,
+        name: true,
+        shortName: true,
+        slug: true,
+        emailDomains: true,
+        logoUrl: true,
+        city: true,
+        state: true,
+        country: true,
+        primaryColor: true,
+        institutionType: true,
+        website: true,
+        domainVerificationStatus: true,
         campuses: {
           where: { status: 'ACTIVE' },
-          include: {
+          select: {
+            id: true,
+            name: true,
+            code: true,
+            addressLabel: true,
+            lostFoundDeskRoom: true,
+            operatingHours: true,
             locations: {
               where: { active: true },
-              select: {
-                id: true,
-                name: true,
-                building: true,
-                floorLabel: true,
-                locationType: true,
-              },
+              select: { id: true, name: true, building: true, floorLabel: true, locationType: true, hasDesk: true },
             },
           },
         },
         _count: {
           select: {
-            items: { where: { status: ItemStatus.OPEN } },
+            items: { where: { isArchived: false } },
             memberships: { where: { status: MembershipStatus.VERIFIED } },
           },
         },
@@ -47,7 +62,7 @@ export async function GET(
 
     return NextResponse.json({ college });
   } catch (error) {
-    console.error('Error fetching college details:', error);
-    return NextResponse.json({ error: 'Failed to fetch college' }, { status: 500 });
+    console.error('Error retrieving college:', error);
+    return NextResponse.json({ error: 'Failed to retrieve college' }, { status: 500 });
   }
 }

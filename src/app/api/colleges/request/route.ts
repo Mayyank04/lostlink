@@ -1,132 +1,196 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { generateSlug } from '@/lib/utils/slug';
+import { isPublicEmailProvider } from '@/lib/college/resolve-college';
+import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { validateSafeUrl } from '@/lib/security/ssrf';
 import { z } from 'zod';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const domainRegex = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/i;
+const DOMAIN_REGEX = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/i;
 
 const requestCollegeSchema = z.object({
-  collegeName: z.string().trim().min(3, 'College name must be at least 3 characters'),
-  shortName: z.string().trim().optional().nullable(),
-  country: z.string().trim().min(2, 'Country is required'),
-  state: z.string().trim().min(1, 'State or region is required'),
-  city: z.string().trim().min(2, 'City is required'),
-  website: z.string().trim().url('Invalid website URL format').optional().or(z.literal('')),
-  domain: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .refine((val) => !val.includes('@'), { message: 'Must be a domain (e.g. iilm.edu), not an email address' })
-    .optional()
-    .or(z.literal('')),
-  contactEmail: z.string().trim().email('Invalid contact email format').optional().or(z.literal('')),
-  applicantName: z.string().trim().min(2, 'Your name is required'),
-  applicantEmail: z.string().trim().email('Your official or academic email address is required'),
-  notes: z.string().trim().optional().nullable(),
+  collegeName: z.string().trim().min(3, 'College name must be at least 3 characters').max(160),
+  shortName: z.string().trim().max(40).optional().nullable(),
+  country: z.string().trim().min(2, 'Country is required').max(80),
+  state: z.string().trim().min(1, 'State or region is required').max(80),
+  city: z.string().trim().min(2, 'City is required').max(80),
+  website: z.string().trim().max(255).optional().or(z.literal('')),
+  domain: z.string().trim().toLowerCase().max(120).optional().or(z.literal('')),
+  contactEmail: z.string().trim().email('Invalid contact email format').max(160).optional().or(z.literal('')),
+  applicantName: z.string().trim().min(2, 'Your name is required').max(120),
+  applicantEmail: z.string().trim().email('A valid email address is required').max(160).toLowerCase(),
+  applicantRole: z.string().trim().max(80).optional(),
+  notes: z.string().trim().max(1000).optional().nullable(),
 });
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const validated = requestCollegeSchema.parse(body);
-
-    const slug = generateSlug(validated.shortName || validated.collegeName);
-    if (!slug || slug.length < 2) {
+    const ip = getClientIp(req);
+    const rate = await checkDistributedRateLimit(`college-request:${ip}`, 5, 15 * 60 * 1000);
+    if (!rate.allowed) {
       return NextResponse.json(
-        { error: 'Could not generate a valid identifier for this college name.' },
+        {
+          error: rate.unavailable
+            ? 'Application service temporarily unavailable. Please try again shortly.'
+            : 'Too many institution requests. Please wait 15 minutes before submitting another.',
+        },
+        { status: rate.unavailable ? 503 : 429 }
+      );
+    }
+
+    const body = await req.json().catch(() => null);
+    const parsed = requestCollegeSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Validation failed' },
         { status: 400 }
       );
     }
 
-    // 1. Check if college already exists
+    const validated = parsed.data;
+
+    // Validate website scheme against XSS/SSRF
+    let safeWebsite: string | null = null;
+    if (validated.website) {
+      const urlCheck = validateSafeUrl(validated.website, { allowedProtocols: ['https:', 'http:'] });
+      if (!urlCheck.safe) {
+        return NextResponse.json(
+          { error: 'Please provide a valid public http(s) institutional website URL.' },
+          { status: 400 }
+        );
+      }
+      safeWebsite = urlCheck.normalizedUrl || null;
+    }
+
+    const slug = generateSlug(validated.shortName || validated.collegeName);
+    if (!slug || slug.length < 2) {
+      return NextResponse.json(
+        { error: 'Could not generate a valid identifier for this institution name.' },
+        { status: 400 }
+      );
+    }
+
     const existingCollege = await prisma.college.findUnique({
       where: { slug },
-      select: { id: true, name: true, city: true, state: true, country: true },
+      select: { name: true, city: true, state: true, isArchived: true },
     });
-    if (existingCollege) {
+    if (existingCollege && !existingCollege.isArchived) {
       return NextResponse.json(
         {
-          error: `This institution is already active as "${existingCollege.name}" in ${existingCollege.city}, ${existingCollege.state}. You can select it directly from the directory.`,
-          existingCollegeId: existingCollege.id,
+          error: `This institution is already listed as "${existingCollege.name}" in ${existingCollege.city}, ${existingCollege.state}.`,
         },
         { status: 409 }
       );
     }
 
-    // 2. Check if a pending request for this slug already exists
-    const existingPending = await prisma.collegeApplication.findFirst({
-      where: {
-        slug,
-        status: 'PENDING',
-      },
+    const existingApp = await prisma.collegeApplication.findUnique({
+      where: { slug },
     });
-    if (existingPending) {
+
+    if (existingApp && existingApp.status === 'PENDING') {
       return NextResponse.json(
         {
-          message: `A request for "${validated.collegeName}" is already under review by platform administrators.`,
-          applicationId: existingPending.id,
+          message: `An onboarding application for "${validated.collegeName}" is already under review by platform administrators.`,
           alreadyPending: true,
         },
         { status: 200 }
       );
     }
 
-    // 3. Prepare email domains array
-    let emailDomains: string[] = [];
+    const emailDomains: string[] = [];
     if (validated.domain) {
-      emailDomains.push(validated.domain.replace(/^@/, '').toLowerCase());
+      const cleanDomain = validated.domain.replace(/^@/, '').toLowerCase();
+      if (!DOMAIN_REGEX.test(cleanDomain) || isPublicEmailProvider(cleanDomain)) {
+        return NextResponse.json(
+          { error: 'Please provide a valid official institutional domain (not a consumer email provider).' },
+          { status: 400 }
+        );
+      }
+      const takenDomain = await prisma.collegeEmailDomain.findFirst({
+        where: { domain: { equals: cleanDomain, mode: 'insensitive' } },
+        select: { id: true },
+      });
+      if (takenDomain) {
+        return NextResponse.json(
+          { error: `The domain "${cleanDomain}" is already registered with an existing institution.` },
+          { status: 409 }
+        );
+      }
+      emailDomains.push(cleanDomain);
     } else if (validated.applicantEmail.includes('@')) {
-      const extractedDomain = validated.applicantEmail.split('@')[1].toLowerCase();
-      if (!['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com'].includes(extractedDomain)) {
-        emailDomains.push(extractedDomain);
+      const extracted = validated.applicantEmail.split('@')[1].toLowerCase();
+      if (DOMAIN_REGEX.test(extracted) && !isPublicEmailProvider(extracted)) {
+        emailDomains.push(extracted);
       }
     }
 
-    // 4. Create application in PostgreSQL
-    const application = await prisma.collegeApplication.create({
-      data: {
-        collegeName: validated.collegeName.trim(),
-        slug,
-        institutionType: 'University',
-        website: validated.website || null,
-        emailDomains,
-        country: validated.country.trim(),
-        state: validated.state.trim(),
-        city: validated.city.trim(),
-        contactEmail: validated.contactEmail || null,
-        initialCampus: 'Main Campus',
-        applicantName: validated.applicantName.trim(),
-        applicantEmail: validated.applicantEmail.trim().toLowerCase(),
-        applicantRole: 'Student Requester',
-        notes: validated.notes ? `[Student Request] ${validated.notes}` : '[Student Request via College Finder]',
-        status: 'PENDING',
-      },
-    });
+    // Re-open rejected application cleanly instead of crashing on unique slug
+    const application = existingApp
+      ? await prisma.collegeApplication.update({
+          where: { id: existingApp.id },
+          data: {
+            collegeName: validated.collegeName,
+            website: safeWebsite,
+            emailDomains,
+            country: validated.country,
+            state: validated.state,
+            city: validated.city,
+            contactEmail: validated.contactEmail || null,
+            applicantName: validated.applicantName,
+            applicantEmail: validated.applicantEmail,
+            applicantRole: validated.applicantRole || 'Institution Representative',
+            notes: validated.notes || null,
+            status: 'PENDING',
+            reviewNotes: null,
+            reviewedBy: null,
+            reviewedAt: null,
+          },
+        })
+      : await prisma.collegeApplication.create({
+          data: {
+            collegeName: validated.collegeName,
+            slug,
+            institutionType: 'University',
+            website: safeWebsite,
+            emailDomains,
+            country: validated.country,
+            state: validated.state,
+            city: validated.city,
+            contactEmail: validated.contactEmail || null,
+            initialCampus: 'Main Campus',
+            applicantName: validated.applicantName,
+            applicantEmail: validated.applicantEmail,
+            applicantRole: validated.applicantRole || 'Institution Representative',
+            notes: validated.notes || null,
+            status: 'PENDING',
+          },
+        });
 
-    // 5. Create immutable audit log
-    await prisma.auditLog.create({
-      data: {
-        action: 'SUBMIT_COLLEGE_REQUEST',
-        resourceType: 'COLLEGE_APPLICATION',
-        resourceId: application.id,
-        metadata: JSON.stringify({
-          collegeName: application.collegeName,
-          slug: application.slug,
-          applicantEmail: application.applicantEmail,
-          city: application.city,
-          state: application.state,
-          country: application.country,
-          timestamp: new Date().toISOString(),
-        }),
-      },
-    }).catch(() => {});
+    await prisma.auditLog
+      .create({
+        data: {
+          action: 'SUBMIT_COLLEGE_REQUEST',
+          resourceType: 'COLLEGE_APPLICATION',
+          resourceId: application.id,
+          ipAddress: ip,
+          metadata: JSON.stringify({
+            collegeName: application.collegeName,
+            slug: application.slug,
+            city: application.city,
+            state: application.state,
+            country: application.country,
+          }),
+        },
+      })
+      .catch(() => {});
 
     return NextResponse.json(
       {
         success: true,
-        message: `Your request to add "${validated.collegeName}" has been submitted to platform administrators for verification.`,
+        message: `Your request to onboard "${validated.collegeName}" has been submitted for verification.`,
         application: {
           id: application.id,
           collegeName: application.collegeName,
@@ -136,13 +200,7 @@ export async function POST(req: NextRequest) {
       },
       { status: 201 }
     );
-  } catch (error: any) {
-    if (error instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: error.issues[0]?.message || 'Validation failed', details: error.issues },
-        { status: 400 }
-      );
-    }
+  } catch (error) {
     console.error('Error submitting college request:', error);
     return NextResponse.json(
       { error: 'An unexpected error occurred while submitting your college request.' },

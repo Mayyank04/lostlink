@@ -1,24 +1,20 @@
 /**
- * LostLink 2.0 — Sandbox Authentication Verification Mode
- * 
- * Strict Production Safety Rules:
- * 1. Sandbox mode is ONLY permitted when NODE_ENV !== 'production'.
- * 2. In production, isSandboxModeEnabled() ALWAYS returns false,
- *    even if AUTH_SANDBOX_MODE=true is present in the environment.
- * 3. The fixed Sandbox OTP is '123456'.
- * 4. Sandbox verification is strictly for student authentication testing
- *    and NEVER grants administrator privileges.
+ * LostLink — Sandbox Authentication Mode (Strictly Local Development Only)
+ *
+ * Security Invariants:
+ * 1. ALWAYS disabled when NODE_ENV === 'production'.
+ * 2. ALWAYS disabled on Vercel production and preview deployments (VERCEL_ENV === 'production' | 'preview').
+ * 3. NEVER grants administrator or moderator privileges.
  */
 
 export const SANDBOX_OTP = '123456';
 
-/**
- * Checks whether sandbox authentication mode is currently permitted and active.
- */
 export function isSandboxModeEnabled(): boolean {
-  // CRITICAL PRODUCTION SAFETY GATE:
-  // Production runtime MUST NEVER accept sandbox authentication under any circumstances.
   if (process.env.NODE_ENV === 'production') {
+    return false;
+  }
+
+  if (process.env.VERCEL_ENV === 'production' || process.env.VERCEL_ENV === 'preview') {
     return false;
   }
 
@@ -29,10 +25,6 @@ export function isSandboxModeEnabled(): boolean {
   return flag === 'true' || flag === '1';
 }
 
-/**
- * Validates whether the supplied OTP matches the sandbox OTP,
- * provided sandbox mode is active and permitted.
- */
 export function isSandboxOtpValid(candidateOtp?: string | null): boolean {
   if (!isSandboxModeEnabled()) {
     return false;
@@ -45,9 +37,6 @@ export function isSandboxOtpValid(candidateOtp?: string | null): boolean {
   return candidateOtp.trim() === SANDBOX_OTP;
 }
 
-/**
- * Returns public status metadata for clients to render the sandbox indicator.
- */
 export function getSandboxStatus(): {
   enabled: boolean;
   sandboxOtp: string | null;
@@ -57,6 +46,6 @@ export function getSandboxStatus(): {
   return {
     enabled,
     sandboxOtp: enabled ? SANDBOX_OTP : null,
-    label: enabled ? `SANDBOX MODE — TEST OTP: ${SANDBOX_OTP}` : null,
+    label: enabled ? `LOCAL SANDBOX MODE — TEST OTP: ${SANDBOX_OTP}` : null,
   };
 }

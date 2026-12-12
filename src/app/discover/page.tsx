@@ -30,6 +30,7 @@ function DiscoverContent() {
 
   // Search and Filter States
   const [searchQuery, setSearchQuery] = useState(searchParams.get('q') || '');
+  const [debouncedQuery, setDebouncedQuery] = useState(searchParams.get('q') || '');
   const [reportType, setReportType] = useState<'all' | ReportType>(
     (searchParams.get('type') as 'all' | ReportType) || 'all'
   );
@@ -53,17 +54,28 @@ function DiscoverContent() {
   const [items, setItems] = useState<ItemReport[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Debounce search query to avoid excessive API calls per keystroke
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchQuery);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
   // Sync college when active college in context changes
   useEffect(() => {
-    setCollegeId(activeCollege.id);
+    if (activeCollege.id) {
+      setCollegeId(activeCollege.id);
+    }
   }, [activeCollege.id]);
 
   useEffect(() => {
+    let cancelled = false;
     setIsLoading(true);
     ReportService.getReports({
-      searchQuery,
+      searchQuery: debouncedQuery,
       type: reportType,
-      collegeId: collegeId === 'all' ? undefined : collegeId,
+      collegeId: collegeId && collegeId !== 'all' ? collegeId : undefined,
       campusId: campusId === 'all' ? undefined : campusId,
       category: category === 'all' ? undefined : category,
       status: status === 'all' ? undefined : status,
@@ -71,11 +83,15 @@ function DiscoverContent() {
       depositedAtOfficeOnly: officeOnly || undefined,
       sortBy,
     }).then((res) => {
+      if (cancelled) return;
       setItems(res);
       setIsLoading(false);
       setCurrentPage(1);
     });
-  }, [searchQuery, reportType, collegeId, campusId, category, status, color, officeOnly, sortBy]);
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedQuery, reportType, collegeId, campusId, category, status, color, officeOnly, sortBy]);
 
   const handleClearFilters = () => {
     setSearchQuery('');

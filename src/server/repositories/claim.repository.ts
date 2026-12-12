@@ -3,6 +3,7 @@ import { Claim, ClaimStatus, Prisma } from '@prisma/client';
 
 export interface ClaimFilters {
   collegeId?: string;
+  collegeIds?: string[];
   claimantId?: string;
   itemId?: string;
   status?: ClaimStatus;
@@ -16,7 +17,9 @@ export const claimRepository = {
     if (filters.claimantId) where.claimantId = filters.claimantId;
     if (filters.itemId) where.itemId = filters.itemId;
     if (filters.status) where.status = filters.status;
-    if (filters.collegeId) {
+    if (filters.collegeIds && filters.collegeIds.length > 0) {
+      where.item = { collegeId: { in: filters.collegeIds } };
+    } else if (filters.collegeId) {
       where.item = { collegeId: filters.collegeId };
     }
     return where;
@@ -24,8 +27,8 @@ export const claimRepository = {
 
   async findMany(filters: ClaimFilters) {
     const where = this.buildWhereClause(filters);
-    const skip = filters.skip || 0;
-    const take = filters.limit || 20;
+    const skip = Math.max(0, filters.skip || 0);
+    const take = Math.min(100, Math.max(1, filters.limit || 20));
 
     return prisma.claim.findMany({
       where,
@@ -34,12 +37,22 @@ export const claimRepository = {
           include: {
             college: { select: { id: true, name: true, slug: true } },
             campus: { select: { id: true, name: true, code: true } },
+            images: {
+              where: { visibility: 'PUBLIC' },
+              select: { id: true, url: true },
+              take: 1,
+            },
           },
         },
-        claimant: { select: { id: true, name: true, email: true } },
-        handoverChallenges: {
-          orderBy: { createdAt: 'desc' },
-          take: 1,
+        claimant: { select: { id: true, name: true } },
+        handoverChallenge: {
+          select: {
+            id: true,
+            status: true,
+            expiresAt: true,
+            handoverLocation: true,
+            confirmedAt: true,
+          },
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -59,17 +72,28 @@ export const claimRepository = {
       include: {
         item: {
           include: {
-            college: true,
-            campus: true,
-            reporter: { select: { id: true, name: true, email: true } },
+            college: { select: { id: true, name: true, slug: true, status: true } },
+            campus: { select: { id: true, name: true, code: true, lostFoundDeskRoom: true } },
+            reporter: { select: { id: true, name: true } },
+            images: {
+              where: { visibility: 'PUBLIC' },
+              select: { id: true, url: true },
+            },
           },
         },
-        claimant: { select: { id: true, name: true, email: true } },
+        claimant: { select: { id: true, name: true } },
         statusHistory: {
           orderBy: { createdAt: 'desc' },
         },
-        handoverChallenges: {
-          orderBy: { createdAt: 'desc' },
+        handoverChallenge: {
+          select: {
+            id: true,
+            status: true,
+            expiresAt: true,
+            verificationMethod: true,
+            handoverLocation: true,
+            confirmedAt: true,
+          },
         },
       },
     });
