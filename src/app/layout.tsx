@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 import { ThemeProvider } from '@/context/ThemeContext';
 import { ToastProvider } from '@/context/ToastContext';
@@ -9,24 +9,30 @@ import { Footer } from '@/components/common/Footer';
 import { MobileBottomNav } from '@/components/common/MobileBottomNav';
 import { PwaManager } from '@/components/pwa/PwaManager';
 
-const inter = Inter({
-  subsets: ['latin'],
+// Self-hosted SIL-OFL variable fonts eliminate build-time Google Fonts fetches
+// (preventing Vercel next/font/google loader crashes) and avoid third-party font CDNs at runtime.
+const inter = localFont({
+  src: './fonts/inter-latin.woff2',
   variable: '--font-sans',
+  weight: '100 900',
   display: 'swap',
+  fallback: ['system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
 });
 
-const plusJakartaSans = Plus_Jakarta_Sans({
-  subsets: ['latin'],
+const plusJakartaSans = localFont({
+  src: './fonts/plus-jakarta-sans-latin.woff2',
   variable: '--font-display',
-  weight: ['600', '700', '800'],
+  weight: '200 800',
   display: 'swap',
+  fallback: ['system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
+const jetbrainsMono = localFont({
+  src: './fonts/jetbrains-mono-latin.woff2',
   variable: '--font-mono',
-  weight: ['400', '500', '600'],
+  weight: '100 800',
   display: 'swap',
+  fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
 });
 
 function resolveMetadataBase(): URL {

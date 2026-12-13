@@ -61,6 +61,7 @@ const envSchema = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   NEXT_PUBLIC_SUPABASE_URL: z.string().optional(),
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: z.string().optional(),
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().optional(),
   NEXT_PUBLIC_VAPID_PUBLIC_KEY: z.string().optional(),
   VAPID_PRIVATE_KEY: z.string().optional(),
   VAPID_SUBJECT: z.string().optional(),
@@ -193,6 +194,10 @@ export function validateProductionEnv(rawEnv: NodeJS.ProcessEnv = process.env): 
 
   if (!rawEnv.APP_URL && !rawEnv.VERCEL_PROJECT_PRODUCTION_URL && !rawEnv.VERCEL_URL) {
     warnings.push('APP_URL is not configured; email links will attempt to derive the origin from incoming requests.');
+  }
+
+  if (isWeakOrPlaceholderSecret(rawEnv.CRON_SECRET, 16)) {
+    warnings.push('CRON_SECRET is not set; scheduled /api/cron/maintenance calls will be rejected with 401.');
   }
 
   return {

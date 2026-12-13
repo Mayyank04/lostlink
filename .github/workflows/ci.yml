@@ -66,12 +66,13 @@ jobs:
           npx prisma migrate deploy
           npx prisma migrate status
 
-      - name: Verify Safe Production Initialization Idempotency
+      - name: Verify Safe Production Initialization Idempotency & Doctor
         env:
           INIT_COLLEGES: iilm
         run: |
-          npm run db:init
-          npm run db:init
+          npm run db:repair-iilm
+          npm run db:repair-iilm
+          npm run doctor -- --json
 
       - name: Seed Isolated CI Test Database
         env:

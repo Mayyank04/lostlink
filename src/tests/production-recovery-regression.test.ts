@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { NextRequest } from 'next/server';
 import { prisma, normalizeDatabaseUrl } from '@/lib/db';
@@ -6,6 +8,8 @@ import { hashPassword } from '@/lib/auth/password';
 import { getTurnstileConfigState, verifyTurnstileToken } from '@/lib/security/turnstile';
 import { validateProductionEnv } from '@/lib/config/env';
 import { resolveDefaultInstitutionStatus } from '@/lib/config/institution';
+import { getStorageConfig } from '@/lib/storage/objectStorage';
+import { storageConfig } from '@/lib/config/storage';
 import { GET as publicConfigGet } from '@/app/api/config/public/route';
 import { POST as registerPost } from '@/app/api/auth/register/route';
 import { POST as verifyCollegePost } from '@/app/api/auth/verify-college/route';
@@ -13,6 +17,7 @@ import { POST as resendOtpPost } from '@/app/api/auth/resend-otp/route';
 import { GET as itemsGet } from '@/app/api/items/route';
 import { PATCH as approveStudentPatch } from '@/app/api/college-admin/students/[id]/route';
 import { POST as inviteAdminPost } from '@/app/api/platform-admin/colleges/[id]/invite-admin/route';
+import { GET as cronMaintenanceGet } from '@/app/api/cron/maintenance/route';
 import {
   CollegeStatus,
   DomainStatus,
@@ -395,6 +400,7 @@ describe('Critical Production Recovery & Registration Regression Suite', () => {
         expect(firstBody.redirectTo).toContain('emailFailed=1');
 
         // Restore working test email provider and retry registration -> pending account recovers cleanly!
+        await prisma.rateLimitBucket.deleteMany({});
         process.env.EMAIL_PROVIDER = 'test';
         const retryRes = await registerPost(
           new Request('http://localhost:3000/api/auth/register', {
@@ -467,6 +473,82 @@ describe('Critical Production Recovery & Registration Regression Suite', () => {
         { params: Promise.resolve({ id: iilmCollegeId }) }
       );
       expect(res.status).toBe(400);
+    });
+  });
+
+  describe('5. Vercel Build Safety, Camera Policy, Storage Aliases & Cron Auth', () => {
+    it('bundles self-hosted WOFF2 fonts and eliminates build-time next/font/google network dependency', () => {
+      const root = process.cwd();
+      const layoutSource = fs.readFileSync(path.join(root, 'src/app/layout.tsx'), 'utf8');
+      expect(layoutSource).not.toMatch(/from\s+['"]next\/font\/google['"]/);
+      expect(layoutSource).toMatch(/from\s+['"]next\/font\/local['"]/);
+
+      for (const rel of [
+        'src/app/fonts/inter-latin.woff2',
+        'src/app/fonts/plus-jakarta-sans-latin.woff2',
+        'src/app/fonts/jetbrains-mono-latin.woff2',
+      ]) {
+        const buf = fs.readFileSync(path.join(root, rel));
+        expect(buf.subarray(0, 4).toString('ascii')).toBe('wOF2');
+        expect(buf.length).toBeGreaterThan(10_000);
+      }
+    });
+
+    it('permits same-origin camera capture while blocking microphone/geolocation and avoiding redirect loops', () => {
+      const nextConfigSrc = fs.readFileSync(path.join(process.cwd(), 'next.config.js'), 'utf8');
+      expect(nextConfigSrc).toContain(
+        'camera=(self), microphone=(), geolocation=(), browsing-topics=()'
+      );
+      expect(nextConfigSrc).not.toMatch(/async\s+redirects\s*\(\)/);
+    });
+
+    it('resolves canonical and alias bucket environment variables identically across storage helpers', () => {
+      const prevBucket = process.env.STORAGE_BUCKET_NAME;
+      const prevPublicAlias = process.env.STORAGE_PUBLIC_BUCKET;
+      const prevPrivate = process.env.STORAGE_PRIVATE_BUCKET_NAME;
+      const prevPrivateAlias = process.env.STORAGE_PRIVATE_BUCKET;
+
+      try {
+        delete process.env.STORAGE_BUCKET_NAME;
+        delete process.env.STORAGE_PRIVATE_BUCKET_NAME;
+        process.env.STORAGE_PUBLIC_BUCKET = 'lostlink-public-alias';
+        process.env.STORAGE_PRIVATE_BUCKET = 'lostlink-private-alias';
+
+        expect(getStorageConfig().bucket).toBe('lostlink-public-alias');
+        expect(storageConfig.bucketName).toBe('lostlink-public-alias');
+        expect(getStorageConfig().privateBucket).toBe('lostlink-private-alias');
+        expect(storageConfig.privateBucketName).toBe('lostlink-private-alias');
+      } finally {
+        if (prevBucket === undefined) delete process.env.STORAGE_BUCKET_NAME;
+        else process.env.STORAGE_BUCKET_NAME = prevBucket;
+        if (prevPublicAlias === undefined) delete process.env.STORAGE_PUBLIC_BUCKET;
+        else process.env.STORAGE_PUBLIC_BUCKET = prevPublicAlias;
+        if (prevPrivate === undefined) delete process.env.STORAGE_PRIVATE_BUCKET_NAME;
+        else process.env.STORAGE_PRIVATE_BUCKET_NAME = prevPrivate;
+        if (prevPrivateAlias === undefined) delete process.env.STORAGE_PRIVATE_BUCKET;
+        else process.env.STORAGE_PRIVATE_BUCKET = prevPrivateAlias;
+      }
+    });
+
+    it('rejects unauthorized requests to /api/cron/maintenance with HTTP 401', async () => {
+      const prevCron = process.env.CRON_SECRET;
+      try {
+        process.env.CRON_SECRET = 'cron-test-secret-0123456789abcdef';
+        const unauthRes = await cronMaintenanceGet(
+          new Request('http://localhost:3000/api/cron/maintenance')
+        );
+        expect(unauthRes.status).toBe(401);
+
+        const wrongRes = await cronMaintenanceGet(
+          new Request('http://localhost:3000/api/cron/maintenance', {
+            headers: { authorization: 'Bearer wrong-secret-value' },
+          })
+        );
+        expect(wrongRes.status).toBe(401);
+      } finally {
+        if (prevCron === undefined) delete process.env.CRON_SECRET;
+        else process.env.CRON_SECRET = prevCron;
+      }
     });
   });
 });

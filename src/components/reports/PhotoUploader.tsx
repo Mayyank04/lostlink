@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef } from 'react';
-import { UploadCloud, X, RefreshCw, AlertCircle, Lock } from 'lucide-react';
+import { UploadCloud, Camera, X, RefreshCw, AlertCircle, Lock } from 'lucide-react';
 
 interface PhotoUploaderProps {
   images: string[];
@@ -355,39 +355,59 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
         ))}
 
         {canAddMore && (
-          <label
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOver(true);
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragOver(false);
-              handleFilesSelected(e.dataTransfer.files);
-            }}
-            className={`h-28 rounded-xl border-2 border-dashed flex flex-col items-center justify-center p-3 cursor-pointer transition-colors ${
-              dragOver
-                ? 'border-brandTeal-600 bg-brandTeal-50/50 dark:bg-brandTeal-950/20'
-                : 'border-slate-300 dark:border-slate-700 hover:border-slate-400 bg-slate-50/50 dark:bg-slate-900/50'
-            }`}
-          >
-            <UploadCloud className="w-5 h-5 text-slate-500 mb-1" />
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-300 text-center">
-              Upload Photo
-            </span>
-            <span className="text-[10px] text-slate-500">JPEG, PNG, WebP (5 MB)</span>
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              multiple={maxImages - images.length > 1}
-              className="hidden"
-              onChange={(e) => {
-                handleFilesSelected(e.target.files);
-                e.target.value = '';
+          <>
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
               }}
-            />
-          </label>
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                handleFilesSelected(e.dataTransfer.files);
+              }}
+              className={`h-28 rounded-xl border-2 border-dashed flex flex-col items-center justify-center p-3 cursor-pointer transition-colors ${
+                dragOver
+                  ? 'border-brandTeal-600 bg-brandTeal-50/50 dark:bg-brandTeal-950/20'
+                  : 'border-slate-300 dark:border-slate-700 hover:border-slate-400 bg-slate-50/50 dark:bg-slate-900/50'
+              }`}
+            >
+              <UploadCloud className="w-5 h-5 text-slate-500 mb-1" />
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300 text-center">
+                Upload Photo
+              </span>
+              <span className="text-[10px] text-slate-500">JPEG, PNG, WebP (5 MB)</span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple={maxImages - images.length > 1}
+                className="hidden"
+                onChange={(e) => {
+                  handleFilesSelected(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+
+            <label className="sm:hidden h-28 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-slate-400 bg-slate-50/50 dark:bg-slate-900/50 flex flex-col items-center justify-center p-3 cursor-pointer transition-colors">
+              <Camera className="w-5 h-5 text-brandTeal-600 dark:text-brandTeal-400 mb-1" />
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300 text-center">
+                Take Photo
+              </span>
+              <span className="text-[10px] text-slate-500">Rear camera</span>
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => {
+                  handleFilesSelected(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          </>
         )}
       </div>
 
