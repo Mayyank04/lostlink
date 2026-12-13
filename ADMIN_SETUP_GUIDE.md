@@ -96,9 +96,10 @@ The CLI refuses to target archived/inactive colleges or suspended accounts, auto
 1. **Sign in on the canonical production domain** (`https://lostlink.cv/platform-admin/login` or `https://lostlink.cv/college-admin/login`). Session cookies issued on `lostlink-virid.vercel.app` do not carry over to `lostlink.cv`.
 2. **Enroll Two-Factor Authentication (TOTP MFA)** immediately under **`/profile`** using any standard authenticator app (Google Authenticator, Authy, 1Password, Apple Passwords) and store your single-use recovery codes in a password manager.
 3. **Enter real IILM campus buildings & staffed handover desks** inside **`/college-admin -> Campuses`** before onboarding students.
-4. **Verify readiness** at any time with:
+4. **Verify readiness** at any time (human-readable or machine-readable JSON — zero secrets or PII printed):
    ```bash
    npm run doctor
+   npm run doctor -- --json
    ```
 
 ---

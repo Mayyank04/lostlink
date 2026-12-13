@@ -28,7 +28,7 @@ LostLink is a free, privacy-first university lost-and-found Progressive Web App 
 | Object Storage | Supabase Storage (separate public & private buckets; S3/R2 adapter retained) |
 | Transactional Email | Resend API over verified sending subdomain (`mail.lostlink.cv`) or SMTP |
 | Abuse Protection | Atomic PostgreSQL `RateLimitBucket` + optional Cloudflare Turnstile |
-| Testing | Vitest 4.1 (29 suites / 326 tests) + Playwright 1.66 (Desktop & Mobile Chrome E2E, 20 tests) |
+| Testing | Vitest 4.1 (29 suites / 330 tests) + Playwright 1.66 (Desktop & Mobile Chrome E2E, 20 tests) |
 
 ---
 
@@ -85,7 +85,11 @@ npm run dev
 
 ## Documentation Index
 
-- [PRODUCTION_RECOVERY_GUIDE.md](./PRODUCTION_RECOVERY_GUIDE.md) — Step-by-step recovery playbook for the live Vercel deployment (`lostlink-virid.vercel.app` & `lostlink.cv`).
+- [PRODUCTION_INCIDENT_REPORT.md](./PRODUCTION_INCIDENT_REPORT.md) — Root-cause postmortem of failed deployment `dpl_8n7AvEKGj5JabEu3piDA2eCNvTg4`, live DB runtime logs, and GitHub CI vs. Vercel comparison.
+- [VERCEL_DEPLOYMENT_RECOVERY.md](./VERCEL_DEPLOYMENT_RECOVERY.md) — Step-by-step Vercel project recovery, Node.js `24.x` alignment, DB migration, and post-deploy verification.
+- [ENVIRONMENT_SETUP_GUIDE.md](./ENVIRONMENT_SETUP_GUIDE.md) — Authoritative variable-by-variable configuration reference, scopes, and secret rotation consequences.
+- [ROLLBACK_GUIDE.md](./ROLLBACK_GUIDE.md) — Vercel Instant Rollback, forward-only Prisma migration rules, and `pg_dump` / `pg_restore` disaster recovery.
+- [PRODUCTION_RECOVERY_GUIDE.md](./PRODUCTION_RECOVERY_GUIDE.md) — End-to-end recovery checklist for `lostlink-virid.vercel.app` and `lostlink.cv`.
 - [ADMIN_SETUP_GUIDE.md](./ADMIN_SETUP_GUIDE.md) — Secure Platform Administrator (`npm run admin:bootstrap`) and University Administrator (`npm run admin:college` + invites) setup, MFA, and recovery.
 - [DOMAIN_REPAIR_GUIDE.md](./DOMAIN_REPAIR_GUIDE.md) — Root-cause analysis and repair steps for `https://lostlink.cv`, Vercel Domains canonical routing, Resend `mail.lostlink.cv` DNS, and Google Search Console indexing.
 - [REGISTRATION_TROUBLESHOOTING.md](./REGISTRATION_TROUBLESHOOTING.md) — Complete guide to `/register` states, Method A vs Method B flows, email delivery failures, and Turnstile checks.

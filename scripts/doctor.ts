@@ -38,16 +38,19 @@ function record(area: string, level: CheckLevel, detail: string) {
 
 async function runDoctor() {
   const cwd = process.cwd();
+  const isJsonOutput = process.argv.includes('--json');
   const isProdTarget =
     process.env.NODE_ENV === 'production' ||
     process.argv.includes('--prod') ||
     process.env.VERCEL === '1';
 
-  console.log('\n=====================================================================');
-  console.log('   LostLink — Production Readiness Doctor (Read-Only)');
-  console.log('=====================================================================');
-  console.log(`Loaded env files: ${loadedFiles.length > 0 ? loadedFiles.join(', ') : '(shell env only)'}`);
-  console.log(`Mode evaluated:   ${isProdTarget ? 'PRODUCTION' : process.env.NODE_ENV || 'development'}\n`);
+  if (!isJsonOutput) {
+    console.log('\n=====================================================================');
+    console.log('   LostLink — Production Readiness Doctor (Read-Only)');
+    console.log('=====================================================================');
+    console.log(`Loaded env files: ${loadedFiles.length > 0 ? loadedFiles.join(', ') : '(shell env only)'}`);
+    console.log(`Mode evaluated:   ${isProdTarget ? 'PRODUCTION' : process.env.NODE_ENV || 'development'}\n`);
+  }
 
   // 1. Node.js compatibility
   const majorNode = Number(process.versions.node.split('.')[0] || 0);
@@ -67,6 +70,21 @@ async function runDoctor() {
     prismaClientGenerated
       ? 'node_modules installed and Prisma Client generated'
       : 'Prisma Client missing — run "npm ci && npx prisma generate"'
+  );
+
+  // 2b. Self-hosted WOFF2 fonts (prevents Vercel build-time next/font/google loader crashes)
+  const requiredFonts = [
+    'src/app/fonts/inter-latin.woff2',
+    'src/app/fonts/plus-jakarta-sans-latin.woff2',
+    'src/app/fonts/jetbrains-mono-latin.woff2',
+  ];
+  const missingFonts = requiredFonts.filter((rel) => !fs.existsSync(path.join(cwd, rel)));
+  record(
+    'Self-Hosted Fonts',
+    missingFonts.length === 0 ? 'PASS' : 'FAIL',
+    missingFonts.length === 0
+      ? 'All 3 SIL-OFL WOFF2 variable fonts present (zero build-time Google Fonts network dependency)'
+      : `Missing local font file(s): ${missingFonts.join(', ')}`
   );
 
   // 3. Canonical URL & Launch Flags
@@ -107,7 +125,13 @@ async function runDoctor() {
   const cronSecretOk = !isWeakOrPlaceholderSecret(process.env.CRON_SECRET, 16);
   record(
     'Cryptographic Secrets',
-    authSecretOk && evidenceKeyOk && otpSecretOk ? 'PASS' : isProdTarget ? 'FAIL' : 'WARN',
+    authSecretOk && evidenceKeyOk && otpSecretOk
+      ? cronSecretOk || !isProdTarget
+        ? 'PASS'
+        : 'WARN'
+      : isProdTarget
+      ? 'FAIL'
+      : 'WARN',
     `AUTH_SECRET=${authSecretOk ? 'set' : 'MISSING/WEAK'}, EVIDENCE_ENCRYPTION_KEY=${
       evidenceKeyOk ? 'set' : 'MISSING/WEAK'
     }, OTP_HMAC_SECRET=${otpSecretOk ? 'set' : 'MISSING/WEAK'}, CRON_SECRET=${
@@ -163,8 +187,26 @@ async function runDoctor() {
   // 9. Database Connectivity, Migrations, IILM Config & Admin Accounts
   const rawDbUrl = process.env.DATABASE_URL;
   const rawDirectUrl = process.env.DIRECT_URL;
+  const isRedactedPlaceholder = (v?: string) => !v || v.trim() === '[SENSITIVE]';
+
+  record(
+    'Direct Migration URL',
+    !isRedactedPlaceholder(rawDirectUrl) ? 'PASS' : isProdTarget ? 'WARN' : 'WARN',
+    !isRedactedPlaceholder(rawDirectUrl)
+      ? `DIRECT_URL set (${describeDatabaseTarget(rawDirectUrl)})`
+      : rawDirectUrl === '[SENSITIVE]'
+      ? 'DIRECT_URL is redacted ("[SENSITIVE]" from vercel pull) — supply real DIRECT_URL locally for migrations'
+      : 'DIRECT_URL not set — required for running "npm run db:migrate:deploy" against Supabase/Neon'
+  );
+
   if (!rawDbUrl) {
     record('Database Connectivity', 'FAIL', 'DATABASE_URL is not set');
+  } else if (rawDbUrl.trim() === '[SENSITIVE]') {
+    record(
+      'Database Connectivity',
+      'WARN',
+      'DATABASE_URL is redacted ("[SENSITIVE]" from vercel pull) — export real production DATABASE_URL in your shell to test live DB connectivity'
+    );
   } else {
     const normalizedUrl = normalizeDatabaseUrl(rawDbUrl);
     const prisma = new PrismaClient({
@@ -339,27 +381,47 @@ async function runDoctor() {
     }
   }
 
-  // Render summary table
-  for (const row of rows) {
-    const icon = row.level === 'PASS' ? '[PASS]' : row.level === 'WARN' ? '[WARN]' : '[FAIL]';
-    console.log(`${icon.padEnd(7)} ${row.area.padEnd(28)} ${row.detail}`);
-  }
-
   const failures = rows.filter((r) => r.level === 'FAIL').length;
   const warnings = rows.filter((r) => r.level === 'WARN').length;
+  const passed = rows.length - failures - warnings;
 
-  console.log('\n---------------------------------------------------------------------');
-  console.log(
-    `Summary: ${rows.length - failures - warnings} passed, ${warnings} warning(s), ${failures} failure(s)`
-  );
-  console.log(
-    failures === 0
-      ? 'Production Readiness: READY (review warnings above before campus-wide launch).'
-      : 'Production Readiness: ACTION REQUIRED (resolve [FAIL] items above).'
-  );
-  console.log('---------------------------------------------------------------------\n');
+  if (isJsonOutput) {
+    console.log(
+      JSON.stringify(
+        {
+          timestamp: new Date().toISOString(),
+          mode: isProdTarget ? 'production' : process.env.NODE_ENV || 'development',
+          loadedEnvFiles: loadedFiles,
+          ready: failures === 0,
+          summary: {
+            passed,
+            warnings,
+            failures,
+            total: rows.length,
+          },
+          checks: rows,
+        },
+        null,
+        2
+      )
+    );
+  } else {
+    for (const row of rows) {
+      const icon = row.level === 'PASS' ? '[PASS]' : row.level === 'WARN' ? '[WARN]' : '[FAIL]';
+      console.log(`${icon.padEnd(7)} ${row.area.padEnd(28)} ${row.detail}`);
+    }
 
-  if (failures > 0 && process.argv.includes('--strict')) {
+    console.log('\n---------------------------------------------------------------------');
+    console.log(`Summary: ${passed} passed, ${warnings} warning(s), ${failures} failure(s)`);
+    console.log(
+      failures === 0
+        ? 'Production Readiness: READY (review warnings above before campus-wide launch).'
+        : 'Production Readiness: ACTION REQUIRED (resolve [FAIL] items above).'
+    );
+    console.log('---------------------------------------------------------------------\n');
+  }
+
+  if (failures > 0 && (process.argv.includes('--strict') || isProdTarget)) {
     process.exit(1);
   }
 }

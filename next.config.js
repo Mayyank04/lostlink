@@ -63,8 +63,8 @@ const cspDirectives = [
   isProduction
     ? "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com"
     : "script-src 'self' 'unsafe-eval' 'unsafe-inline' https://challenges.cloudflare.com",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com data:",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self' data:",
   `img-src ${imgSources.join(' ')}`,
   `connect-src ${connectSources.join(' ')}`,
   "frame-src 'self' https://challenges.cloudflare.com",
@@ -158,7 +158,7 @@ const nextConfig = {
           },
           {
             key: 'Permissions-Policy',
-            value: 'camera=(), microphone=(), geolocation=(), browsing-topics=()',
+            value: 'camera=(self), microphone=(), geolocation=(), browsing-topics=()',
           },
           {
             key: 'Content-Security-Policy',

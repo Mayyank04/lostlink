@@ -19,6 +19,9 @@ This document summarizes the security architecture, concrete defects discovered 
    - Removed the fallback to the first active college when `ENABLE_MULTI_UNIVERSITY=false`, ensuring single-university deployments never silently bind students to an unintended tenant if `DEFAULT_INSTITUTION_SLUG` is uninitialized.
 5. **Privacy-Safe PWA Service Worker Cache & Update Guard (`public/sw.js`, `src/components/pwa/PwaManager.tsx` — Fixed):**
    - Bumped cache version to `lostlink-static-v2`, excluded `/_next/*` build chunks, `/api/*`, authenticated dashboards, messages, private evidence, and signed URLs from SW caching, and guarded `controllerchange` reloads with `hadController === true` so first-visit installs never abort form submissions or navigation.
+6. **Self-Hosted Fonts & Least-Privilege Camera Permissions Policy (`src/app/layout.tsx`, `next.config.js`, `src/components/reports/PhotoUploader.tsx` — Hardened):**
+   - Replaced third-party Google Fonts network loading (`next/font/google`) with self-hosted SIL-OFL WOFF2 variable fonts via `next/font/local`, removing external font CDN requests from student browsers and tightening CSP (`style-src 'self' 'unsafe-inline'; font-src 'self' data:`).
+   - Updated `Permissions-Policy` from `camera=()` to `camera=(self), microphone=(), geolocation=(), browsing-topics=()` so user-initiated mobile camera photo capture works on LostLink's own origin while microphone and geolocation remain strictly disabled.
 
 ### Earlier Critical Security Fixes Retained & Verified
 6. **TOTP MFA Verification Object Truthiness & Argument Order (`login`, `mfa/verify`, `mfa/disable` — Fixed):**

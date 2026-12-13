@@ -10,7 +10,7 @@ Read-only DNS, TLS, and HTTP probes executed on 2026-12-13 confirmed:
 | **Apex DNS (`lostlink.cv`)** | Healthy | `A` record resolves to `216.198.79.1` (Vercel) |
 | **Subdomain DNS (`www.lostlink.cv`)** | Healthy | `CNAME` resolves to `79d463f728835b2e.vercel-dns-017.com` (`64.29.17.1`, `216.198.79.1`) |
 | **HTTPS / TLS Certificates** | Healthy | Valid Let's Encrypt certificates issued for both `lostlink.cv` and `www.lostlink.cv` (valid through Mar 12, 2027) |
-| **HTTP Redirect Behavior** | **BROKEN (Infinite 308 Loop)** | `GET https://lostlink.cv/` returned `308 -> https://www.lostlink.cv/` (from Vercel Domains settings), while `GET https://www.lostlink.cv/` returned `308 -> https://lostlink.cv/` (from the old `next.config.js` `redirects()` rule) -> browser `ERR_TOO_MANY_REDIRECTS`! |
+| **HTTP Redirect Behavior** | **BROKEN (Infinite 308 Loop)** | `npx vercel domains inspect lostlink.cv` directly confirmed Vercel project `lostlink` routes `lostlink.cv -> www.lostlink.cv (308)`. Meanwhile, live deployment `dpl_55maJX6A6MbDKy8tm4Y9Q1vt72Lw` (`9287003`) still runs the old `next.config.js` rule redirecting `www.lostlink.cv -> https://lostlink.cv (308)` because commit `01a8e7e` failed on Vercel (`dpl_8n7AvEKGj5JabEu3piDA2eCNvTg4`) due to `next/font/google`! |
 | **Email Sending Subdomain (`mail.lostlink.cv`)** | **Not Yet Configured** | `TXT mail.lostlink.cv` returned `ENOTFOUND` (Resend SPF/DKIM/DMARC records not yet added) |
 
 **Do NOT transfer the domain or delete your existing `A` / `CNAME` records** — your DNS pointing to Vercel and TLS certificates are already working.
@@ -19,10 +19,11 @@ Read-only DNS, TLS, and HTTP probes executed on 2026-12-13 confirmed:
 
 ## 2. Step-by-Step Domain Repair (`lostlink.cv`)
 
-### Step 1: Deploy the Updated Repository to Vercel
-The conflicting `www.lostlink.cv -> https://lostlink.cv` redirect has been **removed from `next.config.js`** so canonical apex/www routing is controlled in **one single place** (Vercel Domains).
-1. Push your updated `main` branch to GitHub.
-2. Confirm the Vercel **Production** deployment succeeds.
+### Step 1: Merge & Deploy the Repaired Build (`fix/production-recovery-vercel` → `main`)
+The conflicting `www.lostlink.cv -> https://lostlink.cv` redirect has been removed from `next.config.js` **and** the `next/font/google` Vercel build crash has been fixed via self-hosted `next/font/local` WOFF2 fonts.
+1. Merge `fix/production-recovery-vercel` into `main` and push to GitHub.
+2. Confirm the Vercel **Production** deployment reaches **Ready** (`npx vercel ls lostlink`) and test `https://lostlink-virid.vercel.app/api/config/public` first before changing domain redirects.
+*(Never force `lostlink-virid.vercel.app` to redirect to a broken custom domain — keep it available for authorized health diagnostics.)*
 
 ### Step 2: Set `lostlink.cv` as Canonical Primary in Vercel
 1. Open **Vercel Dashboard -> Your LostLink Project -> Settings -> Domains**.

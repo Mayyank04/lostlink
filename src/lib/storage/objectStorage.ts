@@ -106,12 +106,15 @@ export function getStorageConfig() {
 
   const bucket =
     process.env.STORAGE_BUCKET_NAME ||
+    process.env.STORAGE_PUBLIC_BUCKET ||
     process.env.S3_BUCKET_NAME ||
     process.env.S3_BUCKET ||
     'lostlink-media';
 
   const privateBucket =
-    process.env.STORAGE_PRIVATE_BUCKET_NAME || 'lostlink-private-evidence';
+    process.env.STORAGE_PRIVATE_BUCKET_NAME ||
+    process.env.STORAGE_PRIVATE_BUCKET ||
+    'lostlink-private-evidence';
 
   const supabaseUrl = process.env.SUPABASE_URL?.trim();
   const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();

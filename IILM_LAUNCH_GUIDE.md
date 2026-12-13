@@ -119,11 +119,12 @@ Optionally provision the initial IILM University Administrator via CLI (or invit
 ```bash
 npm run admin:college -- --email coordinator@iilm.edu --college iilm-greater-noida --create --name "IILM Campus Coordinator"
 ```
-Verify complete configuration readiness with the read-only doctor check:
+Verify complete configuration readiness with the read-only doctor check (supports `--json` for CI/automation):
 ```bash
 npm run doctor
+npm run doctor -- --json
 ```
-Immediately sign in at `/platform-admin/login` (and `/college-admin/login`) after deployment and enable **Two-Factor Authentication (TOTP MFA)** under `/profile`. See [`ADMIN_SETUP_GUIDE.md`](./ADMIN_SETUP_GUIDE.md) for password recovery and session revocation commands.
+Immediately sign in at `/platform-admin/login` (and `/college-admin/login`) after deployment and enable **Two-Factor Authentication (TOTP MFA)** under `/profile`. See [`ADMIN_SETUP_GUIDE.md`](./ADMIN_SETUP_GUIDE.md), [`VERCEL_DEPLOYMENT_RECOVERY.md`](./VERCEL_DEPLOYMENT_RECOVERY.md), [`ENVIRONMENT_SETUP_GUIDE.md`](./ENVIRONMENT_SETUP_GUIDE.md), and [`ROLLBACK_GUIDE.md`](./ROLLBACK_GUIDE.md) for full operational details.
 
 ### 14. Push Repository to GitHub
 Verify `git status` shows no `.env` or secret files, then push to your GitHub repository:
@@ -147,7 +148,7 @@ Add all required production environment variables in **Vercel -> Project Setting
 - `ENABLE_MULTI_UNIVERSITY=false`, `NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY=false`
 - `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `EMAIL_FROM`
 - `STORAGE_PROVIDER=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `STORAGE_BUCKET_NAME=lostlink-public`, `STORAGE_PRIVATE_BUCKET_NAME=lostlink-private` (legacy aliases `STORAGE_PUBLIC_BUCKET` / `STORAGE_PRIVATE_BUCKET` also work)
-- `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (optional, for Realtime broadcast messaging)
+- `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (optional, for Realtime broadcast messaging; legacy alias `NEXT_PUBLIC_SUPABASE_ANON_KEY` also supported)
 - `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`
 - `AUTH_SANDBOX_MODE=false`, `NEXT_PUBLIC_AUTH_SANDBOX_MODE=false`, `NEXT_PUBLIC_DEMO_MODE=false`
 
