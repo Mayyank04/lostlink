@@ -1,24 +1,36 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
-import { ShieldCheck, Lock, Eye, EyeOff, ArrowRight, AlertTriangle, KeyRound } from 'lucide-react';
+import { TurnstileWidget } from '@/components/security/TurnstileWidget';
+import { ShieldCheck, Eye, EyeOff, ArrowRight, AlertTriangle, KeyRound } from 'lucide-react';
 
 export default function PlatformAdminLoginPage() {
   const router = useRouter();
-  const { login, logout } = useAuth();
+  const { user, serverAuthenticated, login, logout } = useAuth();
   const { success, error } = useToast();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [roleError, setRoleError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user || !serverAuthenticated) return;
+    if (String(user.role).toLowerCase() === 'platform_admin') {
+      router.replace('/platform-admin');
+    }
+  }, [user, serverAuthenticated, router]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -28,26 +40,37 @@ export default function PlatformAdminLoginPage() {
     setRoleError(null);
 
     try {
-      const res = await login(email.trim(), password);
+      const res = await login(email.trim(), password, {
+        totpCode: mfaRequired ? totpCode.trim() : undefined,
+        turnstileToken: turnstileToken || undefined,
+      });
+
       if (res.success && res.user) {
-        if (res.user.role === 'PLATFORM_ADMIN') {
-          success('Platform Clearance Granted', `Root administrator session established.`);
+        if (String(res.user.role).toUpperCase() === 'PLATFORM_ADMIN') {
+          success('Platform Clearance Granted', 'Platform administrator session established.');
           router.push('/platform-admin');
         } else {
-          await logout();
-          setRoleError(
-            'Access Denied: Only authorized Platform Administrators can access this portal.'
-          );
-          error(
-            'Platform Super-Admin Access Denied',
-            'Your account does not possess global platform administrator privileges.'
-          );
+          await logout({ redirectTo: null });
+          const msg = 'Only authorized Platform Administrators can access this portal.';
+          setRoleError(msg);
+          error('Platform Admin Access Denied', msg);
         }
+      } else if (res.mfaRequired) {
+        setMfaRequired(true);
+        setRoleError(null);
+        error(
+          'Authenticator Code Required',
+          res.error || 'Enter your 6-digit TOTP authenticator code or recovery code.'
+        );
       } else {
+        setRoleError(res.error || 'Invalid administrator credentials.');
         error('Sign In Failed', res.error || 'Invalid administrator credentials.');
+        setTurnstileResetNonce((n) => n + 1);
       }
     } catch {
-      error('Network Error', 'Could not communicate with authentication server.');
+      const msg = 'Could not communicate with authentication server.';
+      setRoleError(msg);
+      error('Network Error', msg);
     } finally {
       setIsLoading(false);
     }
@@ -56,48 +79,52 @@ export default function PlatformAdminLoginPage() {
   return (
     <div className="container mx-auto px-4 sm:px-6 py-12 max-w-md space-y-6">
       <div className="text-center space-y-2">
-        <div className="w-12 h-12 rounded-2xl bg-slate-950 text-amber-400 flex items-center justify-center font-black text-xl mx-auto shadow-sm border border-amber-500/30">
+        <div className="w-12 h-12 rounded-2xl bg-slate-950 text-amber-400 flex items-center justify-center mx-auto shadow-sm border border-amber-500/30">
           <KeyRound className="w-6 h-6" />
         </div>
         <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">
           <ShieldCheck className="w-3.5 h-3.5" />
           <span>Root Platform Governance</span>
         </div>
-        <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-          Platform Super-Admin Sign In
+        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+          Platform Administrator Sign In
         </h1>
         <p className="text-xs text-slate-500 max-w-sm mx-auto">
-          Multi-college tenant onboarding, institutional verification, cross-campus moderation, and global security.
+          Institution configuration, domain verification, university administrator invitations, and platform security controls.
         </p>
       </div>
 
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
         {roleError && (
-          <div className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2.5">
+          <div
+            role="alert"
+            className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2.5"
+          >
             <AlertTriangle className="w-4 h-4 text-rose-600 mt-0.5 shrink-0" />
             <div>
-              <p className="font-semibold">Access Prohibited</p>
+              <p className="font-semibold">Sign-In Notice</p>
               <p className="text-[11px] mt-0.5">{roleError}</p>
             </div>
           </div>
         )}
 
         <form onSubmit={handleLogin} className="space-y-4 text-xs">
-          <div>
-            <Input
-              label="Super Administrator Email *"
-              type="email"
-              placeholder="platform-admin@lostlink.org"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              autoComplete="username"
-            />
-          </div>
+          <Input
+            label="Platform Administrator Email *"
+            type="email"
+            placeholder="admin@lostlink.cv"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+            autoComplete="username"
+          />
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+              <label
+                htmlFor="platform-admin-password"
+                className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300"
+              >
                 Password *
               </label>
               <Link
@@ -109,56 +136,75 @@ export default function PlatformAdminLoginPage() {
             </div>
             <div className="relative">
               <input
+                id="platform-admin-password"
                 type={showPassword ? 'text' : 'password'}
                 placeholder="••••••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 autoComplete="current-password"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 transition"
+                className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 transition"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
-                tabIndex={-1}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
           </div>
 
+          {mfaRequired && (
+            <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 space-y-2">
+              <div className="flex items-center gap-1.5 text-amber-900 dark:text-amber-300 font-semibold text-xs">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>Two-Factor Verification</span>
+              </div>
+              <Input
+                label="6-Digit Authenticator Code or Recovery Code *"
+                placeholder="123456 or XXXX-XXXX"
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
+                required
+                autoComplete="one-time-code"
+              />
+            </div>
+          )}
+
+          <TurnstileWidget
+            action="platform_admin_login"
+            resetNonce={turnstileResetNonce}
+            onVerify={setTurnstileToken}
+          />
+
           <Button
             type="submit"
             variant="primary"
             className="w-full flex items-center justify-center gap-2 py-2.5 font-semibold text-xs mt-2 bg-slate-900 hover:bg-slate-800 text-amber-400 border border-amber-500/30"
             disabled={isLoading}
+            isLoading={isLoading}
           >
-            {isLoading ? (
-              'Verifying Root Clearance...'
-            ) : (
-              <>
-                Authenticate Super-Admin
-                <ArrowRight className="w-3.5 h-3.5" />
-              </>
-            )}
+            Authenticate Platform Admin
+            <ArrowRight className="w-3.5 h-3.5" />
           </Button>
         </form>
 
         <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-center space-y-2">
-          <div className="pt-2 flex items-center justify-center gap-4 text-[11px] text-slate-400">
+          <div className="pt-1 flex items-center justify-center gap-4 text-[11px] text-slate-500">
             <Link
               href="/login"
-              className="hover:text-slate-700 dark:hover:text-slate-200 transition underline underline-offset-2"
+              className="hover:text-slate-800 dark:hover:text-slate-200 transition underline underline-offset-2"
             >
-              Student Campus Sign In
+              Student Portal Sign In
             </Link>
             <span>•</span>
             <Link
               href="/college-admin/login"
-              className="hover:text-slate-700 dark:hover:text-slate-200 transition underline underline-offset-2"
+              className="hover:text-slate-800 dark:hover:text-slate-200 transition underline underline-offset-2"
             >
-              College Admin Portal
+              University Admin Portal
             </Link>
           </div>
         </div>

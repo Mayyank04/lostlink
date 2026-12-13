@@ -97,16 +97,10 @@ const nextConfig = {
     }
     return config;
   },
-  async redirects() {
-    return [
-      {
-        source: '/:path*',
-        has: [{ type: 'host', value: 'www.lostlink.cv' }],
-        destination: 'https://lostlink.cv/:path*',
-        permanent: true,
-      },
-    ];
-  },
+  // NOTE: Do NOT add a host-based www <-> apex redirect here.
+  // Canonical domain redirects (e.g. www.lostlink.cv -> lostlink.cv) MUST be
+  // configured exclusively in Vercel Project Settings -> Domains to prevent
+  // infinite 308 redirect loops between Vercel edge routing and Next.js.
   async headers() {
     return [
       {

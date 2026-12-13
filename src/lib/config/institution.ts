@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db';
-import { CollegeStatus } from '@prisma/client';
+import { CollegeStatus, DomainStatus } from '@prisma/client';
 
 /**
  * University-First Feature Flag & Configurable Default Institution Resolver.
@@ -22,7 +22,18 @@ export function isMultiUniversityEnabled(): boolean {
 }
 
 export function getDefaultInstitutionSlug(): string {
-  return (process.env.DEFAULT_INSTITUTION_SLUG || 'iilm-university').trim().toLowerCase();
+  return (process.env.DEFAULT_INSTITUTION_SLUG || 'iilm-greater-noida').trim().toLowerCase();
+}
+
+export function getInstitutionSlugAliases(configuredSlug: string): string[] {
+  const normalized = configuredSlug.trim().toLowerCase();
+  if (normalized === 'iilm-greater-noida') {
+    return ['iilm-greater-noida', 'iilm-university'];
+  }
+  if (normalized === 'iilm-university') {
+    return ['iilm-university', 'iilm-greater-noida'];
+  }
+  return [normalized];
 }
 
 export interface DefaultInstitutionSummary {
@@ -34,6 +45,7 @@ export interface DefaultInstitutionSummary {
   state: string;
   country: string;
   emailDomains: string[];
+  verifiedDomains: string[];
   primaryColor: string;
   logoUrl: string | null;
   campuses: Array<{
@@ -45,21 +57,59 @@ export interface DefaultInstitutionSummary {
   }>;
 }
 
+export type InstitutionConfigState =
+  | 'ready'
+  | 'institution_not_initialized'
+  | 'schema_not_migrated'
+  | 'database_unavailable';
+
+export interface DefaultInstitutionResolution {
+  status: InstitutionConfigState;
+  institution: DefaultInstitutionSummary | null;
+  configuredSlug: string;
+  errorCode?: string;
+}
+
 /**
- * Resolves the configured default launch institution from PostgreSQL without hardcoding IDs.
- * Supports alias matching between `iilm-greater-noida` and `iilm-university`.
+ * Classifies Prisma / PostgreSQL failures into sanitized operational categories
+ * without leaking connection strings, credentials, or raw SQL errors.
  */
-export async function getDefaultInstitution(): Promise<DefaultInstitutionSummary | null> {
+export function classifyDatabaseError(err: unknown): {
+  status: 'schema_not_migrated' | 'database_unavailable';
+  code: string;
+} {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const message = err instanceof Error ? err.message : String(err || '');
+
+  // Prisma P2021 (table does not exist) / P2022 (column does not exist) / Postgres 42P01
+  if (
+    code === 'P2021' ||
+    code === 'P2022' ||
+    /does not exist in the current database/i.test(message) ||
+    /relation .* does not exist/i.test(message)
+  ) {
+    return { status: 'schema_not_migrated', code: code || 'SCHEMA_MISSING' };
+  }
+
+  return { status: 'database_unavailable', code: code || 'DB_UNAVAILABLE' };
+}
+
+/**
+ * Authoritatively resolves the configured launch institution and its configuration health.
+ *
+ * SECURITY & RELIABILITY INVARIANT:
+ * - In single-university mode (`!isMultiUniversityEnabled()`), this NEVER falls back to an
+ *   arbitrary unrelated college. It strictly requires the configured institution slug
+ *   (supporting safe alias lookup between `iilm-greater-noida` and `iilm-university`).
+ * - Database or schema errors are propagated into explicit sanitized status states rather
+ *   than silently masked as a missing institution.
+ */
+export async function resolveDefaultInstitutionStatus(): Promise<DefaultInstitutionResolution> {
   const configuredSlug = getDefaultInstitutionSlug();
-  const candidateSlugs = Array.from(
-    new Set(
-      configuredSlug === 'iilm-greater-noida'
-        ? ['iilm-greater-noida', 'iilm-university']
-        : configuredSlug === 'iilm-university'
-          ? ['iilm-university', 'iilm-greater-noida']
-          : [configuredSlug]
-    )
-  );
+  const candidateSlugs = getInstitutionSlugAliases(configuredSlug);
 
   const selectFields = {
     id: true,
@@ -70,8 +120,14 @@ export async function getDefaultInstitution(): Promise<DefaultInstitutionSummary
     state: true,
     country: true,
     emailDomains: true,
+    domainVerificationStatus: true,
     primaryColor: true,
     logoUrl: true,
+    domains: {
+      where: { verificationStatus: DomainStatus.VERIFIED },
+      select: { domain: true },
+      orderBy: [{ isPrimary: 'desc' as const }, { domain: 'asc' as const }],
+    },
     campuses: {
       where: { status: 'ACTIVE' },
       select: {
@@ -85,27 +141,71 @@ export async function getDefaultInstitution(): Promise<DefaultInstitutionSummary
     },
   };
 
-  for (const slug of candidateSlugs) {
-    const match = await prisma.college.findFirst({
-      where: {
-        slug,
-        status: CollegeStatus.ACTIVE,
-        isArchived: false,
-      },
-      select: selectFields,
-    });
-    if (match) return match;
-  }
+  try {
+    for (const slug of candidateSlugs) {
+      const match = await prisma.college.findFirst({
+        where: {
+          slug,
+          status: CollegeStatus.ACTIVE,
+          isArchived: false,
+        },
+        select: selectFields,
+      });
 
-  // Fallback to the first active non-archived institution if custom slug isn't initialized yet
-  return prisma.college.findFirst({
-    where: {
-      status: CollegeStatus.ACTIVE,
-      isArchived: false,
-    },
-    orderBy: { createdAt: 'asc' },
-    select: selectFields,
-  });
+      if (match) {
+        const relationalDomains = match.domains.map((d) => d.domain.toLowerCase());
+        const verifiedDomains =
+          relationalDomains.length > 0
+            ? relationalDomains
+            : match.domainVerificationStatus === 'VERIFIED'
+              ? match.emailDomains.map((d) => d.toLowerCase())
+              : [];
+
+        return {
+          status: 'ready',
+          configuredSlug,
+          institution: {
+            id: match.id,
+            name: match.name,
+            shortName: match.shortName,
+            slug: match.slug,
+            city: match.city,
+            state: match.state,
+            country: match.country,
+            emailDomains: verifiedDomains,
+            verifiedDomains,
+            primaryColor: match.primaryColor,
+            logoUrl: match.logoUrl,
+            campuses: match.campuses,
+          },
+        };
+      }
+    }
+
+    return {
+      status: 'institution_not_initialized',
+      configuredSlug,
+      institution: null,
+    };
+  } catch (err) {
+    const classified = classifyDatabaseError(err);
+    return {
+      status: classified.status,
+      configuredSlug,
+      institution: null,
+      errorCode: classified.code,
+    };
+  }
+}
+
+/**
+ * Convenience wrapper returning the strictly configured active launch institution or `null`.
+ * Throws nothing on missing records, and NEVER falls back to an unrelated institution in
+ * single-university mode.
+ */
+export async function getDefaultInstitution(): Promise<DefaultInstitutionSummary | null> {
+  const result = await resolveDefaultInstitutionStatus();
+  return result.institution;
 }
 
 /**

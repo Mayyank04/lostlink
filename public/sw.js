@@ -1,17 +1,24 @@
-/* LostLink Service Worker — Privacy-Safe PWA Caching
+/* LostLink Service Worker — Privacy-Safe & Deployment-Safe PWA Caching
  *
- * SECURITY INVARIANT:
- * - Caches ONLY immutable static build assets (/_next/static/*), public icons, and /offline.
+ * SECURITY & RELIABILITY INVARIANTS:
+ * - Caches ONLY public static icons (/icons/*) and the /offline fallback page.
+ * - NEVER caches /_next/static/* JavaScript/CSS chunks inside the Service Worker
+ *   (Next.js + Vercel CDN already serve hashed chunks with immutable HTTP caching;
+ *   bypassing SW chunk caching ensures new deployments NEVER break due to stale SW caches).
  * - NEVER caches /api/* responses, authenticated HTML pages, private student records,
  *   messages, ownership evidence, administrative dashboards, or signed private storage URLs.
+ * - Versioned CACHE_VERSION automatically purges outdated caches on activate.
  */
 
-const CACHE_VERSION = 'lostlink-static-v1';
+const CACHE_VERSION = 'lostlink-static-v2';
 const PRECACHE_URLS = ['/offline', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_VERSION).then((cache) => cache.addAll(PRECACHE_URLS)).catch(() => {})
+    caches
+      .open(CACHE_VERSION)
+      .then((cache) => cache.addAll(PRECACHE_URLS))
+      .catch(() => {})
   );
   self.skipWaiting();
 });
@@ -43,9 +50,8 @@ self.addEventListener('message', (event) => {
   }
 });
 
-function isSafeStaticAsset(url) {
+function isSafeStaticIconOrOffline(url) {
   if (url.origin !== self.location.origin) return false;
-  if (url.pathname.startsWith('/_next/static/')) return true;
   if (url.pathname.startsWith('/icons/')) return true;
   if (url.pathname === '/offline') return true;
   return false;
@@ -57,31 +63,39 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // STRICTLY NEVER CACHE API routes, auth routes, or external storage signed URLs
-  if (url.pathname.startsWith('/api/') || url.origin !== self.location.origin) {
+  // STRICTLY NEVER INTERCEPT API routes, Next.js build chunks, auth routes, or external URLs
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/_next/')
+  ) {
     return;
   }
 
-  // Immutable static assets: cache-first
-  if (isSafeStaticAsset(url)) {
+  // Public PWA icons & /offline fallback: stale-while-revalidate
+  if (isSafeStaticIconOrOffline(url)) {
     event.respondWith(
-      caches.match(request).then(
-        (cached) =>
-          cached ||
-          fetch(request).then((response) => {
+      caches.match(request).then((cached) => {
+        const networkFetch = fetch(request)
+          .then((response) => {
             if (response && response.status === 200 && response.type === 'basic') {
               const copy = response.clone();
-              caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy)).catch(() => {});
+              caches
+                .open(CACHE_VERSION)
+                .then((cache) => cache.put(request, copy))
+                .catch(() => {});
             }
             return response;
           })
-      )
+          .catch(() => cached);
+        return cached || networkFetch;
+      })
     );
     return;
   }
 
   // HTML page navigations: strictly network-first (never serve stale authenticated pages),
-  // falling back cleanly to /offline only when the network is unavailable.
+  // falling back cleanly to /offline only when the network is genuinely unreachable.
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request).catch(() =>

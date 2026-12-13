@@ -6,10 +6,13 @@ import { ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 
 export const Footer: React.FC = () => {
-  const { allColleges, activeCollege, user, serverAuthenticated, isDemoMode } = useAuth();
+  const { allColleges, activeCollege, institutionStatus, user, serverAuthenticated, isDemoMode } =
+    useAuth();
   const multiUniversityEnabled = process.env.NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY === 'true';
   const isSignedIn = Boolean(user && (serverAuthenticated || isDemoMode));
   const visibleColleges = allColleges.slice(0, 4);
+  const verifiedCollegeName =
+    activeCollege?.id && activeCollege.name ? activeCollege.name : null;
 
   return (
     <footer
@@ -32,7 +35,9 @@ export const Footer: React.FC = () => {
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               {multiUniversityEnabled
                 ? 'Multi-college campus lost-and-found network connecting verified students and security desks through private ownership escrow.'
-                : `Free campus lost-and-found Progressive Web App for ${activeCollege?.name || 'IILM University, Greater Noida'}, built for private verification and safe desk handovers.`}
+                : `Free campus lost-and-found Progressive Web App for ${
+                    verifiedCollegeName || 'IILM University, Greater Noida'
+                  }, built for private verification and safe desk handovers.`}
             </p>
             <div className="flex items-center gap-1.5 text-xs text-brandTeal-700 dark:text-brandTeal-400 font-medium">
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
@@ -115,9 +120,24 @@ export const Footer: React.FC = () => {
               </>
             ) : (
               <>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  {activeCollege?.name || 'IILM University, Greater Noida'} — Greater Noida, India.
-                </p>
+                {verifiedCollegeName ? (
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    {verifiedCollegeName}
+                    {activeCollege.city &&
+                    !verifiedCollegeName.toLowerCase().includes(activeCollege.city.toLowerCase())
+                      ? ` — ${activeCollege.city}`
+                      : ''}
+                    {activeCollege.country ? `, ${activeCollege.country}` : ''}.
+                  </p>
+                ) : institutionStatus === 'loading' ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Loading university configuration...
+                  </p>
+                ) : (
+                  <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
+                    University configuration unavailable. An administrator must complete database setup.
+                  </p>
+                )}
                 <div className="pt-1 space-y-1.5">
                   <div>
                     <Link
@@ -125,6 +145,14 @@ export const Footer: React.FC = () => {
                       className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors"
                     >
                       University Administrator Portal
+                    </Link>
+                  </div>
+                  <div>
+                    <Link
+                      href="/platform-admin/login"
+                      className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors"
+                    >
+                      Platform Administrator Portal
                     </Link>
                   </div>
                 </div>

@@ -68,11 +68,43 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
     expect(swRes.headers()['service-worker-allowed']).toBe('/');
     const swCode = await swRes.text();
     expect(swCode).toContain('/api/');
+    expect(swCode).toContain('lostlink-static-v2');
+    expect(swCode).toContain('/_next/');
     expect(swCode).toContain('CLEAR_USER_CACHE');
 
     const offlineRes = await page.goto('/offline');
     expect(offlineRes?.status()).toBe(200);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  });
+
+  test('Footer never displays "Select Institution" and /register clearly explains disabled state & mode switching', async ({ page }) => {
+    await page.goto('/');
+    const footerText = await page.locator('footer').textContent();
+    expect(footerText).not.toContain('Select Institution');
+
+    await page.goto('/register');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(/Create Student Account/i);
+
+    // Wait for university configuration to resolve and verify disabled-state explanation is visible
+    await expect(page.locator('#register-disabled-reason')).toBeVisible();
+    const submitBtn = page.locator('main button[type="submit"]').first();
+    await expect(submitBtn).toBeDisabled();
+
+    // Verify password mismatch feedback works immediately
+    await page.locator('#register-password').fill('StrongPass123');
+    await page.locator('#register-confirm-password').fill('DifferentPass123');
+    await expect(page.getByText('Passwords do not match.')).toBeVisible();
+
+    // Switch to No University Email mode and confirm enrollment number field appears
+    await page.getByRole('tab', { name: /No University Email/i }).click();
+    await expect(page.getByText(/Student Enrollment Number \*/i)).toBeVisible();
+
+    // Verify administrator login portals render cleanly
+    for (const portal of ['/college-admin/login', '/platform-admin/login']) {
+      const res = await page.goto(portal);
+      expect(res?.status()).toBe(200);
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    }
   });
 
   test('Responsive layout has zero horizontal overflow across 320px to 1440px viewports', async ({ page }) => {

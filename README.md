@@ -28,7 +28,7 @@ LostLink is a free, privacy-first university lost-and-found Progressive Web App 
 | Object Storage | Supabase Storage (separate public & private buckets; S3/R2 adapter retained) |
 | Transactional Email | Resend API over verified sending subdomain (`mail.lostlink.cv`) or SMTP |
 | Abuse Protection | Atomic PostgreSQL `RateLimitBucket` + optional Cloudflare Turnstile |
-| Testing | Vitest 4.1 (28 suites / 318 tests) + Playwright 1.66 (Desktop & Mobile Chrome E2E) |
+| Testing | Vitest 4.1 (29 suites / 326 tests) + Playwright 1.66 (Desktop & Mobile Chrome E2E, 20 tests) |
 
 ---
 
@@ -45,12 +45,18 @@ cp .env.example .env.local
 # 3. Apply database migrations & initialize IILM University (idempotent, non-destructive)
 npx prisma generate
 npx prisma migrate deploy
-INIT_COLLEGES=iilm npm run db:init
+npm run db:repair-iilm
 
 # 4. Create the first Platform Administrator via protected CLI (never via public HTTP)
-npm run bootstrap:admin
+npm run admin:bootstrap -- --email your-admin@example.com --create
 
-# 5. Start development server
+# 5. Optional: Provision an initial IILM University Administrator via CLI
+npm run admin:college -- --email coordinator@iilm.edu --college iilm-greater-noida --create
+
+# 6. Verify production/local readiness (read-only; never prints secrets or student PII)
+npm run doctor
+
+# 7. Start development server
 npm run dev
 ```
 
@@ -68,15 +74,24 @@ npm run dev
 | `npm run test` | Run all Vitest unit & integration suites |
 | `npm run test:e2e` | Run Playwright browser E2E suite |
 | `npm run db:migrate:deploy` | Apply pending forward Prisma migrations safely |
-| `npm run db:init` | Safe, idempotent production initialization (preserves existing data) |
-| `npm run bootstrap:admin` | Interactive / env-driven secure Platform Administrator creation |
+| `npm run db:migrate:status` | Verify Prisma migration state against target database |
+| `npm run db:init` | Safe, idempotent production initialization (requires `INIT_COLLEGES=iilm`) |
+| `npm run db:repair-iilm` | Idempotent IILM University initialization & slug alias reconciliation (`iilm-greater-noida`) |
+| `npm run admin:bootstrap` | Interactive masked-password CLI to create, promote, reset, or revoke a `PLATFORM_ADMIN` |
+| `npm run admin:college` | Authorized CLI to provision/assign `COLLEGE_ADMIN`, `COLLEGE_MODERATOR`, or `CAMPUS_SECURITY` |
+| `npm run doctor` | Read-only production readiness diagnostic (config, DB, migrations, IILM setup, admin count) |
 
 ---
 
 ## Documentation Index
 
+- [PRODUCTION_RECOVERY_GUIDE.md](./PRODUCTION_RECOVERY_GUIDE.md) — Step-by-step recovery playbook for the live Vercel deployment (`lostlink-virid.vercel.app` & `lostlink.cv`).
+- [ADMIN_SETUP_GUIDE.md](./ADMIN_SETUP_GUIDE.md) — Secure Platform Administrator (`npm run admin:bootstrap`) and University Administrator (`npm run admin:college` + invites) setup, MFA, and recovery.
+- [DOMAIN_REPAIR_GUIDE.md](./DOMAIN_REPAIR_GUIDE.md) — Root-cause analysis and repair steps for `https://lostlink.cv`, Vercel Domains canonical routing, Resend `mail.lostlink.cv` DNS, and Google Search Console indexing.
+- [REGISTRATION_TROUBLESHOOTING.md](./REGISTRATION_TROUBLESHOOTING.md) — Complete guide to `/register` states, Method A vs Method B flows, email delivery failures, and Turnstile checks.
 - [IILM_LAUNCH_GUIDE.md](./IILM_LAUNCH_GUIDE.md) — Step-by-step zero-budget launch guide for IILM University (`https://lostlink.cv`) and institutional approval checklist.
 - [VERCEL_DEPLOYMENT_GUIDE.md](./VERCEL_DEPLOYMENT_GUIDE.md) — Vercel project configuration, custom domain DNS, environment variables, Hobby plan eligibility, and rollback procedures.
+- [PRODUCTION_READINESS_REPORT.md](./PRODUCTION_READINESS_REPORT.md) — Consolidated audit, root-cause fixes, verification summary, and external prerequisites.
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — Authoritative architectural decisions, serverless execution model, matching weights, PWA caching contract, and schema overview.
 - [SECURITY_REPORT.md](./SECURITY_REPORT.md) — Security audit, fixed vulnerabilities, RLS policies, MFA, Turnstile, CSP, and rate limiting.
 - [PRIVACY_AND_RETENTION.md](./PRIVACY_AND_RETENTION.md) — Privacy-by-design rules, data retention schedule, JSON export, account deletion, and Indian institutional compliance considerations.

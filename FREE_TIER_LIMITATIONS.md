@@ -9,7 +9,7 @@ LostLink is designed to launch an initial eligible pilot for **IILM University, 
 | Provider | Role | Typical Free-Tier Allowance | Key Operational Caveats |
 | --- | --- | --- | --- |
 | **Vercel Hobby** | Serverless Next.js Hosting | 100 GB bandwidth/mo, 1M edge requests/mo, daily Cron jobs only (minimum once per day on Hobby), 10s–60s function duration limits | **Non-commercial / personal use only.** Review Vercel's Fair Use Policy before official institutional deployment. If university policy or Vercel terms disallow Hobby, move to an institutional server (Docker) or paid/education hosting rather than evading restrictions. |
-| **Supabase Free** | Managed PostgreSQL + Object Storage + Realtime | 500 MB database storage, 1 GB file storage, 5 GB egress/mo, 200 concurrent Realtime connections, **projects pause after 7 days of inactivity** | **No automated daily backups on Free tier** — run manual weekly `pg_dump` backups (see [`IILM_LAUNCH_GUIDE.md`](./IILM_LAUNCH_GUIDE.md)). Daily Vercel maintenance cron (`/api/cron/maintenance`) keeps the database active during term time. |
+| **Supabase Free** | Managed PostgreSQL + Object Storage + Realtime | 500 MB database storage, 1 GB file storage, 5 GB egress/mo, 200 concurrent Realtime connections, **projects pause after 7 days of inactivity** | **No automated daily backups on Free tier** — run manual weekly `pg_dump` backups (see [`IILM_LAUNCH_GUIDE.md`](./IILM_LAUNCH_GUIDE.md)). If a free project pauses, `/api/health/ready` and `/api/config/public` return an explicit `503 database_unavailable` state (with Retry UI on `/register`) instead of silently disabling buttons. Daily Vercel maintenance cron (`/api/cron/maintenance`) keeps the database active during term time. |
 | **Resend Free** | Transactional Email (`mail.lostlink.cv`) | **100 emails/day** and **3,000 emails/month** | **Primary onboarding bottleneck.** Do NOT announce registration to 2,000 students on Day 1. Use controlled pilot batches (30–50 students/day) or administrator-reviewed Student ID approval. Ordinary match/claim/message updates use free in-app notifications instead of emails. |
 | **Cloudflare Turnstile Free** | Bot Protection | Generous free tier (up to 1M challenges/month on standard free plan) | Requires client script from `challenges.cloudflare.com` (allowed in CSP). |
 
@@ -21,7 +21,7 @@ To stay safely inside free-tier limits without degrading normal student usage, L
 
 | Resource | Default Configurable Limit | Enforcement Mechanism |
 | --- | --- | --- |
-| Active Reports per Student | `MAX_ACTIVE_REPORTS_PER_USER=15` | Checked atomically before `POST /api/items` |
+| Active Reports per Student | `MAX_ACTIVE_REPORTS_PER_USER=10` | Checked atomically before `POST /api/items` |
 | Images per Report | `MAX_IMAGES_PER_REPORT=3` | Enforced in UI uploader & server validation |
 | Compressed Image Target | Max 1280px long edge, ~100–200 KB WebP/JPEG (`MAX_IMAGE_UPLOAD_MB=5` hard limit) | Client-side canvas compression + server byte/magic-byte check |
 | Report Submissions Rate | 15 submissions / 10 min per user+IP | Atomic PostgreSQL `RateLimitBucket` |
@@ -44,6 +44,6 @@ To stay safely inside free-tier limits without degrading normal student usage, L
 
 ## 4. What Happens When a Quota Is Exhausted
 
-- **Resend daily limit hit:** `src/lib/email/provider.ts` never fabricates success; the API returns a clean `503` user-friendly message asking the student to retry later or use administrator-reviewed registration.
+- **Resend daily limit hit:** `src/lib/email/provider.ts` never fabricates success. During registration, the pending account is created safely and redirected to `/auth/verify-college?emailFailed=1` so the student can retry verification once the daily Resend window resets without being locked out (or register via administrator-reviewed Student ID verification). See [`REGISTRATION_TROUBLESHOOTING.md`](./REGISTRATION_TROUBLESHOOTING.md) and [`PRODUCTION_RECOVERY_GUIDE.md`](./PRODUCTION_RECOVERY_GUIDE.md).
 - **Storage limit approached:** University administrators monitor **Stored Media Usage** and **Email Volume Estimate** directly inside `/college-admin` -> **Overview**.
 - **Scaling path:** If IILM University or future partner universities exceed free limits, upgrade only the specific constrained tier (e.g., Resend Pro or Supabase Pro) with institutional approval — zero code changes required.

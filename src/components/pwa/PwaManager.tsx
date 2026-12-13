@@ -31,11 +31,24 @@ export const PwaManager: React.FC = () => {
 
     setDismissed(alreadyDismissed || isStandalone);
 
-    // 1. Register Service Worker safely with feature detection
+    // 1. Register Service Worker safely with feature detection & active update check.
+    // Only reload on controllerchange when upgrading from a previous active controller —
+    // never reload on initial first-visit service worker claim (which would interrupt navigation or forms).
+    let onControllerChange: (() => void) | null = null;
     if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloading = false;
+      onControllerChange = () => {
+        if (!hadController || reloading) return;
+        reloading = true;
+        window.location.reload();
+      };
+      navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+
       navigator.serviceWorker
-        .register('/sw.js', { scope: '/' })
+        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
         .then((registration) => {
+          void registration.update().catch(() => {});
           if (registration.waiting) {
             setUpdateWaiting(registration.waiting);
           }
@@ -71,6 +84,9 @@ export const PwaManager: React.FC = () => {
 
     return () => {
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      if (onControllerChange && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      }
     };
   }, []);
 

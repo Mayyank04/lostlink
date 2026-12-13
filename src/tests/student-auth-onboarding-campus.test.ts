@@ -218,6 +218,13 @@ describe('LostLink Student Authentication, Onboarding & Campus Isolation Test Su
 
     const sessionB = await createSession(studentB.id);
     sessionTokenB = sessionB.token;
+
+    // Clean up prior test-run items so repeated runs stay below active report quotas
+    await prisma.item.deleteMany({
+      where: {
+        reporterId: { in: [studentA.id, studentB.id] },
+      },
+    });
   });
 
   // ============================================================================

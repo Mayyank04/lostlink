@@ -24,8 +24,11 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:migrate:status": "prisma migrate status",
     "db:init": "tsx prisma/init-production.ts",
+    "db:repair-iilm": "tsx prisma/init-production.ts --iilm",
     "db:seed": "tsx prisma/seed.ts",
     "admin:bootstrap": "tsx scripts/bootstrap-super-admin.ts",
+    "admin:college": "tsx scripts/provision-college-admin.ts",
+    "doctor": "tsx scripts/doctor.ts",
     "demo:provision": "tsx scripts/provision-demo-student.ts",
     "tunnel:public": "bash scripts/deploy-public-tunnel.sh"
   },

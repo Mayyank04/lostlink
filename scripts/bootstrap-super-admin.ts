@@ -1,23 +1,31 @@
 #!/usr/bin/env tsx
 // ==============================================================================
-// LOSTLINK — SECURE ONE-TIME PLATFORM ADMINISTRATOR BOOTSTRAP CLI
+// LOSTLINK — SECURE PLATFORM ADMINISTRATOR BOOTSTRAP & RECOVERY CLI
 //
-// Two supported modes (never exposed via HTTP):
-//   Mode A — Promote an existing verified account:
-//     npm run admin:bootstrap -- --email admin@university.edu
-//
-//   Mode B — Create & authorize the first Platform Administrator from protected env vars
-//            or interactive terminal prompt (zero hardcoded credentials):
-//     BOOTSTRAP_ADMIN_EMAIL="admin@university.edu" \
-//     BOOTSTRAP_ADMIN_NAME="Platform Administrator" \
-//     BOOTSTRAP_ADMIN_PASSWORD="<12+ char strong password>" \
-//     npm run admin:bootstrap
+// Strictly CLI-only (NEVER exposed through any public HTTP endpoint).
+// Supports:
+//   1. Create initial Platform Administrator:
+//      npm run admin:bootstrap -- --email admin@example.com --create
+//   2. Promote an existing verified active account:
+//      npm run admin:bootstrap -- --email admin@example.com
+//   3. Authorized password recovery (revokes all existing sessions):
+//      npm run admin:bootstrap -- --email admin@example.com --reset-password
+//   4. Revoke all active sessions for a privileged account:
+//      npm run admin:bootstrap -- --email admin@example.com --revoke-sessions
 // ==============================================================================
 
+import { loadCliEnv, describeDatabaseTarget } from './load-env';
+loadCliEnv();
+
 import readline from 'readline';
-import { prisma } from '../src/lib/db';
+import { PrismaClient, UserRole, UserStatus } from '@prisma/client';
+import { normalizeDatabaseUrl } from '../src/lib/db';
 import { hashPassword } from '../src/lib/auth/password';
-import { UserRole, UserStatus } from '@prisma/client';
+
+const normalizedDbUrl = normalizeDatabaseUrl(process.env.DATABASE_URL);
+const prisma = new PrismaClient(
+  normalizedDbUrl ? { datasources: { db: { url: normalizedDbUrl } } } : undefined
+);
 
 function getArgValue(args: string[], flag: string): string | undefined {
   for (let i = 0; i < args.length; i++) {
@@ -27,30 +35,73 @@ function getArgValue(args: string[], flag: string): string | undefined {
   return undefined;
 }
 
-function promptQuestion(query: string, hidden = false): Promise<string> {
+function promptLine(query: string): Promise<string> {
   return new Promise((resolve) => {
     const rl = readline.createInterface({
       input: process.stdin,
       output: process.stdout,
     });
-
-    if (hidden && process.stdin.isTTY) {
-      const onData = (char: Buffer) => {
-        const str = char.toString('utf8');
-        if (str === '\n' || str === '\r' || str === '\u0004') {
-          process.stdin.removeListener('data', onData);
-        } else {
-          process.stdout.write('\x1B[2K\x1B[200D' + query + '*'.repeat(rl.line.length));
-        }
-      };
-      process.stdin.on('data', onData);
-    }
-
     rl.question(query, (answer) => {
       rl.close();
-      if (hidden) process.stdout.write('\n');
       resolve(answer.trim());
     });
+  });
+}
+
+/**
+ * Truly masks password input in raw TTY mode so typed characters are NEVER echoed
+ * to stdout or scrollback history. Supports Backspace and Ctrl+C cleanly.
+ */
+function promptHiddenPassword(query: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!process.stdin.isTTY) {
+      resolve('');
+      return;
+    }
+
+    process.stdout.write(query);
+    const stdin = process.stdin;
+    const wasRaw = stdin.isRaw;
+    stdin.setRawMode(true);
+    stdin.resume();
+
+    let value = '';
+
+    const cleanup = () => {
+      stdin.removeListener('data', onData);
+      stdin.setRawMode(Boolean(wasRaw));
+      stdin.pause();
+    };
+
+    const onData = (chunk: Buffer) => {
+      const str = chunk.toString('utf8');
+      for (const ch of str) {
+        if (ch === '\u0003') {
+          // Ctrl+C
+          cleanup();
+          process.stdout.write('\n');
+          reject(new Error('Cancelled by operator.'));
+          return;
+        }
+        if (ch === '\r' || ch === '\n' || ch === '\u0004') {
+          cleanup();
+          process.stdout.write('\n');
+          resolve(value);
+          return;
+        }
+        if (ch === '\u007f' || ch === '\b') {
+          if (value.length > 0) {
+            value = value.slice(0, -1);
+            process.stdout.write('\b \b');
+          }
+          continue;
+        }
+        value += ch;
+        process.stdout.write('*');
+      }
+    };
+
+    stdin.on('data', onData);
   });
 }
 
@@ -61,14 +112,33 @@ function validateStrongPassword(password: string): string | null {
   if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password)) {
     return 'Administrator password must contain uppercase letters, lowercase letters, and at least one number.';
   }
-  const weakFragments = ['password123', 'admin123', 'lostlink123', 'changeme'];
+  const weakFragments = ['password123', 'admin123', 'lostlink123', 'changeme', '12345678'];
   if (weakFragments.some((w) => password.toLowerCase().includes(w))) {
     return 'Administrator password must not contain predictable default phrases.';
   }
   return null;
 }
 
+async function confirmTargetDatabase(skipConfirm: boolean): Promise<void> {
+  const dbSummary = describeDatabaseTarget(process.env.DATABASE_URL);
+  console.log(`Target database: ${dbSummary}`);
+  if (skipConfirm || !process.stdin.isTTY) return;
+
+  const confirm = await promptLine('Confirm this is the intended database? (yes/N): ');
+  if (confirm.toLowerCase() !== 'yes' && confirm.toLowerCase() !== 'y') {
+    console.log('Aborted by operator. No database changes were made.');
+    process.exit(0);
+  }
+}
+
 async function bootstrapSuperAdmin() {
+  if (!process.env.DATABASE_URL) {
+    console.error(
+      'ERROR: DATABASE_URL is not set. Export DATABASE_URL or configure .env.local first.'
+    );
+    process.exit(1);
+  }
+
   const args = process.argv.slice(2);
   let targetEmail = (getArgValue(args, '--email') || process.env.BOOTSTRAP_ADMIN_EMAIL || '')
     .trim()
@@ -76,21 +146,28 @@ async function bootstrapSuperAdmin() {
   let targetName = (getArgValue(args, '--name') || process.env.BOOTSTRAP_ADMIN_NAME || '').trim();
   let targetPassword = process.env.BOOTSTRAP_ADMIN_PASSWORD || '';
   const createFlag = args.includes('--create') || Boolean(process.env.BOOTSTRAP_ADMIN_PASSWORD);
+  const resetPasswordFlag = args.includes('--reset-password');
+  const revokeSessionsFlag = args.includes('--revoke-sessions');
   const forceVerify = args.includes('--force-verify');
+  const skipConfirm = args.includes('--yes') || process.env.BOOTSTRAP_CONFIRM === 'true';
 
   console.log('\n=====================================================================');
   console.log('   LostLink — Secure Platform Administrator Bootstrap CLI');
   console.log('=====================================================================\n');
 
+  await confirmTargetDatabase(skipConfirm);
+
   if (!targetEmail && process.stdin.isTTY) {
-    targetEmail = (await promptQuestion('Platform Administrator Email: ')).toLowerCase();
+    targetEmail = (await promptLine('Platform Administrator Email: ')).toLowerCase();
   }
 
   if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
     console.error('ERROR: A valid email address is required.');
     console.error('\nUsage:');
-    console.error('  Promote existing user:  npm run admin:bootstrap -- --email <email>');
-    console.error('  Create initial admin:   BOOTSTRAP_ADMIN_EMAIL=... BOOTSTRAP_ADMIN_NAME=... BOOTSTRAP_ADMIN_PASSWORD=... npm run admin:bootstrap');
+    console.error('  Promote existing account:  npm run admin:bootstrap -- --email <email>');
+    console.error('  Create initial admin:      npm run admin:bootstrap -- --email <email> --create');
+    console.error('  Recover admin password:    npm run admin:bootstrap -- --email <email> --reset-password');
+    console.error('  Revoke admin sessions:     npm run admin:bootstrap -- --email <email> --revoke-sessions');
     process.exit(1);
   }
 
@@ -98,16 +175,40 @@ async function bootstrapSuperAdmin() {
     where: { email: targetEmail },
   });
 
+  if (revokeSessionsFlag) {
+    if (!existingUser) {
+      console.error(`ERROR: No account found for "${targetEmail}".`);
+      process.exit(1);
+    }
+    const deleted = await prisma.$transaction(async (tx) => {
+      const res = await tx.session.deleteMany({ where: { userId: existingUser.id } });
+      await tx.auditLog.create({
+        data: {
+          actorId: existingUser.id,
+          action: 'CLI_ADMIN_SESSIONS_REVOKED',
+          resourceType: 'USER',
+          resourceId: existingUser.id,
+          metadata: JSON.stringify({ revokedCount: res.count }),
+        },
+      });
+      return res.count;
+    });
+    console.log(`SUCCESS: Revoked ${deleted} active session(s) for ${existingUser.email}.\n`);
+    return;
+  }
+
   if (!existingUser) {
     if (!createFlag && !process.stdin.isTTY) {
       console.error(`ERROR: No account found for "${targetEmail}".`);
-      console.error('Pass BOOTSTRAP_ADMIN_PASSWORD (and BOOTSTRAP_ADMIN_NAME) or run interactively to create the initial Platform Administrator.');
+      console.error(
+        'Pass --create (interactively) or BOOTSTRAP_ADMIN_PASSWORD + BOOTSTRAP_ADMIN_NAME to create the initial Platform Administrator.'
+      );
       process.exit(1);
     }
 
     if (!targetName) {
       targetName = process.stdin.isTTY
-        ? await promptQuestion('Administrator Full Name: ')
+        ? await promptLine('Administrator Full Name: ')
         : 'Platform Administrator';
     }
     if (!targetName || targetName.length < 2) {
@@ -116,7 +217,14 @@ async function bootstrapSuperAdmin() {
     }
 
     if (!targetPassword && process.stdin.isTTY) {
-      targetPassword = await promptQuestion('Administrator Password (12+ chars, mixed case + number): ', true);
+      targetPassword = await promptHiddenPassword(
+        'Administrator Password (12+ chars, mixed case + number): '
+      );
+      const confirmPw = await promptHiddenPassword('Confirm Administrator Password: ');
+      if (targetPassword !== confirmPw) {
+        console.error('ERROR: Passwords do not match.');
+        process.exit(1);
+      }
     }
 
     const passwordError = validateStrongPassword(targetPassword);
@@ -162,19 +270,75 @@ async function bootstrapSuperAdmin() {
     console.log(`  Email:      ${createdAdmin.email}`);
     console.log(`  Account ID: ${createdAdmin.id}`);
     console.log(`  Role:       ${createdAdmin.role}`);
-    console.log('\nSign in at /platform-admin/login using these credentials.\n');
+    console.log('\nNext steps:');
+    console.log('  1. Sign in at /platform-admin/login');
+    console.log('  2. Immediately enable Two-Factor Authentication (TOTP MFA) under /profile.\n');
+    return;
+  }
+
+  // SECURITY: Prevent unintended promotion of suspended or deleted accounts
+  if (existingUser.status !== UserStatus.ACTIVE) {
+    console.error(
+      `ERROR: Account "${targetEmail}" has status "${existingUser.status}". Suspended or inactive accounts cannot be promoted to PLATFORM_ADMIN.`
+    );
+    process.exit(1);
+  }
+
+  if (resetPasswordFlag) {
+    if (!targetPassword && process.stdin.isTTY) {
+      targetPassword = await promptHiddenPassword(
+        'New Administrator Password (12+ chars, mixed case + number): '
+      );
+      const confirmPw = await promptHiddenPassword('Confirm New Password: ');
+      if (targetPassword !== confirmPw) {
+        console.error('ERROR: Passwords do not match.');
+        process.exit(1);
+      }
+    }
+
+    const passwordError = validateStrongPassword(targetPassword);
+    if (passwordError) {
+      console.error(`ERROR: ${passwordError}`);
+      process.exit(1);
+    }
+
+    const passwordHash = await hashPassword(targetPassword);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: existingUser.id },
+        data: { passwordHash },
+      });
+      await tx.session.deleteMany({ where: { userId: existingUser.id } });
+      await tx.auditLog.create({
+        data: {
+          actorId: existingUser.id,
+          action: 'CLI_ADMIN_PASSWORD_RESET',
+          resourceType: 'USER',
+          resourceId: existingUser.id,
+          metadata: JSON.stringify({ invokedBy: 'CLI_BOOTSTRAP', sessionsRevoked: true }),
+        },
+      });
+    });
+
+    console.log(`SUCCESS: Password updated and all active sessions revoked for ${existingUser.email}.`);
+    console.log('Sign in at /platform-admin/login with the new password.\n');
     return;
   }
 
   if (!existingUser.emailVerified && !forceVerify) {
     console.error(`ERROR: Account "${targetEmail}" does not have a verified email address.`);
-    console.error('Verify the email first, or pass --force-verify for controlled break-glass bootstrap.');
+    console.error(
+      'Verify the email first, or pass --force-verify for controlled break-glass bootstrap.'
+    );
     process.exit(1);
   }
 
-  if (existingUser.role === UserRole.PLATFORM_ADMIN && existingUser.status === UserStatus.ACTIVE) {
-    console.log(`User "${existingUser.name}" (${existingUser.email}) is already an active PLATFORM_ADMIN.`);
-    console.log('No changes required.\n');
+  if (existingUser.role === UserRole.PLATFORM_ADMIN) {
+    console.log(
+      `User "${existingUser.name}" (${existingUser.email}) is already an active PLATFORM_ADMIN.`
+    );
+    console.log('No changes required. Pass --reset-password or --revoke-sessions if needed.\n');
     return;
   }
 
@@ -184,11 +348,13 @@ async function bootstrapSuperAdmin() {
       where: { id: existingUser.id },
       data: {
         role: UserRole.PLATFORM_ADMIN,
-        status: UserStatus.ACTIVE,
         isOnboarded: true,
         ...(existingUser.emailVerified ? {} : { emailVerified: new Date() }),
       },
     });
+
+    // Revoke pre-existing lower-privilege sessions so fresh privileged JWT is issued
+    await tx.session.deleteMany({ where: { userId: existingUser.id } });
 
     await tx.auditLog.create({
       data: {
@@ -201,6 +367,7 @@ async function bootstrapSuperAdmin() {
           previousRole,
           newRole: UserRole.PLATFORM_ADMIN,
           invokedBy: 'CLI_BOOTSTRAP',
+          sessionsRevoked: true,
           timestamp: new Date().toISOString(),
         }),
       },
@@ -209,17 +376,20 @@ async function bootstrapSuperAdmin() {
     return updated;
   });
 
-  console.log('SUCCESS: Existing account promoted to PLATFORM_ADMIN.');
+  console.log('SUCCESS: Existing active account promoted to PLATFORM_ADMIN (prior sessions revoked).');
   console.log(`  Name:          ${updatedUser.name}`);
   console.log(`  Email:         ${updatedUser.email}`);
   console.log(`  Previous Role: ${previousRole}`);
   console.log(`  New Role:      ${updatedUser.role}`);
-  console.log('\nSign in at /platform-admin/login.\n');
+  console.log('\nSign in at /platform-admin/login and enable TOTP MFA under /profile.\n');
 }
 
 bootstrapSuperAdmin()
   .catch((err) => {
-    console.error('Unexpected error during Platform Admin bootstrap:', err);
+    console.error(
+      'Unexpected error during Platform Admin bootstrap:',
+      err instanceof Error ? err.message : err
+    );
     process.exit(1);
   })
   .finally(async () => {

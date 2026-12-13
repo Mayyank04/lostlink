@@ -21,7 +21,7 @@ LostLink is architected for 100% serverless execution on **Vercel** with zero ma
 
 1. Provision a Supabase PostgreSQL project (recommended region: `ap-south-1` Mumbai for IILM University Greater Noida).
 2. Record:
-   - `DATABASE_URL` = Transaction pooler URI (port `6543`, `?pgbouncer=true&connection_limit=1`).
+   - `DATABASE_URL` = Transaction pooler URI (port `6543`, `?pgbouncer=true&connection_limit=1` — `src/lib/db.ts` also auto-appends `pgbouncer=true` on `:6543` pooler URIs as a safety net against PostgreSQL `42P05` prepared-statement errors).
    - `DIRECT_URL` = Direct PostgreSQL connection URI (port `5432`) for migrations.
 3. Run controlled forward migrations from your workstation or CI release step (never `prisma db push` in production):
    ```bash
@@ -32,11 +32,13 @@ LostLink is architected for 100% serverless execution on **Vercel** with zero ma
    ```
 4. Execute [`prisma/supabase-rls.sql`](./prisma/supabase-rls.sql) in Supabase SQL Editor to enable deny-by-default Row-Level Security across all 33 tables.
 5. Create buckets `lostlink-public` and `lostlink-private` (keep `lostlink-private` strictly Private).
-6. Run safe idempotent initialization and secure Platform Administrator bootstrap:
+6. Run safe idempotent initialization, administrator bootstrap, and the read-only doctor check:
    ```bash
-   INIT_COLLEGES=iilm npm run db:init
-   npm run bootstrap:admin
+   npm run db:repair-iilm
+   npm run admin:bootstrap -- --email your-admin@example.com --create
+   npm run doctor
    ```
+   (See [`ADMIN_SETUP_GUIDE.md`](./ADMIN_SETUP_GUIDE.md) and [`PRODUCTION_RECOVERY_GUIDE.md`](./PRODUCTION_RECOVERY_GUIDE.md) for details.)
 
 ---
 
@@ -86,8 +88,8 @@ Set these in **Vercel -> Settings -> Environment Variables** (use **separate** d
 | `STORAGE_PROVIDER` | Server | `supabase` |
 | `SUPABASE_URL` | Server | `https://<project-ref>.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server | **Server-only — NEVER expose via `NEXT_PUBLIC_`** |
-| `STORAGE_PUBLIC_BUCKET` | Server | `lostlink-public` |
-| `STORAGE_PRIVATE_BUCKET` | Server | `lostlink-private` |
+| `STORAGE_BUCKET_NAME` | Server | `lostlink-public` (alias `STORAGE_PUBLIC_BUCKET` also supported) |
+| `STORAGE_PRIVATE_BUCKET_NAME` | Server | `lostlink-private` (alias `STORAGE_PRIVATE_BUCKET` also supported) |
 | `NEXT_PUBLIC_SUPABASE_URL` | Public | Optional — enables Realtime broadcast messaging |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Public | Optional — safe publishable key (RLS denies direct DB access) |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Public | Cloudflare Turnstile site key |
@@ -100,9 +102,10 @@ Set these in **Vercel -> Settings -> Environment Variables** (use **separate** d
 
 ## 6. Custom Domain (`lostlink.cv` & `www.lostlink.cv`)
 
-1. In **Vercel -> Project Settings -> Domains**, add `lostlink.cv` and `www.lostlink.cv`.
-2. Configure the exact `A` and `CNAME` records displayed by Vercel inside your DNS registrar.
-3. `next.config.js` automatically issues a permanent redirect from `www.lostlink.cv` to canonical `https://lostlink.cv`, and sets HSTS + `upgrade-insecure-requests` whenever `APP_URL` is HTTPS.
+1. In **Vercel -> Project Settings -> Domains**, assign **`lostlink.cv`** as the **Primary** production domain (serving the app directly) and configure **`www.lostlink.cv`** to **Redirect to `https://lostlink.cv`** (`308`).
+2. Configure the exact `A` and `CNAME` records displayed by Vercel inside your DNS registrar without modifying your `mail.lostlink.cv` Resend records.
+3. `next.config.js` intentionally delegates apex/www canonical redirects exclusively to Vercel Domains so application redirects can never collide with Vercel domain settings and trigger an `ERR_TOO_MANY_REDIRECTS` loop. Security headers (including HSTS and `upgrade-insecure-requests` when `APP_URL` is HTTPS) remain enforced in `next.config.js`.
+4. See [`DOMAIN_REPAIR_GUIDE.md`](./DOMAIN_REPAIR_GUIDE.md) for DNS verification commands and Google Search Console indexing steps.
 
 ---
 
@@ -125,8 +128,10 @@ Because LostLink is standard Next.js 15 + Prisma + PostgreSQL with zero Vercel-o
 
 | Symptom | Cause & Fix |
 | --- | --- |
-| `503 Service Unavailable` on login/OTP | Missing `AUTH_SECRET`/`OTP_HMAC_SECRET` or unreachable `DATABASE_URL`. Verify Vercel env vars and Supabase pooler URI. |
-| `PrismaClientInitializationError` | `prisma generate` skipped or wrong `DATABASE_URL` SSL mode. Ensure `npm run build` runs `prisma generate && next build` and URI includes `sslmode=require`. |
-| Session cookie not saved on login | `APP_URL` mismatch or accessing over non-HTTPS. Verify `https://lostlink.cv` and `APP_URL=https://lostlink.cv`. |
-| Upload fails with `500` or `403` | `SUPABASE_SERVICE_ROLE_KEY` missing or storage bucket names (`lostlink-public` / `lostlink-private`) not created. |
-| Email verification fails | `mail.lostlink.cv` not verified in Resend or `EMAIL_FROM` domain does not match verified domain. |
+| `ERR_TOO_MANY_REDIRECTS` on `https://lostlink.cv` | Vercel Domains is redirecting apex to `www` while an older build redirected `www` back to apex. Deploy the latest commit (conflicting `next.config.js` redirect removed) and set `lostlink.cv` as Primary in Vercel Domains (`www.lostlink.cv` -> redirect to `lostlink.cv`). See [`DOMAIN_REPAIR_GUIDE.md`](./DOMAIN_REPAIR_GUIDE.md). |
+| `/register` shows "University configuration not initialized" or "Database unavailable" | Check `GET /api/config/public` and `GET /api/health/ready`, then run `npm run db:migrate:deploy`, `npm run db:repair-iilm`, and `npm run doctor`. See [`PRODUCTION_RECOVERY_GUIDE.md`](./PRODUCTION_RECOVERY_GUIDE.md). |
+| `503 Service Unavailable` on login/OTP | Missing `AUTH_SECRET`/`OTP_HMAC_SECRET`, half-configured Turnstile keys, or unreachable `DATABASE_URL`. Verify Vercel env vars and Supabase pooler URI (`pgbouncer=true`). |
+| `PrismaClientInitializationError` or `42P05 prepared statement` | `prisma generate` skipped, wrong `DATABASE_URL` SSL mode, or missing `pgbouncer=true` on port `6543`. Ensure `npm run build` runs `prisma generate && next build`, `DATABASE_URL` includes `sslmode=require&pgbouncer=true`, and migrations were applied via `DIRECT_URL`. |
+| Session cookie not saved on login | `APP_URL` mismatch or accessing over non-HTTPS. Verify `https://lostlink.cv` and `APP_URL=https://lostlink.cv`. Cookies created on `lostlink-virid.vercel.app` do not transfer to `lostlink.cv` — sign in again on the canonical domain. |
+| Upload fails with `500` or `403` | `SUPABASE_SERVICE_ROLE_KEY` missing or storage bucket names (`STORAGE_BUCKET_NAME` / `STORAGE_PRIVATE_BUCKET_NAME`) not created. |
+| Email verification fails | `mail.lostlink.cv` not verified in Resend or `EMAIL_FROM` domain does not match verified domain. Pending accounts are preserved and can request a fresh code once Resend is ready. |

@@ -99,21 +99,31 @@ Populate `.env.local` using [`.env.example`](./.env.example) as the template (ne
 - `NEXT_PUBLIC_DEMO_MODE=false`
 
 ### 12. Initialize IILM University Record Safely
-Run the non-destructive, idempotent initializer:
+Run the non-destructive, idempotent initializer (automatically loads `.env.local` and reconciles `iilm-university` / `iilm-greater-noida` slug aliases without duplicating records):
 ```bash
-INIT_COLLEGES=iilm npm run db:init
+npm run db:repair-iilm
 ```
-This creates required `PlatformSettings` and the `IILM University, Greater Noida` tenant with configurable location categories — with zero fake students, zero fake reports, and zero default passwords.
+This creates required `PlatformSettings` and the `IILM University, Greater Noida` (`iilm-greater-noida`) tenant with configurable starter location categories (`hasDesk: false` until verified by an authorized campus administrator), zero fake students, zero fake reports, and zero default passwords.
 
-### 13. Bootstrap the First Platform Administrator
-Run the protected CLI script (requires `DATABASE_URL` pointing to your Supabase database):
+> **Institutional Email Domain Approval:** By default, `iilm.edu` is created as `PENDING_VERIFICATION` so arbitrary domains are never auto-approved without university IT confirmation. Once IILM University IT confirms the authorized student domain(s), either approve the domain in `/platform-admin` or run:
+> ```bash
+> APPROVE_IILM_DOMAINS=true npm run db:repair-iilm
+> ```
+
+### 13. Bootstrap the First Platform Administrator & Verify Readiness
+Run the protected interactive CLI (masks password input in raw TTY mode and confirms the sanitized database host before writing):
 ```bash
-ADMIN_NAME="Primary Platform Admin" \
-ADMIN_EMAIL="your-admin-email@domain.com" \
-ADMIN_PASSWORD="Use-A-Strong-Unique-Password-16+Chars!" \
-npm run bootstrap:admin
+npm run admin:bootstrap -- --email your-admin-email@domain.com --create --name "Primary Platform Admin"
 ```
-Immediately sign in after deployment and enable **Two-Factor Authentication (TOTP MFA)** under `/profile`.
+Optionally provision the initial IILM University Administrator via CLI (or invite them from `/platform-admin` once email delivery is active):
+```bash
+npm run admin:college -- --email coordinator@iilm.edu --college iilm-greater-noida --create --name "IILM Campus Coordinator"
+```
+Verify complete configuration readiness with the read-only doctor check:
+```bash
+npm run doctor
+```
+Immediately sign in at `/platform-admin/login` (and `/college-admin/login`) after deployment and enable **Two-Factor Authentication (TOTP MFA)** under `/profile`. See [`ADMIN_SETUP_GUIDE.md`](./ADMIN_SETUP_GUIDE.md) for password recovery and session revocation commands.
 
 ### 14. Push Repository to GitHub
 Verify `git status` shows no `.env` or secret files, then push to your GitHub repository:
@@ -136,7 +146,7 @@ Add all required production environment variables in **Vercel -> Project Setting
 - `DEFAULT_INSTITUTION_SLUG=iilm-greater-noida`
 - `ENABLE_MULTI_UNIVERSITY=false`, `NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY=false`
 - `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `EMAIL_FROM`
-- `STORAGE_PROVIDER=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `STORAGE_PUBLIC_BUCKET=lostlink-public`, `STORAGE_PRIVATE_BUCKET=lostlink-private`
+- `STORAGE_PROVIDER=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `STORAGE_BUCKET_NAME=lostlink-public`, `STORAGE_PRIVATE_BUCKET_NAME=lostlink-private` (legacy aliases `STORAGE_PUBLIC_BUCKET` / `STORAGE_PRIVATE_BUCKET` also work)
 - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (optional, for Realtime broadcast messaging)
 - `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`
 - `AUTH_SANDBOX_MODE=false`, `NEXT_PUBLIC_AUTH_SANDBOX_MODE=false`, `NEXT_PUBLIC_DEMO_MODE=false`
@@ -145,8 +155,9 @@ Add all required production environment variables in **Vercel -> Project Setting
 Click **Deploy** in Vercel. Verify the build finishes with zero TypeScript or Next.js errors.
 
 ### 18. Connect Custom Domain `lostlink.cv`
-1. Open **Vercel -> Project Settings -> Domains** and add `lostlink.cv` (primary) and `www.lostlink.cv` (redirect to `https://lostlink.cv` — also enforced by `next.config.js`).
+1. Open **Vercel -> Project Settings -> Domains** and add **`lostlink.cv`** as the **Primary** domain (no redirect) and **`www.lostlink.cv`** configured to **Redirect to `https://lostlink.cv`** (`308`).
 2. Add the **exact** `A` / `CNAME` records shown in your Vercel dashboard at your domain registrar. Do not invent IP addresses and do not delete your `mail.lostlink.cv` Resend DNS records.
+3. **Important:** Canonical apex/www redirects are controlled exclusively in **Vercel Project Settings -> Domains** (not in `next.config.js`), preventing `ERR_TOO_MANY_REDIRECTS` loops. See [`DOMAIN_REPAIR_GUIDE.md`](./DOMAIN_REPAIR_GUIDE.md) for DNS diagnostics and Google Search Console setup.
 
 ### 19. Verify HTTPS & Health Endpoints
 Once DNS propagates and Vercel issues TLS certificates:

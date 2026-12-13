@@ -4,7 +4,7 @@ import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/ten
 import { getAppBaseUrl } from '@/lib/config/env';
 import { sendAdminInvitationEmail } from '@/lib/email/provider';
 import { logger } from '@/lib/logger';
-import { UserRole, MembershipStatus } from '@prisma/client';
+import { UserRole, UserStatus, MembershipStatus, CollegeStatus } from '@prisma/client';
 import { z } from 'zod';
 import crypto from 'crypto';
 
@@ -13,7 +13,9 @@ export const dynamic = 'force-dynamic';
 
 const inviteSchema = z.object({
   email: z.string().email('Valid institutional email required'),
-  role: z.enum([UserRole.COLLEGE_ADMIN, UserRole.COLLEGE_MODERATOR]).default(UserRole.COLLEGE_ADMIN),
+  role: z
+    .enum([UserRole.COLLEGE_ADMIN, UserRole.COLLEGE_MODERATOR, UserRole.CAMPUS_SECURITY])
+    .default(UserRole.COLLEGE_ADMIN),
 });
 
 export async function POST(
@@ -30,8 +32,22 @@ export async function POST(
     const targetEmail = validated.email.trim().toLowerCase();
 
     const college = await prisma.college.findUnique({ where: { id } });
-    if (!college) {
-      return NextResponse.json({ error: 'College not found' }, { status: 404 });
+    if (!college || college.isArchived || college.status !== CollegeStatus.ACTIVE) {
+      return NextResponse.json(
+        { error: 'Active institution not found for administrator invitation.' },
+        { status: 404 }
+      );
+    }
+
+    const existingPrecheck = await prisma.user.findUnique({
+      where: { email: targetEmail },
+      select: { id: true, status: true },
+    });
+    if (existingPrecheck && existingPrecheck.status !== UserStatus.ACTIVE) {
+      return NextResponse.json(
+        { error: 'Cannot assign administrative privileges to a suspended or inactive account.' },
+        { status: 400 }
+      );
     }
 
     const result = await prisma.$transaction(async (tx) => {
@@ -74,6 +90,10 @@ export async function POST(
             verifiedAt: new Date(),
             verificationMethod: 'PLATFORM_ADMIN_ASSIGNMENT',
           },
+        });
+
+        await tx.session.deleteMany({
+          where: { userId: existingUser.id },
         });
 
         await tx.auditLog.create({

@@ -44,7 +44,7 @@ const envSchema = z.object({
   VERCEL_URL: z.string().optional(),
   VERCEL_ENV: z.enum(['production', 'preview', 'development']).optional(),
   VERCEL_PROJECT_PRODUCTION_URL: z.string().optional(),
-  DEFAULT_INSTITUTION_SLUG: z.string().default('iilm-university'),
+  DEFAULT_INSTITUTION_SLUG: z.string().default('iilm-greater-noida'),
   ENABLE_MULTI_UNIVERSITY: z
     .string()
     .optional()
@@ -183,6 +183,14 @@ export function validateProductionEnv(rawEnv: NodeJS.ProcessEnv = process.env): 
     warnings.push('NEXT_PUBLIC_DEMO_MODE is set in production env and is forcibly ignored at runtime.');
   }
 
+  const hasTurnstileSite = Boolean(rawEnv.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim());
+  const hasTurnstileSecret = Boolean(rawEnv.TURNSTILE_SECRET_KEY?.trim());
+  if (hasTurnstileSite !== hasTurnstileSecret) {
+    errors.push(
+      'Cloudflare Turnstile is misconfigured: both NEXT_PUBLIC_TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY must be set together (or both omitted).'
+    );
+  }
+
   if (!rawEnv.APP_URL && !rawEnv.VERCEL_PROJECT_PRODUCTION_URL && !rawEnv.VERCEL_URL) {
     warnings.push('APP_URL is not configured; email links will attempt to derive the origin from incoming requests.');
   }
@@ -273,11 +281,10 @@ export function getAppBaseUrl(req?: Request): string {
     }
   }
 
-  if (req) {
+  if (req && process.env.NODE_ENV !== 'production') {
     const forwardedHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
     const host = forwardedHost || req.headers.get('host')?.trim();
-    const proto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() ||
-      (process.env.NODE_ENV === 'production' ? 'https' : 'http');
+    const proto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'http';
 
     if (host && /^[a-zA-Z0-9.-]+(:\d+)?$/.test(host)) {
       return `${proto}://${host}`;
@@ -285,6 +292,13 @@ export function getAppBaseUrl(req?: Request): string {
   }
 
   if (process.env.NODE_ENV === 'production') {
+    // Only trust an incoming host header if it matches an explicitly allowed production host
+    if (req) {
+      const host = (req.headers.get('host') || '').trim().toLowerCase();
+      if (host === 'lostlink.cv' || host === 'www.lostlink.cv' || /^[a-z0-9-]+\.vercel\.app$/.test(host)) {
+        return `https://${host}`;
+      }
+    }
     throw new Error('APP_URL must be configured in production to generate secure application links.');
   }
 

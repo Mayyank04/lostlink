@@ -18,8 +18,8 @@ import {
 
 const EMPTY_COLLEGE: College = {
   id: '',
-  name: 'Select Institution',
-  shortName: 'Campus',
+  name: '',
+  shortName: '',
   slug: '',
   domain: '',
   city: '',
@@ -34,6 +34,7 @@ interface AuthContextType {
   activeCollege: College;
   activeCampus: Campus | null;
   allColleges: College[];
+  institutionStatus: 'loading' | 'ready' | 'unavailable';
   isDemoMode: boolean;
   isLoadingSession: boolean;
   serverAuthenticated: boolean;
@@ -70,9 +71,22 @@ interface AuthContextType {
     password: string;
     collegeId?: string;
     studentId?: string;
+    registrationMode?: 'university_email' | 'manual_review';
     manualVerification?: boolean;
+    acceptedTerms?: boolean;
     turnstileToken?: string;
-  }) => Promise<{ success: boolean; error?: string; user?: any; membershipStatus?: string }>;
+  }) => Promise<{
+    success: boolean;
+    error?: string;
+    code?: string;
+    suggestedMode?: 'university_email' | 'manual_review';
+    user?: any;
+    membershipStatus?: string;
+    redirectTo?: string;
+    emailDispatched?: boolean;
+    emailError?: string;
+    recovered?: boolean;
+  }>;
   logout: (options?: { redirectTo?: string | null }) => Promise<void>;
   resetDemoData: () => void;
   refreshUser: () => Promise<boolean>;
@@ -97,6 +111,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [serverAuthenticated, setServerAuthenticated] = useState(false);
   const [isLoadingSession, setIsLoadingSession] = useState(true);
+  const [institutionStatus, setInstitutionStatus] = useState<'loading' | 'ready' | 'unavailable'>(
+    IS_DEMO_ALLOWED ? 'ready' : 'loading'
+  );
 
   const checkServerSession = useCallback(async (knownColleges?: College[]): Promise<boolean> => {
     try {
@@ -216,10 +233,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const bootstrap = async () => {
       let loadedColleges: College[] = [];
+      let publicDefaultCollege: College | null = null;
+
       try {
-        const res = await fetch('/api/colleges', { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
+        const [colRes, cfgRes] = await Promise.all([
+          fetch('/api/colleges', { cache: 'no-store' }).catch(() => null),
+          fetch('/api/config/public', { cache: 'no-store' }).catch(() => null),
+        ]);
+
+        if (colRes && colRes.ok) {
+          const data = await colRes.json().catch(() => null);
           if (Array.isArray(data?.colleges) && data.colleges.length > 0) {
             loadedColleges = data.colleges;
             if (active) {
@@ -227,17 +250,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
           }
         }
+
+        if (cfgRes && cfgRes.ok) {
+          const cfg = await cfgRes.json().catch(() => null);
+          if (cfg?.defaultInstitution?.id) {
+            const matchedFromList = loadedColleges.find((c) => c.id === cfg.defaultInstitution.id);
+            publicDefaultCollege = matchedFromList || {
+              id: cfg.defaultInstitution.id,
+              name: cfg.defaultInstitution.name,
+              shortName: cfg.defaultInstitution.shortName || cfg.defaultInstitution.name,
+              slug: cfg.defaultInstitution.slug,
+              domain: cfg.defaultInstitution.emailDomains?.[0] || '',
+              city: cfg.defaultInstitution.city || '',
+              state: cfg.defaultInstitution.state || '',
+              country: cfg.defaultInstitution.country || '',
+              campuses: [],
+            };
+          }
+        }
       } catch {
-        // Ignore transient directory error
+        // Handled explicitly via institutionStatus below
       }
 
       const hasServerSession = await checkServerSession(loadedColleges);
       if (!active) return;
 
       if (!hasServerSession) {
-        if (loadedColleges.length > 0) {
-          setActiveCollege(loadedColleges[0]);
-          setActiveCampus(loadedColleges[0].campuses?.[0] || null);
+        const preferredCollege =
+          publicDefaultCollege ||
+          (process.env.NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY === 'true'
+            ? loadedColleges[0] || null
+            : null);
+
+        if (preferredCollege) {
+          setActiveCollege(preferredCollege);
+          setActiveCampus(preferredCollege.campuses?.[0] || null);
+          setInstitutionStatus('ready');
+        } else if (!IS_DEMO_ALLOWED) {
+          setActiveCollege(EMPTY_COLLEGE);
+          setActiveCampus(null);
+          setInstitutionStatus('unavailable');
         }
         if (IS_DEMO_ALLOWED) {
           const uId = getActiveUserId();
@@ -252,6 +304,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setIsDemoMode(false);
           setServerAuthenticated(false);
         }
+      } else {
+        setInstitutionStatus('ready');
       }
 
       setIsLoadingSession(false);
@@ -403,7 +457,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     password: string;
     collegeId?: string;
     studentId?: string;
+    registrationMode?: 'university_email' | 'manual_review';
     manualVerification?: boolean;
+    acceptedTerms?: boolean;
     turnstileToken?: string;
   }) => {
     try {
@@ -413,9 +469,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         body: JSON.stringify(data),
       });
 
-      const resData = await res.json();
+      const resData = await res.json().catch(() => ({}));
       if (!res.ok) {
-        return { success: false, error: resData.error || 'Registration failed' };
+        return {
+          success: false,
+          error: resData.error || 'Registration failed',
+          code: resData.code,
+          suggestedMode: resData.suggestedMode,
+        };
       }
 
       await checkServerSession(collegesList);
@@ -423,6 +484,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         success: true,
         user: resData.user,
         membershipStatus: resData.membershipStatus,
+        redirectTo: resData.redirectTo,
+        emailDispatched: resData.emailDispatched,
+        emailError: resData.emailError,
+        recovered: resData.recovered,
       };
     } catch {
       return { success: false, error: 'Network error connecting to authentication service' };
@@ -464,6 +529,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         activeCollege,
         activeCampus,
         allColleges: collegesList,
+        institutionStatus,
         isDemoMode,
         isLoadingSession,
         serverAuthenticated,

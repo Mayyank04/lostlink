@@ -152,11 +152,9 @@ export const Navbar: React.FC = () => {
             </>
           )}
 
-          {!multiUniversityEnabled && (
+          {!multiUniversityEnabled && activeCollege?.id && activeCollege.name && (
             <span className="hidden xl:inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
-              {activeCollege?.shortName ||
-                activeCollege?.name?.split(',')[0] ||
-                'IILM University'}
+              {activeCollege.shortName || activeCollege.name.split(',')[0]}
             </span>
           )}
         </div>
