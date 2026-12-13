@@ -8,6 +8,7 @@ import { useToast } from '@/context/ToastContext';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
+import { TurnstileWidget } from '@/components/security/TurnstileWidget';
 import {
   CheckCircle2,
   AlertCircle,
@@ -33,16 +34,31 @@ function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const preselectedSlug = searchParams.get('college') || '';
+  const isManualQuery = searchParams.get('manual') === 'true';
+  const queryNotice = searchParams.get('notice') || '';
   const { register, allColleges } = useAuth();
   const { success, error } = useToast();
 
-  const [mode, setMode] = useState<'institutional_email' | 'manual_review'>('institutional_email');
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [multiUniversityEnabled, setMultiUniversityEnabled] = useState(
+    process.env.NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY === 'true'
+  );
+  const [defaultInstitution, setDefaultInstitution] = useState<{
+    id: string;
+    name: string;
+    shortName: string | null;
+    slug: string;
+  } | null>(null);
+
+  const [mode, setMode] = useState<'institutional_email' | 'manual_review'>(
+    isManualQuery ? 'manual_review' : 'institutional_email'
+  );
+  const [name, setName] = useState(searchParams.get('name') || '');
+  const [email, setEmail] = useState(searchParams.get('email') || '');
   const [studentId, setStudentId] = useState('');
   const [selectedCollegeId, setSelectedCollegeId] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -52,8 +68,36 @@ function RegisterForm() {
   const [detectionError, setDetectionError] = useState<string | null>(null);
   const [isDetecting, setIsDetecting] = useState(false);
 
-  // Preselect college from query parameter if present
+  // Load university-first public configuration
   useEffect(() => {
+    fetch('/api/config/public')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data) return;
+        if (typeof data.multiUniversityEnabled === 'boolean') {
+          setMultiUniversityEnabled(data.multiUniversityEnabled);
+        }
+        if (data.defaultInstitution?.id) {
+          setDefaultInstitution(data.defaultInstitution);
+          if (!data.multiUniversityEnabled) {
+            setSelectedCollegeId(data.defaultInstitution.id);
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Preselect college from query parameter or active university-first institution
+  useEffect(() => {
+    if (!multiUniversityEnabled) {
+      if (defaultInstitution?.id && selectedCollegeId !== defaultInstitution.id) {
+        setSelectedCollegeId(defaultInstitution.id);
+      } else if (!selectedCollegeId && allColleges.length > 0) {
+        setSelectedCollegeId(allColleges[0].id);
+      }
+      return;
+    }
+
     if (preselectedSlug && allColleges.length > 0 && !selectedCollegeId) {
       const match = allColleges.find(
         (c) => c.slug === preselectedSlug || c.id === preselectedSlug
@@ -62,7 +106,7 @@ function RegisterForm() {
         setSelectedCollegeId(match.id);
       }
     }
-  }, [preselectedSlug, allColleges, selectedCollegeId]);
+  }, [preselectedSlug, allColleges, selectedCollegeId, multiUniversityEnabled, defaultInstitution]);
 
   useEffect(() => {
     if (mode !== 'institutional_email') {
@@ -124,12 +168,14 @@ function RegisterForm() {
       return;
     }
     if (mode === 'manual_review') {
-      if (!selectedCollegeId) {
-        error('Select Your College', 'Choose the participating institution you attend.');
+      const resolvedManualCollegeId =
+        selectedCollegeId || defaultInstitution?.id || allColleges[0]?.id || '';
+      if (!resolvedManualCollegeId) {
+        error('Select Your University', 'Choose the institution you attend.');
         return;
       }
       if (!studentId.trim()) {
-        error('Student ID Required', 'Enter your college Student ID / Enrollment Number for administrator verification.');
+        error('Student ID Required', 'Enter your Student ID / Enrollment Number for administrator verification.');
         return;
       }
     }
@@ -145,7 +191,9 @@ function RegisterForm() {
     setIsLoading(true);
     try {
       const targetCollegeId =
-        mode === 'institutional_email' ? detectedCollege!.id : selectedCollegeId;
+        mode === 'institutional_email'
+          ? detectedCollege!.id
+          : selectedCollegeId || defaultInstitution?.id || allColleges[0]?.id || '';
 
       const res = await register({
         name: name.trim(),
@@ -154,6 +202,7 @@ function RegisterForm() {
         studentId: studentId.trim() || undefined,
         collegeId: targetCollegeId,
         manualVerification: mode === 'manual_review',
+        turnstileToken: turnstileToken || undefined,
       });
 
       if (res.success) {
@@ -223,6 +272,31 @@ function RegisterForm() {
         <li>3. Profile Setup</li>
       </ol>
 
+      {/* OAuth notice for personal Google accounts */}
+      {queryNotice === 'institutional_verification_required' && (
+        <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
+          <span>
+            Personal Google accounts cannot automatically verify university membership. Enter your Student ID below to request administrator-reviewed access for {defaultInstitution?.name || 'IILM University, Greater Noida'}.
+          </span>
+        </div>
+      )}
+
+      {/* University-first active campus scope banner */}
+      {!multiUniversityEnabled && (
+        <div className="p-3 rounded-xl bg-brandTeal-50/70 dark:bg-brandTeal-950/30 border border-brandTeal-200 dark:border-brandTeal-900 text-xs flex items-center gap-2.5">
+          <Building2 className="w-4 h-4 text-brandTeal-700 dark:text-brandTeal-400 shrink-0" />
+          <div className="min-w-0">
+            <p className="font-semibold text-slate-900 dark:text-white truncate">
+              {defaultInstitution?.name || 'IILM University, Greater Noida'}
+            </p>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
+              Verified student membership is scoped directly to this university.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Verification Mode Switcher */}
       <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs">
         <button
@@ -262,23 +336,25 @@ function RegisterForm() {
 
         {mode === 'manual_review' && (
           <div className="space-y-3">
-            <Select
-              label="Participating Institution *"
-              value={selectedCollegeId}
-              onChange={(e) => setSelectedCollegeId(e.target.value)}
-              required
-            >
-              <option value="">Select your college or university...</option>
-              {allColleges.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} {c.city ? `(${c.city})` : ''}
-                </option>
-              ))}
-            </Select>
+            {multiUniversityEnabled ? (
+              <Select
+                label="Participating Institution *"
+                value={selectedCollegeId}
+                onChange={(e) => setSelectedCollegeId(e.target.value)}
+                required
+              >
+                <option value="">Select your college or university...</option>
+                {allColleges.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} {c.city ? `(${c.city})` : ''}
+                  </option>
+                ))}
+              </Select>
+            ) : null}
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 flex items-start gap-2">
               <Building2 className="w-4 h-4 text-brandTeal-600 shrink-0 mt-0.5" />
               <span>
-                For campuses that do not issue student email addresses, your Student ID is reviewed by your institution&apos;s LostLink administrator before access is enabled.
+                If you do not have a university-issued email address yet, submit your Student ID / Enrollment Number. A {defaultInstitution?.shortName || 'campus'} administrator will review and activate your membership.
               </span>
             </div>
           </div>
@@ -416,13 +492,17 @@ function RegisterForm() {
           </div>
         </div>
 
+        <TurnstileWidget onVerify={setTurnstileToken} />
+
         <Button
           type="submit"
           variant="primary"
           className="w-full flex items-center justify-center gap-2 py-2.5 font-semibold text-xs mt-2"
           disabled={
             isLoading ||
-            (mode === 'institutional_email' ? !detectedCollege : !selectedCollegeId || !studentId.trim())
+            (mode === 'institutional_email'
+              ? !detectedCollege
+              : !(selectedCollegeId || defaultInstitution?.id || allColleges[0]?.id) || !studentId.trim())
           }
           isLoading={isLoading}
         >
@@ -445,12 +525,16 @@ function RegisterForm() {
         </p>
 
         <div className="pt-1 flex items-center justify-center gap-4 text-xs text-slate-500">
-          <Link href="/colleges" className="hover:text-slate-800 dark:hover:text-slate-200 underline">
-            College Directory
-          </Link>
-          <span aria-hidden="true">·</span>
+          {multiUniversityEnabled && (
+            <>
+              <Link href="/colleges" className="hover:text-slate-800 dark:hover:text-slate-200 underline">
+                College Directory
+              </Link>
+              <span aria-hidden="true">·</span>
+            </>
+          )}
           <Link href="/college-admin/login" className="hover:text-slate-800 dark:hover:text-slate-200 underline">
-            College Admin Portal
+            University Admin Portal
           </Link>
         </div>
       </div>

@@ -44,8 +44,15 @@ interface AuthContextType {
   loginAs: (email: string) => boolean;
   login: (
     email: string,
-    password: string
-  ) => Promise<{ success: boolean; error?: string; user?: any; redirectTo?: string }>;
+    password: string,
+    options?: { totpCode?: string; turnstileToken?: string }
+  ) => Promise<{
+    success: boolean;
+    error?: string;
+    mfaRequired?: boolean;
+    user?: any;
+    redirectTo?: string;
+  }>;
   loginWithOtp: (
     email: string,
     otp: string
@@ -64,6 +71,7 @@ interface AuthContextType {
     collegeId?: string;
     studentId?: string;
     manualVerification?: boolean;
+    turnstileToken?: string;
   }) => Promise<{ success: boolean; error?: string; user?: any; membershipStatus?: string }>;
   logout: (options?: { redirectTo?: string | null }) => Promise<void>;
   resetDemoData: () => void;
@@ -139,7 +147,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               ? 'college_admin'
               : u.role === 'COLLEGE_MODERATOR'
               ? 'college_moderator'
+              : u.role === 'CAMPUS_SECURITY'
+              ? 'campus_security'
               : 'student') as UserRole,
+            mfaEnabled: Boolean(u.mfaEnabled),
             collegeId: foundCollege.id,
             campusId: foundCollege.campuses[0]?.id,
             studentIdNumber:
@@ -313,17 +324,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return false;
   };
 
-  const login = async (email: string, password: string) => {
+  const login = async (
+    email: string,
+    password: string,
+    options?: { totpCode?: string; turnstileToken?: string }
+  ) => {
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password,
+          ...(options?.totpCode ? { totpCode: options.totpCode.trim() } : {}),
+          ...(options?.turnstileToken ? { turnstileToken: options.turnstileToken } : {}),
+        }),
       });
 
       const data = await res.json();
-      if (!res.ok) {
-        return { success: false, error: data.error || 'Sign-in failed' };
+      if (!res.ok || data.mfaRequired) {
+        return {
+          success: false,
+          mfaRequired: Boolean(data.mfaRequired),
+          error: data.error || data.message || 'Sign-in failed',
+        };
       }
 
       await checkServerSession(collegesList);
@@ -380,6 +404,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     collegeId?: string;
     studentId?: string;
     manualVerification?: boolean;
+    turnstileToken?: string;
   }) => {
     try {
       const res = await fetch('/api/auth/register', {
@@ -409,6 +434,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await fetch('/api/auth/logout', { method: 'POST' });
     } catch {
       // Proceed with local cleanup even if network fails
+    }
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+      try {
+        navigator.serviceWorker.controller?.postMessage({ type: 'CLEAR_USER_CACHE' });
+      } catch {
+        // Ignore service worker postMessage errors
+      }
     }
     clearActiveUserAndCollege();
     setCurrentUser(null);

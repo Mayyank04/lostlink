@@ -4,6 +4,8 @@ import { generateSlug } from '@/lib/utils/slug';
 import { isPublicEmailProvider } from '@/lib/college/resolve-college';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { validateSafeUrl } from '@/lib/security/ssrf';
+import { isMultiUniversityEnabled } from '@/lib/config/institution';
+import { verifyTurnstileToken } from '@/lib/security/turnstile';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
@@ -28,6 +30,17 @@ const requestCollegeSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isMultiUniversityEnabled()) {
+      return NextResponse.json(
+        {
+          error:
+            'Public multi-university onboarding is paused during the initial IILM University launch. Contact support@lostlink.cv for institutional inquiries.',
+          code: 'MULTI_UNIVERSITY_DISABLED',
+        },
+        { status: 403 }
+      );
+    }
+
     const ip = getClientIp(req);
     const rate = await checkDistributedRateLimit(`college-request:${ip}`, 5, 15 * 60 * 1000);
     if (!rate.allowed) {
@@ -42,6 +55,14 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => null);
+    const turnstile = await verifyTurnstileToken(body?.turnstileToken, ip);
+    if (!turnstile.verified) {
+      return NextResponse.json(
+        { error: turnstile.error || 'Human verification check failed.' },
+        { status: 400 }
+      );
+    }
+
     const parsed = requestCollegeSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(

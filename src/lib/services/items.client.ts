@@ -39,8 +39,10 @@ export function mapDbItemToReport(item: any): ItemReport {
       : '',
     timeOccurred: item.timeIncident || undefined,
     images: rawImages,
+    custodyStatus: item.custodyStatus || undefined,
     finderDepositedWithOffice: Boolean(item.depositedWithOffice),
     officeLocationNotes: item.officeLocationNotes || undefined,
+    finderQuestions: Array.isArray(item.finderQuestions) ? item.finderQuestions : undefined,
     privateEvidence:
       Array.isArray(item.privateEvidence) && item.privateEvidence.length > 0
         ? {
@@ -69,7 +71,11 @@ export function mapDbItemToReport(item: any): ItemReport {
  * Report Service: Connects to PostgreSQL backend /api/items
  */
 export const ReportService = {
-  async getReports(options: ReportFilterOptions = {}): Promise<ItemReport[]> {
+  async getReportsPage(options: ReportFilterOptions = {}): Promise<{
+    items: ItemReport[];
+    nextCursor: string | null;
+    total: number;
+  }> {
     try {
       const params = new URLSearchParams();
       if (options.type && options.type !== 'all') params.append('type', options.type.toUpperCase());
@@ -78,7 +84,9 @@ export const ReportService = {
       if (options.category && options.category !== 'all') params.append('category', options.category);
       if (options.status && options.status !== 'all') {
         const mappedStatus =
-          options.status === 'pending_claim'
+          options.status === 'recently_resolved'
+            ? 'RECENTLY_RESOLVED'
+            : options.status === 'pending_claim'
             ? 'CLAIM_PENDING'
             : options.status === 'active'
             ? 'OPEN'
@@ -88,22 +96,20 @@ export const ReportService = {
       if (options.searchQuery && options.searchQuery.trim().length > 0) {
         params.append('search', options.searchQuery.trim());
       }
+      if (options.color && options.color.trim().length > 0) {
+        params.append('color', options.color.trim());
+      }
+      if (options.dateFrom) params.append('dateFrom', options.dateFrom);
+      if (options.dateTo) params.append('dateTo', options.dateTo);
+      if (options.sortBy === 'relevance') params.append('sort', 'relevance');
+      if (options.cursor) params.append('cursor', options.cursor);
+      if (options.limit) params.append('limit', String(options.limit));
 
       const res = await fetch(`/api/items?${params.toString()}`, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.items)) {
           let mapped: ItemReport[] = data.items.map(mapDbItemToReport);
-          if (options.color) {
-            const c = options.color.toLowerCase();
-            mapped = mapped.filter((item) => item.color.toLowerCase().includes(c));
-          }
-          if (options.dateFrom) {
-            mapped = mapped.filter((item) => item.dateOccurred >= options.dateFrom!);
-          }
-          if (options.dateTo) {
-            mapped = mapped.filter((item) => item.dateOccurred <= options.dateTo!);
-          }
           if (options.depositedAtOfficeOnly) {
             mapped = mapped.filter((item) => item.finderDepositedWithOffice);
           }
@@ -112,18 +118,26 @@ export const ReportService = {
           } else if (options.sortBy === 'date_occurred') {
             mapped.sort((a, b) => b.dateOccurred.localeCompare(a.dateOccurred));
           }
-          return mapped;
+          return {
+            items: mapped,
+            nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null,
+            total: typeof data.total === 'number' ? data.total : mapped.length,
+          };
         }
       }
     } catch (e) {
       if (!IS_DEMO_ALLOWED) {
         console.warn('Unable to load items from API:', e);
-        return [];
+        return { items: [], nextCursor: null, total: 0 };
       }
     }
+    return { items: [], nextCursor: null, total: 0 };
+  },
 
-    if (!IS_DEMO_ALLOWED) {
-      return [];
+  async getReports(options: ReportFilterOptions = {}): Promise<ItemReport[]> {
+    const page = await this.getReportsPage(options);
+    if (page.items.length > 0 || !IS_DEMO_ALLOWED) {
+      return page.items;
     }
 
     const all = getStoredReports();
@@ -218,6 +232,9 @@ export const ReportService = {
           locationSpecifics: report.locationRoomOrSpecifics || null,
           isPublic: true,
           depositedWithOffice: report.finderDepositedWithOffice || false,
+          custodyStatus: report.custodyStatus || undefined,
+          finderQuestions: report.finderQuestions || undefined,
+          idempotencyKey: report.idempotencyKey || undefined,
           officeLocationNotes: report.officeLocationNotes || null,
           images: report.images
             .filter((url) => url && !url.startsWith('blob:'))

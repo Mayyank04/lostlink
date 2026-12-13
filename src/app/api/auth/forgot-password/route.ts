@@ -5,6 +5,7 @@ import { prisma } from '@/lib/db';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { getAppBaseUrl } from '@/lib/config/env';
 import { sendPasswordResetEmail, EmailDeliveryError } from '@/lib/email/provider';
+import { verifyTurnstileToken } from '@/lib/security/turnstile';
 import { logger } from '@/lib/logger';
 import { UserStatus } from '@prisma/client';
 
@@ -13,6 +14,7 @@ export const dynamic = 'force-dynamic';
 
 const forgotSchema = z.object({
   email: z.string().trim().email('Valid email required').toLowerCase(),
+  turnstileToken: z.string().optional(),
 });
 
 export async function POST(req: Request) {
@@ -36,7 +38,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Valid email required' }, { status: 400 });
     }
 
-    const { email } = result.data;
+    const { email, turnstileToken } = result.data;
+
+    const turnstile = await verifyTurnstileToken(turnstileToken, ip);
+    if (!turnstile.verified) {
+      return NextResponse.json(
+        { error: turnstile.error || 'Human verification check failed.' },
+        { status: 400 }
+      );
+    }
 
     // Per-email limit prevents distributed token-invalidation / email-bombing DoS
     const emailRate = await checkDistributedRateLimit(`forgot:email:${email}`, 3, 15 * 60 * 1000);

@@ -46,7 +46,11 @@ function getAuthenticatedRedirectUrl(
   if (role === 'PLATFORM_ADMIN') {
     return new URL('/platform-admin', req.url);
   }
-  if (role === 'COLLEGE_ADMIN' || role === 'COLLEGE_MODERATOR') {
+  if (
+    role === 'COLLEGE_ADMIN' ||
+    role === 'COLLEGE_MODERATOR' ||
+    role === 'CAMPUS_SECURITY'
+  ) {
     return new URL('/college-admin', req.url);
   }
   if (user.isOnboarded === false) {
@@ -58,13 +62,17 @@ function getAuthenticatedRedirectUrl(
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
-  // 1. Skip static assets and Next.js internals
+  // 1. Skip static assets, PWA assets, and Next.js internals
   if (
     pathname.startsWith('/_next') ||
     pathname.startsWith('/static') ||
+    pathname.startsWith('/icons/') ||
     pathname === '/favicon.ico' ||
     pathname === '/robots.txt' ||
-    pathname === '/sitemap.xml'
+    pathname === '/sitemap.xml' ||
+    pathname === '/manifest.webmanifest' ||
+    pathname === '/sw.js' ||
+    pathname === '/offline'
   ) {
     return NextResponse.next();
   }
@@ -159,6 +167,7 @@ export async function middleware(req: NextRequest) {
       !isAdminLoginPath &&
       role !== 'COLLEGE_ADMIN' &&
       role !== 'COLLEGE_MODERATOR' &&
+      role !== 'CAMPUS_SECURITY' &&
       role !== 'PLATFORM_ADMIN'
     ) {
       return NextResponse.redirect(getAuthenticatedRedirectUrl(req, sessionUser));

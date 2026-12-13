@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
 import { checkDistributedRateLimit } from '@/lib/auth/rateLimit';
+import { broadcastConversationPing } from '@/lib/realtime/supabaseRealtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -197,7 +198,7 @@ export async function POST(
               userId: p.userId,
               type: 'new_message',
               title: `New Message from ${user.name}`,
-              message: content.length > 80 ? `${content.slice(0, 77)}...` : content,
+              message: 'You have a new message in your LostLink item recovery conversation.',
               resourceId: id,
               linkUrl: `/messages?conversationId=${id}`,
             },
@@ -207,6 +208,9 @@ export async function POST(
 
       return msg;
     });
+
+    // Metadata-only Supabase Realtime ping (never broadcasts private message text)
+    await broadcastConversationPing(id);
 
     return NextResponse.json(
       {

@@ -2,14 +2,27 @@ export type ReportType = 'lost' | 'found';
 
 export type ItemCategory =
   | 'electronics'
-  | 'id_cards'
-  | 'keys'
+  | 'earphones'
+  | 'chargers'
   | 'bags'
-  | 'clothing'
   | 'books'
-  | 'accessories'
+  | 'stationery'
   | 'water_bottles'
+  | 'clothing'
+  | 'keys'
+  | 'wallets'
+  | 'student_id'
+  | 'id_cards'
+  | 'documents'
+  | 'accessories'
+  | 'sports'
   | 'other';
+
+export type CustodyStatusType =
+  | 'WITH_FINDER'
+  | 'DEPOSITED_SECURITY_DESK'
+  | 'DEPOSITED_LOST_FOUND_OFFICE'
+  | 'RETURNED_TO_OWNER';
 
 export type ItemStatus =
   | 'active'
@@ -43,8 +56,11 @@ export interface ItemReport {
   images: string[];
 
   // Safe Public & Office Flags
+  custodyStatus?: CustodyStatusType;
   finderDepositedWithOffice?: boolean;
   officeLocationNotes?: string;
+  finderQuestions?: string[];
+  idempotencyKey?: string;
 
   // Private verification data (NEVER shown publicly; used only during claim verification)
   privateEvidence?: {
@@ -80,10 +96,12 @@ export interface ReportFilterOptions {
   campusId?: string;
   category?: 'all' | ItemCategory;
   color?: string;
-  status?: 'all' | ItemStatus;
+  status?: 'all' | 'recently_resolved' | ItemStatus;
   dateFrom?: string;
   dateTo?: string;
   depositedAtOfficeOnly?: boolean;
-  sortBy?: 'newest' | 'oldest' | 'date_occurred';
+  sortBy?: 'newest' | 'oldest' | 'date_occurred' | 'relevance';
+  cursor?: string;
+  limit?: number;
 }
 

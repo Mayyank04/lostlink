@@ -5,6 +5,9 @@ import { verifyPassword } from '@/lib/auth/password';
 import { createSession, getSessionCookieOptions, SESSION_COOKIE_NAME } from '@/lib/auth/session';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { POST as postOtpLogin } from '@/app/api/auth/login-otp/route';
+import { verifyTurnstileToken } from '@/lib/security/turnstile';
+import { verifyTotp, verifyRecoveryCode } from '@/lib/auth/mfa';
+import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
 import { CollegeStatus, MembershipStatus, UserRole, UserStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
@@ -15,6 +18,8 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Password is required').max(128, 'Password too long').optional(),
   otp: z.string().optional(),
   otpCode: z.string().optional(),
+  totpCode: z.string().trim().max(32).optional(),
+  turnstileToken: z.string().optional(),
   collegeId: z.string().optional(),
 });
 
@@ -80,7 +85,18 @@ export async function POST(req: Request) {
       );
     }
 
-    const { email, password } = result.data;
+    const { email, password, totpCode, turnstileToken } = result.data;
+
+    // Optional server-side Cloudflare Turnstile check (strict when TURNSTILE_SECRET_KEY is configured)
+    if (!totpCode) {
+      const turnstile = await verifyTurnstileToken(turnstileToken, ip);
+      if (!turnstile.verified) {
+        return NextResponse.json(
+          { error: turnstile.error || 'Human verification check failed.' },
+          { status: 400 }
+        );
+      }
+    }
 
     // Per-account distributed rate limit
     const accountRate = await checkDistributedRateLimit(`login:email:${email}`, 10, 5 * 60 * 1000);
@@ -144,13 +160,57 @@ export async function POST(req: Request) {
     );
 
     if (
-      (user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR) &&
+      (user.role === UserRole.COLLEGE_ADMIN ||
+        user.role === UserRole.COLLEGE_MODERATOR ||
+        user.role === UserRole.CAMPUS_SECURITY) &&
       !activeVerifiedMembership
     ) {
       return NextResponse.json(
-        { error: 'Your institutional administration membership is currently inactive or suspended.' },
+        { error: 'Your institutional staff membership is currently inactive or suspended.' },
         { status: 403 }
       );
+    }
+
+    // Enforce TOTP MFA whenever enabled on the account (especially administrators & moderators)
+    if (user.mfaEnabled && user.mfaSecret) {
+      if (!totpCode) {
+        return NextResponse.json(
+          {
+            mfaRequired: true,
+            message: 'Enter your 6-digit authenticator code or a single-use recovery code to finish signing in.',
+          },
+          { status: 200 }
+        );
+      }
+
+      const decrypted = decryptEvidence(user.mfaSecret) as { secret?: string };
+      const totpValid = Boolean(
+        decrypted?.secret && verifyTotp(totpCode, decrypted.secret).valid
+      );
+      let recoveryMatchedIndex = -1;
+
+      if (!totpValid && user.mfaRecoveryCodes.length > 0) {
+        const recCheck = verifyRecoveryCode(totpCode, user.mfaRecoveryCodes);
+        if (recCheck.valid && typeof recCheck.matchedIndex === 'number') {
+          recoveryMatchedIndex = recCheck.matchedIndex;
+        }
+      }
+
+      if (!totpValid && recoveryMatchedIndex === -1) {
+        return NextResponse.json(
+          { error: 'Invalid authenticator code or recovery code.', mfaRequired: true },
+          { status: 401 }
+        );
+      }
+
+      // Consume used single-use recovery code atomically
+      if (recoveryMatchedIndex >= 0) {
+        const remaining = user.mfaRecoveryCodes.filter((_, idx) => idx !== recoveryMatchedIndex);
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { mfaRecoveryCodes: remaining },
+        });
+      }
     }
 
     const { token, expiresAt } = await createSession(user.id, req);
@@ -180,7 +240,11 @@ export async function POST(req: Request) {
     let redirectTo = '/dashboard';
     if (user.role === UserRole.PLATFORM_ADMIN) {
       redirectTo = '/platform-admin';
-    } else if (user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR) {
+    } else if (
+      user.role === UserRole.COLLEGE_ADMIN ||
+      user.role === UserRole.COLLEGE_MODERATOR ||
+      user.role === UserRole.CAMPUS_SECURITY
+    ) {
       redirectTo = '/college-admin';
     } else {
       if (!user.emailVerified || !activeVerifiedMembership) {

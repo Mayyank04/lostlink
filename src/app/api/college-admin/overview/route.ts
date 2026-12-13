@@ -6,6 +6,7 @@ import {
   errorResponse,
   AuthError,
 } from '@/lib/auth/tenant';
+import { getFreeTierQuotas } from '@/lib/config/institution';
 import { ItemReportType, ItemStatus, ClaimStatus, MembershipStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
@@ -46,6 +47,10 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'College not found' }, { status: 404 });
     }
 
+    const now = new Date();
+    const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+
     const [
       totalStudents,
       verifiedStudents,
@@ -56,7 +61,11 @@ export async function GET(req: NextRequest) {
       pendingClaims,
       underReviewClaims,
       approvedClaims,
+      disputedClaims,
       reportedMessagesCount,
+      storageAgg,
+      emailsLast24h,
+      emailsLast30d,
       recentItems,
       recentClaims,
     ] = await Promise.all([
@@ -75,11 +84,25 @@ export async function GET(req: NextRequest) {
       prisma.claim.count({
         where: { status: ClaimStatus.APPROVED, item: { collegeId } },
       }),
+      prisma.claim.count({
+        where: { status: ClaimStatus.DISPUTED, item: { collegeId } },
+      }),
       prisma.messageReport.count({
         where: {
           status: 'OPEN',
           message: { conversation: { collegeId } },
         },
+      }),
+      prisma.storedFile.aggregate({
+        where: { collegeId, status: { not: 'DELETED' } },
+        _count: { _all: true },
+        _sum: { fileSize: true },
+      }),
+      prisma.verificationToken.count({
+        where: { collegeId, createdAt: { gte: dayAgo } },
+      }),
+      prisma.verificationToken.count({
+        where: { collegeId, createdAt: { gte: monthAgo } },
       }),
       prisma.item.findMany({
         where: { collegeId },
@@ -132,9 +155,15 @@ export async function GET(req: NextRequest) {
         pendingClaims,
         underReviewClaims,
         approvedClaims,
+        disputedClaims,
         reportedMessagesCount,
         recoveryRate,
+        storageFilesCount: storageAgg._count._all,
+        storageUsedBytes: storageAgg._sum.fileSize || 0,
+        emailEstimate24h: emailsLast24h,
+        emailEstimate30d: emailsLast30d,
       },
+      quotas: getFreeTierQuotas(),
       recentItems,
       recentClaims,
     });

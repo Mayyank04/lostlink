@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { evaluateItemMatch, MATCH_CONFIG } from '@/lib/matching/matchEngine';
-import { ItemReportType, ItemStatus, Item } from '@prisma/client';
+import { CustodyStatus, ItemReportType, ItemStatus, Item } from '@prisma/client';
 
 describe('Phase 3 100-Point Explainable Matching Engine', () => {
   const baseLost: Item = {
@@ -22,8 +22,12 @@ describe('Phase 3 100-Point Explainable Matching Engine', () => {
     occurredAt: new Date('2026-10-10T14:00:00Z'),
     reportedAt: new Date('2026-10-10T14:30:00Z'),
     status: ItemStatus.OPEN,
+    custodyStatus: CustodyStatus.WITH_FINDER,
     depositedWithOffice: false,
     officeLocationNotes: null,
+    finderQuestions: null,
+    idempotencyKey: null,
+    expiresAt: null,
     viewsCount: 5,
     isArchived: false,
     createdAt: new Date('2026-10-10T14:30:00Z'),
@@ -49,8 +53,12 @@ describe('Phase 3 100-Point Explainable Matching Engine', () => {
     occurredAt: new Date('2026-10-10T16:00:00Z'), // Found 2 hours after lost
     reportedAt: new Date('2026-10-10T16:30:00Z'),
     status: ItemStatus.OPEN,
+    custodyStatus: CustodyStatus.DEPOSITED_LOST_FOUND_OFFICE,
     depositedWithOffice: true,
     officeLocationNotes: 'Front Desk Rm 101',
+    finderQuestions: null,
+    idempotencyKey: null,
+    expiresAt: null,
     viewsCount: 2,
     isArchived: false,
     createdAt: new Date('2026-10-10T16:30:00Z'),

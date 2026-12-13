@@ -53,6 +53,70 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
     expect(errors).toEqual([]);
   });
 
+  test('PWA manifest, service worker headers, and offline fallback page work cleanly', async ({ request, page }) => {
+    const manifestRes = await request.get('/manifest.webmanifest');
+    expect(manifestRes.status()).toBe(200);
+    const manifest = await manifestRes.json();
+    expect(manifest.name).toContain('LostLink');
+    expect(manifest.start_url).toBe('/');
+    expect(manifest.display).toBe('standalone');
+    expect(Array.isArray(manifest.icons)).toBe(true);
+    expect(manifest.icons.length).toBeGreaterThanOrEqual(3);
+
+    const swRes = await request.get('/sw.js');
+    expect(swRes.status()).toBe(200);
+    expect(swRes.headers()['service-worker-allowed']).toBe('/');
+    const swCode = await swRes.text();
+    expect(swCode).toContain('/api/');
+    expect(swCode).toContain('CLEAR_USER_CACHE');
+
+    const offlineRes = await page.goto('/offline');
+    expect(offlineRes?.status()).toBe(200);
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  });
+
+  test('Responsive layout has zero horizontal overflow across 320px to 1440px viewports', async ({ page }) => {
+    const viewports = [
+      { width: 320, height: 568 },
+      { width: 375, height: 812 },
+      { width: 390, height: 844 },
+      { width: 430, height: 932 },
+      { width: 768, height: 1024 },
+      { width: 1024, height: 768 },
+      { width: 1440, height: 900 },
+    ];
+
+    for (const vp of viewports) {
+      await page.setViewportSize(vp);
+      await page.goto('/');
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2
+      );
+      expect(overflow, `Viewport ${vp.width}x${vp.height} must have zero horizontal overflow`).toBe(false);
+    }
+  });
+
+  test('Basic accessibility landmarks, heading hierarchy, and interactive labels on public landing page', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('header').first()).toBeVisible();
+    await expect(page.locator('main#main-content')).toBeVisible();
+    await expect(page.locator('footer').first()).toBeVisible();
+
+    const a11yChecks = await page.evaluate(() => {
+      const h1Count = document.querySelectorAll('h1').length;
+      const nestedInteractive = document.querySelectorAll('a button, button a').length;
+      const imgsWithoutAlt = Array.from(document.querySelectorAll('img')).filter(
+        (img) => img.getAttribute('alt') === null
+      ).length;
+      return { h1Count, nestedInteractive, imgsWithoutAlt };
+    });
+
+    expect(a11yChecks.h1Count).toBe(1);
+    expect(a11yChecks.nestedInteractive).toBe(0);
+    expect(a11yChecks.imgsWithoutAlt).toBe(0);
+  });
+
   test('Unauthenticated student API access returns 401 cleanly', async ({ request }) => {
     const itemsRes = await request.get('/api/items');
     expect(itemsRes.status()).toBe(401);

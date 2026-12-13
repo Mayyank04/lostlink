@@ -108,6 +108,52 @@ export function requireCollegeMembership(
 }
 
 /**
+ * Returns true if the user is verified Campus Security / Lost-and-Found staff (or Admin/Moderator) for `collegeId`.
+ */
+export function isCampusCustodyStaffFor(user: AuthenticatedUser, collegeId: string): boolean {
+  if (user.status !== UserStatus.ACTIVE) return false;
+  if (user.role === UserRole.PLATFORM_ADMIN) return true;
+  if (
+    user.role !== UserRole.CAMPUS_SECURITY &&
+    user.role !== UserRole.COLLEGE_MODERATOR &&
+    user.role !== UserRole.COLLEGE_ADMIN
+  ) {
+    return false;
+  }
+  return user.memberships.some(
+    (m) => m.collegeId === collegeId && isActiveVerifiedMembership(m)
+  );
+}
+
+/**
+ * Requires verified Campus Security / Lost-and-Found desk staff or higher privileges for a college.
+ * Follows least privilege: CAMPUS_SECURITY can manage deposited items & handovers, NOT college settings or roles.
+ */
+export function requireCampusCustodyStaff(
+  user: AuthenticatedUser,
+  collegeId?: string
+): boolean {
+  if (user.status !== UserStatus.ACTIVE) {
+    throw new AuthError('Account is suspended or inactive. Access denied.', 403);
+  }
+  if (user.role === UserRole.PLATFORM_ADMIN) return true;
+
+  if (
+    user.role === UserRole.CAMPUS_SECURITY ||
+    user.role === UserRole.COLLEGE_MODERATOR ||
+    user.role === UserRole.COLLEGE_ADMIN
+  ) {
+    if (collegeId) {
+      if (isCampusCustodyStaffFor(user, collegeId)) return true;
+      throw new AuthError('Campus security or administrative privileges for this institution are required.', 403);
+    }
+    if (getVerifiedCollegeIds(user).length > 0) return true;
+  }
+
+  throw new AuthError('Campus security or administrative privileges required.', 403);
+}
+
+/**
  * Returns true if the user is a Platform Admin OR a verified College Admin / Moderator for `collegeId`.
  */
 export function isCollegeAdminFor(user: AuthenticatedUser, collegeId: string): boolean {

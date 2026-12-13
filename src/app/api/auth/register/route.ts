@@ -9,6 +9,8 @@ import {
   verifyEmailVerificationOTP,
 } from '@/lib/auth/emailVerification';
 import { resolveCollegeFromEmail } from '@/lib/college/resolve-college';
+import { getDefaultInstitution, isMultiUniversityEnabled } from '@/lib/config/institution';
+import { verifyTurnstileToken } from '@/lib/security/turnstile';
 import { errorResponse } from '@/lib/auth/tenant';
 import { CollegeStatus, MembershipStatus, UserRole, UserStatus } from '@prisma/client';
 
@@ -28,6 +30,7 @@ const registerSchema = z.object({
   otpCode: z.string().trim().optional(),
   manualVerification: z.boolean().optional(),
   verificationNotes: z.string().trim().max(500).optional(),
+  turnstileToken: z.string().optional(),
 });
 
 export async function POST(req: Request) {
@@ -65,8 +68,24 @@ export async function POST(req: Request) {
       );
     }
 
-    const { name, email, password, collegeId, studentId, manualVerification, verificationNotes } =
-      result.data;
+    const {
+      name,
+      email,
+      password,
+      collegeId,
+      studentId,
+      manualVerification,
+      verificationNotes,
+      turnstileToken,
+    } = result.data;
+
+    const turnstile = await verifyTurnstileToken(turnstileToken, ip);
+    if (!turnstile.verified) {
+      return NextResponse.json(
+        { error: turnstile.error || 'Human verification check failed.' },
+        { status: 400 }
+      );
+    }
 
     // 1. Check for existing account FIRST (before consuming any OTP!)
     const existingUser = await prisma.user.findUnique({
@@ -89,7 +108,18 @@ export async function POST(req: Request) {
 
     const resolution = await resolveCollegeFromEmail(email);
 
+    const multiUni = isMultiUniversityEnabled();
+    const defaultInst = !multiUni ? await getDefaultInstitution() : null;
+
     if (resolution.success) {
+      if (!multiUni && defaultInst && resolution.collegeId !== defaultInst.id) {
+        return NextResponse.json(
+          {
+            error: `LostLink is currently open exclusively for ${defaultInst.name}. Additional institutions will be activated in a future release.`,
+          },
+          { status: 403 }
+        );
+      }
       targetCollegeId = resolution.collegeId;
       collegeName = resolution.collegeName;
 
@@ -106,9 +136,16 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
-    } else if (manualVerification && collegeId) {
-      // Supported alternative for institutions that do not issue student email addresses:
-      // creates a PENDING membership requiring College Administrator review & approval.
+    } else if (manualVerification && (collegeId || (!multiUni && defaultInst))) {
+      // Supported alternative for students without an institutional email address:
+      // creates a PENDING membership requiring University Administrator review & approval.
+      const resolvedManualCollegeId = multiUni ? collegeId : defaultInst?.id || collegeId;
+      if (!resolvedManualCollegeId) {
+        return NextResponse.json(
+          { error: 'Please select an active institution for membership review.' },
+          { status: 400 }
+        );
+      }
       if (!studentId || studentId.length < 2) {
         return NextResponse.json(
           {
@@ -120,7 +157,7 @@ export async function POST(req: Request) {
       }
 
       const selectedCollege = await prisma.college.findUnique({
-        where: { id: collegeId },
+        where: { id: resolvedManualCollegeId },
       });
 
       if (!selectedCollege || selectedCollege.status !== CollegeStatus.ACTIVE || selectedCollege.isArchived) {

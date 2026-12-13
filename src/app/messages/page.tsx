@@ -5,6 +5,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { Conversation, Message } from '@/types/message';
 import { MessageService } from '@/lib/services/api';
+import { subscribeConversationUpdates } from '@/lib/realtime/supabaseRealtime';
 import { timeAgo } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
@@ -69,6 +70,7 @@ export default function MessagesPage() {
     };
 
     const interval = setInterval(poll, 12000);
+    const unsubscribeRealtime = subscribeConversationUpdates(selectedConvId, poll);
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         poll();
@@ -78,6 +80,7 @@ export default function MessagesPage() {
 
     return () => {
       clearInterval(interval);
+      unsubscribeRealtime();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [user, selectedConvId, loadMessages, loadConversations]);

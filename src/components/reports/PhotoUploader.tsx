@@ -24,13 +24,14 @@ interface PendingUpload {
 
 const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
-const MAX_DIMENSION = 1600;
+const PUBLIC_MAX_DIMENSION = 1280; // Section 27: ~1280px long edge, ~100-200 KB average
+const PRIVATE_MAX_DIMENSION = 1800; // Preserve higher detail for private ownership evidence
 
 /**
- * Resizes and re-encodes an image on an HTML canvas, reducing bandwidth and
- * stripping EXIF/GPS camera metadata before upload.
+ * Resizes and re-encodes an image on an HTML canvas, reducing bandwidth (100-200 KB target)
+ * and stripping EXIF/GPS camera metadata before upload.
  */
-async function compressAndStripExif(file: File): Promise<File> {
+async function compressAndStripExif(file: File, isPrivate = false): Promise<File> {
   if (typeof window === 'undefined' || !ALLOWED_TYPES.has(file.type)) {
     return file;
   }
@@ -41,7 +42,8 @@ async function compressAndStripExif(file: File): Promise<File> {
 
     img.onload = () => {
       URL.revokeObjectURL(objectUrl);
-      const scale = Math.min(1, MAX_DIMENSION / Math.max(img.width || 1, img.height || 1));
+      const maxDim = isPrivate ? PRIVATE_MAX_DIMENSION : PUBLIC_MAX_DIMENSION;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
       const width = Math.max(1, Math.round(img.width * scale));
       const height = Math.max(1, Math.round(img.height * scale));
 
@@ -55,18 +57,29 @@ async function compressAndStripExif(file: File): Promise<File> {
       }
 
       ctx.drawImage(img, 0, 0, width, height);
-      const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+      // Prefer WebP for smaller footprint when supported; fall back to JPEG cleanly
+      const supportsWebp = canvas.toDataURL('image/webp').startsWith('data:image/webp');
+      const outputType = isPrivate
+        ? file.type === 'image/png'
+          ? 'image/png'
+          : 'image/jpeg'
+        : supportsWebp
+        ? 'image/webp'
+        : 'image/jpeg';
+      const quality = isPrivate ? 0.88 : 0.76;
+      const ext = outputType === 'image/webp' ? '.webp' : outputType === 'image/png' ? '.png' : '.jpg';
+
       canvas.toBlob(
         (blob) => {
           if (!blob) {
             resolve(file);
             return;
           }
-          const cleanName = file.name.replace(/\.[^.]+$/, outputType === 'image/png' ? '.png' : '.jpg');
+          const cleanName = file.name.replace(/\.[^.]+$/, ext);
           resolve(new File([blob], cleanName, { type: outputType }));
         },
         outputType,
-        0.84
+        quality
       );
     };
 
@@ -82,9 +95,9 @@ async function compressAndStripExif(file: File): Promise<File> {
 export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
   images,
   onChange,
-  maxImages = 4,
+  maxImages = 3,
   label = 'Item Photographs (Optional)',
-  helperText = 'Upload clear JPEG, PNG, or WebP images (max 5 MB each). Location metadata is stripped automatically before upload.',
+  helperText = 'Upload up to 3 clear JPEG, PNG, or WebP images (max 5 MB each). Images are compressed to ~1280px and GPS/EXIF metadata is stripped automatically.',
   isPrivate = false,
   prefix = 'items',
 }) => {
@@ -105,6 +118,14 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
   const uploadSingleFile = async (rawFile: File, existingPendingId?: string) => {
     setUploadError(null);
 
+    const lowerName = rawFile.name.toLowerCase();
+    if (lowerName.endsWith('.heic') || lowerName.endsWith('.heif') || rawFile.type === 'image/heic' || rawFile.type === 'image/heif') {
+      setUploadError(
+        `"${rawFile.name}" is in Apple HEIC format. On iPhone/iPad, select "Most Compatible" (JPEG) in Camera settings or share/export as JPEG before uploading.`
+      );
+      return;
+    }
+
     if (!ALLOWED_TYPES.has(rawFile.type)) {
       setUploadError(`"${rawFile.name}" is not a supported image format. Please use JPEG, PNG, or WebP.`);
       return;
@@ -121,7 +142,7 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
     }
 
     try {
-      const processedFile = await compressAndStripExif(rawFile);
+      const processedFile = await compressAndStripExif(rawFile, isPrivate);
       if (processedFile.size > MAX_UPLOAD_BYTES) {
         updatePending(pendingId, {
           error: 'Image exceeds 5 MB limit even after compression.',

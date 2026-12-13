@@ -27,6 +27,16 @@ const createItemSchema = z.object({
   locationDescription: z.string().trim().min(2, 'Location details required').max(200),
   isPublic: z.boolean().default(true),
   depositedWithOffice: z.boolean().default(false),
+  custodyStatus: z
+    .enum([
+      'WITH_FINDER',
+      'DEPOSITED_SECURITY_DESK',
+      'DEPOSITED_LOST_FOUND_OFFICE',
+      'RETURNED_TO_OWNER',
+    ])
+    .optional(),
+  finderQuestions: z.array(z.string().trim().min(3).max(240)).max(3).optional(),
+  idempotencyKey: z.string().trim().max(128).optional().nullable(),
   images: z
     .array(
       z.object({
@@ -61,9 +71,15 @@ export async function GET(req: Request) {
     const type = searchParams.get('type') as ItemReportType | null;
     const requestedCollegeId = searchParams.get('collegeId');
     const campusId = searchParams.get('campusId');
+    const locationId = searchParams.get('locationId');
     const category = searchParams.get('category');
+    const color = searchParams.get('color');
+    const custodyStatus = searchParams.get('custodyStatus');
+    const dateFrom = searchParams.get('dateFrom');
+    const dateTo = searchParams.get('dateTo');
     const statusParam = searchParams.get('status');
     const search = searchParams.get('search');
+    const sortParam = searchParams.get('sort') === 'relevance' ? 'relevance' : 'newest';
     const cursor = searchParams.get('cursor') || undefined;
 
     const rawPage = parseInt(searchParams.get('page') || '1', 10);
@@ -106,9 +122,15 @@ export async function GET(req: Request) {
       collegeId: scopedCollegeId,
       collegeIds: scopedCollegeIds,
       campusId: campusId || undefined,
+      locationId: locationId || undefined,
       category: category || undefined,
+      color: color || undefined,
+      custodyStatus: custodyStatus || undefined,
+      dateFrom: dateFrom || undefined,
+      dateTo: dateTo || undefined,
       status: statusParam || undefined,
       search: search || undefined,
+      sort: sortParam,
       skip,
       limit,
       cursor,
@@ -126,6 +148,7 @@ export async function GET(req: Request) {
       dateIncident: item.occurredAt.toISOString(),
       locationDescription: item.locationBuilding,
       status: item.status,
+      custodyStatus: item.custodyStatus,
       depositedWithOffice: item.depositedWithOffice,
       collegeId: item.collegeId,
       collegeName: item.college.name,
@@ -138,6 +161,22 @@ export async function GET(req: Request) {
       claimsCount: item._count.claims,
       createdAt: item.createdAt.toISOString(),
     }));
+
+    // Optional relevance sort on returned slice when search query is provided
+    if (sortParam === 'relevance' && search && search.trim()) {
+      const q = search.trim().toLowerCase();
+      formatted.sort((a, b) => {
+        const scoreA =
+          (a.title.toLowerCase().includes(q) ? 3 : 0) +
+          (a.brand?.toLowerCase().includes(q) ? 2 : 0) +
+          (a.locationDescription.toLowerCase().includes(q) ? 1 : 0);
+        const scoreB =
+          (b.title.toLowerCase().includes(q) ? 3 : 0) +
+          (b.brand?.toLowerCase().includes(q) ? 2 : 0) +
+          (b.locationDescription.toLowerCase().includes(q) ? 1 : 0);
+        return scoreB - scoreA;
+      });
+    }
 
     const nextCursor = items.length === limit ? items[items.length - 1]?.id : null;
 
@@ -196,6 +235,7 @@ export async function POST(req: Request) {
           type: createdItem.type,
           title: createdItem.name,
           status: createdItem.status,
+          custodyStatus: createdItem.custodyStatus,
           createdAt: createdItem.createdAt,
         },
       },

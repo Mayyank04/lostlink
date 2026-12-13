@@ -1,4 +1,9 @@
-export type UserRole = 'student' | 'college_moderator' | 'college_admin' | 'platform_admin';
+export type UserRole =
+  | 'student'
+  | 'campus_security'
+  | 'college_moderator'
+  | 'college_admin'
+  | 'platform_admin';
 
 export interface User {
   id: string;
@@ -6,6 +11,7 @@ export interface User {
   email: string;
   avatarUrl?: string;
   role: UserRole;
+  mfaEnabled?: boolean;
   collegeId: string;
   campusId?: string;
   studentIdNumber?: string;

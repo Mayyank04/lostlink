@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { verifyTurnstileToken } from '@/lib/security/turnstile';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,6 +13,7 @@ const contactSchema = z.object({
   topic: z.string().trim().min(2, 'Topic is required').max(80),
   message: z.string().trim().min(10, 'Message must be at least 10 characters').max(2000),
   collegeName: z.string().trim().max(160).optional(),
+  turnstileToken: z.string().optional(),
 });
 
 export async function POST(req: Request) {
@@ -30,6 +32,14 @@ export async function POST(req: Request) {
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || 'Invalid support request' },
+        { status: 400 }
+      );
+    }
+
+    const turnstile = await verifyTurnstileToken(parsed.data.turnstileToken, ip);
+    if (!turnstile.verified) {
+      return NextResponse.json(
+        { error: turnstile.error || 'Human verification check failed.' },
         { status: 400 }
       );
     }

@@ -1,17 +1,24 @@
 import { prisma } from '@/lib/db';
-import { Item, ItemReportType, ItemStatus, Prisma } from '@prisma/client';
+import { CustodyStatus, Item, ItemReportType, ItemStatus, Prisma } from '@prisma/client';
 
 const VALID_TYPES = new Set<string>(Object.values(ItemReportType));
 const VALID_STATUSES = new Set<string>(Object.values(ItemStatus));
+const VALID_CUSTODY = new Set<string>(Object.values(CustodyStatus));
 
 export interface ItemFilters {
   type?: ItemReportType | string;
   collegeId?: string;
   collegeIds?: string[];
   campusId?: string;
+  locationId?: string;
   category?: string;
-  status?: ItemStatus | 'ALL' | string;
+  color?: string;
+  custodyStatus?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  status?: ItemStatus | 'ALL' | 'RECENTLY_RESOLVED' | string;
   search?: string;
+  sort?: 'newest' | 'relevance';
   skip?: number;
   limit?: number;
   cursor?: string;
@@ -37,11 +44,40 @@ export const itemRepository = {
       where.campusId = filters.campusId;
     }
 
+    if (filters.locationId && filters.locationId !== 'all') {
+      where.locationId = filters.locationId;
+    }
+
     if (filters.category && filters.category !== 'All' && filters.category !== 'all') {
       where.category = filters.category;
     }
 
-    if (filters.status && filters.status !== 'ALL' && VALID_STATUSES.has(filters.status)) {
+    if (filters.color && filters.color.trim().length > 0 && filters.color !== 'all') {
+      where.color = { contains: filters.color.trim().slice(0, 40), mode: 'insensitive' };
+    }
+
+    if (filters.custodyStatus && VALID_CUSTODY.has(filters.custodyStatus)) {
+      where.custodyStatus = filters.custodyStatus as CustodyStatus;
+    }
+
+    if (filters.dateFrom || filters.dateTo) {
+      const occurredFilter: Prisma.DateTimeFilter = {};
+      if (filters.dateFrom) {
+        const from = new Date(filters.dateFrom);
+        if (!Number.isNaN(from.getTime())) occurredFilter.gte = from;
+      }
+      if (filters.dateTo) {
+        const to = new Date(filters.dateTo);
+        if (!Number.isNaN(to.getTime())) occurredFilter.lte = to;
+      }
+      if (occurredFilter.gte || occurredFilter.lte) {
+        where.occurredAt = occurredFilter;
+      }
+    }
+
+    if (filters.status === 'RECENTLY_RESOLVED') {
+      where.status = { in: [ItemStatus.RETURNED, ItemStatus.RESOLVED] };
+    } else if (filters.status && filters.status !== 'ALL' && VALID_STATUSES.has(filters.status)) {
       where.status = filters.status as ItemStatus;
     } else if (!filters.status) {
       where.status = { not: ItemStatus.CLOSED };
@@ -49,12 +85,28 @@ export const itemRepository = {
 
     if (filters.search && filters.search.trim().length > 0) {
       const s = filters.search.trim().slice(0, 120);
+      const terms = s.split(/\s+/).filter((t) => t.length >= 2).slice(0, 5);
       where.OR = [
         { name: { contains: s, mode: 'insensitive' } },
         { description: { contains: s, mode: 'insensitive' } },
         { brand: { contains: s, mode: 'insensitive' } },
         { color: { contains: s, mode: 'insensitive' } },
         { locationBuilding: { contains: s, mode: 'insensitive' } },
+        { reportNumber: { contains: s, mode: 'insensitive' } },
+        ...(terms.length > 1
+          ? [
+              {
+                AND: terms.map((term) => ({
+                  OR: [
+                    { name: { contains: term, mode: 'insensitive' as const } },
+                    { description: { contains: term, mode: 'insensitive' as const } },
+                    { brand: { contains: term, mode: 'insensitive' as const } },
+                    { locationBuilding: { contains: term, mode: 'insensitive' as const } },
+                  ],
+                })),
+              },
+            ]
+          : []),
       ];
     }
 

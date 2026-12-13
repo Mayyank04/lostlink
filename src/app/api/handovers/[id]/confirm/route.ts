@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
+import { requireAuth, isCampusCustodyStaffFor, errorResponse } from '@/lib/auth/tenant';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
-import { ClaimStatus, ItemStatus, HandoverStatus } from '@prisma/client';
+import { ClaimStatus, CustodyStatus, ItemStatus, HandoverStatus } from '@prisma/client';
 import { verifyTokenHash } from '@/lib/handover/crypto';
 
 export const runtime = 'nodejs';
@@ -55,7 +55,7 @@ export async function POST(
     }
 
     const isFinder = challenge.claim.item.reporterId === user.id;
-    const isCollegeAdmin = isCollegeAdminFor(user, challenge.claim.item.collegeId);
+    const isCollegeAdmin = isCampusCustodyStaffFor(user, challenge.claim.item.collegeId);
 
     // STRICT SECURITY: Claimants MUST NOT confirm their own handover!
     // Only the item finder or a verified campus custodian may confirm physical pickup.
@@ -155,7 +155,7 @@ export async function POST(
 
       const updatedItem = await tx.item.update({
         where: { id: challenge.itemId },
-        data: { status: ItemStatus.RETURNED },
+        data: { status: ItemStatus.RETURNED, custodyStatus: CustodyStatus.RETURNED_TO_OWNER },
       });
 
       // Automatically close any competing pending claims on the returned item

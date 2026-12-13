@@ -7,21 +7,23 @@ function readThresholdEnv(key: string, fallback: number): number {
 }
 
 export const MATCH_CONFIG = {
-  RULE_VERSION: 2,
+  RULE_VERSION: 3,
+  // Tunable deterministic 7-factor weights summing to 100 points (Section 17)
   WEIGHTS: {
-    CATEGORY: 25,
-    NAME_SIMILARITY: 25,
-    COLOR: 15,
-    BRAND: 10,
+    CATEGORY: 20,
+    NAME_SIMILARITY: 20,
+    DESCRIPTION: 15,
     LOCATION: 15,
     CHRONOLOGY: 10,
+    BRAND: 10,
+    COLOR: 10,
   },
   THRESHOLDS: {
     STRONG_MATCH: readThresholdEnv('HIGH_CONFIDENCE_THRESHOLD', 80),
     POSSIBLE_MATCH: 60,
     MINIMUM_PERSISTENCE: readThresholdEnv('MIN_MATCH_THRESHOLD', 55),
   },
-  MAX_INLINE_CANDIDATES: 80,
+  MAX_INLINE_CANDIDATES: 100,
 } as const;
 
 const SYNONYM_GROUPS: string[][] = [
@@ -70,6 +72,7 @@ export interface MatchScoringResult {
   breakdown: {
     category: AttributeScoreBreakdown;
     nameSimilarity: AttributeScoreBreakdown;
+    description: AttributeScoreBreakdown;
     color: AttributeScoreBreakdown;
     brand: AttributeScoreBreakdown;
     location: AttributeScoreBreakdown;
@@ -98,11 +101,44 @@ export function extractTokens(input: string): string[] {
     .filter((w) => w.length > 1 && !STOPWORDS.has(w));
 }
 
-export function areSynonyms(wordA: string, wordB: string): boolean {
+/**
+ * Bounded Levenshtein edit distance for typo-tolerant campus item matching
+ * (e.g. "earbdus" <-> "earbuds", "macbok" <-> "macbook").
+ */
+export function levenshteinDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  if (Math.abs(a.length - b.length) > 2) return 3;
+
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  const curr = new Array<number>(b.length + 1);
+
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+  }
+  return prev[b.length];
+}
+
+export function isFuzzyTokenMatch(wordA: string, wordB: string): boolean {
   if (wordA === wordB) return true;
+  if (wordA.length >= 4 && wordB.length >= 4) {
+    const maxAllowed = Math.min(wordA.length, wordB.length) >= 6 ? 2 : 1;
+    if (levenshteinDistance(wordA, wordB) <= maxAllowed) return true;
+  }
+  return false;
+}
+
+export function areSynonyms(wordA: string, wordB: string): boolean {
+  if (isFuzzyTokenMatch(wordA, wordB)) return true;
   for (const group of SYNONYM_GROUPS) {
-    const hasA = group.some((s) => s.includes(wordA) || wordA.includes(s));
-    const hasB = group.some((s) => s.includes(wordB) || wordB.includes(s));
+    const hasA = group.some((s) => s.includes(wordA) || wordA.includes(s) || isFuzzyTokenMatch(wordA, s));
+    const hasB = group.some((s) => s.includes(wordB) || wordB.includes(s) || isFuzzyTokenMatch(wordB, s));
     if (hasA && hasB) return true;
   }
   return false;
@@ -154,37 +190,94 @@ export function calculateNameSimilarity(nameA: string, nameB: string, descA = ''
     };
   }
 
-  let matchedTokens = 0;
+  const allTokensA = [...tokensA, ...extractTokens(descA)];
+  const allTokensB = [...tokensB, ...extractTokens(descB)];
+
+  let matchedA = 0;
   for (const tA of tokensA) {
     if (tokensB.some((tB) => areSynonyms(tA, tB))) {
-      matchedTokens++;
+      matchedA++;
+    } else if (allTokensB.some((tB) => areSynonyms(tA, tB))) {
+      matchedA += 0.65;
     }
   }
 
-  const unionSize = new Set([...tokensA, ...tokensB]).size;
-  const overlapRatio = unionSize > 0 ? matchedTokens / unionSize : 0;
-
-  const descTokensA = extractTokens(descA);
-  const descTokensB = extractTokens(descB);
-  let descBonus = 0;
-  for (const dtA of descTokensA) {
-    if (descTokensB.some((dtB) => areSynonyms(dtA, dtB))) {
-      descBonus += 0.05;
+  let matchedB = 0;
+  for (const tB of tokensB) {
+    if (tokensA.some((tA) => areSynonyms(tB, tA))) {
+      matchedB++;
+    } else if (allTokensA.some((tA) => areSynonyms(tB, tA))) {
+      matchedB += 0.65;
     }
   }
 
-  const finalRatio = Math.min(1, overlapRatio + descBonus);
+  // Sørensen–Dice coefficient prevents penalizing a detailed lost title against a concise found title
+  const diceRatio = (matchedA + matchedB) / Math.max(1, tokensA.length + tokensB.length);
+  const finalRatio = Math.min(1, diceRatio);
   const score = Math.round(finalRatio * MATCH_CONFIG.WEIGHTS.NAME_SIMILARITY);
 
   return {
     score,
-    matched: score >= 12,
+    matched: score >= 10,
     explanation:
-      score >= 18
+      score >= 14
         ? 'High keyword and terminology similarity between item names.'
-        : score >= 12
-        ? 'Partial keyword match or related product terms detected.'
+        : score >= 10
+        ? 'Partial keyword, synonym, or typo-tolerant match detected.'
         : 'Low text similarity between reported item names.',
+  };
+}
+
+export function calculateDescriptionSimilarity(
+  descA: string,
+  descB: string,
+  nameA = '',
+  nameB = ''
+): AttributeScoreBreakdown {
+  const tokensA = extractTokens(descA);
+  const tokensB = extractTokens(descB);
+
+  if (tokensA.length === 0 || tokensB.length === 0) {
+    return {
+      name: 'Description Overlap',
+      score: 0,
+      maxScore: MATCH_CONFIG.WEIGHTS.DESCRIPTION,
+      matched: false,
+      explanation: 'Insufficient public description text to compare.',
+    };
+  }
+
+  const contextA = [...tokensA, ...extractTokens(nameA)];
+  const contextB = [...tokensB, ...extractTokens(nameB)];
+
+  let matchedFromA = 0;
+  for (const tA of tokensA) {
+    if (contextB.some((tB) => areSynonyms(tA, tB))) {
+      matchedFromA++;
+    }
+  }
+
+  let matchedFromB = 0;
+  for (const tB of tokensB) {
+    if (contextA.some((tA) => areSynonyms(tB, tA))) {
+      matchedFromB++;
+    }
+  }
+
+  const ratioA = matchedFromA / tokensA.length;
+  const ratioB = matchedFromB / tokensB.length;
+  const overlapRatio = Math.min(1, Math.max(ratioA, ratioB) * 0.7 + ((ratioA + ratioB) / 2) * 0.3);
+  const score = Math.round(overlapRatio * MATCH_CONFIG.WEIGHTS.DESCRIPTION);
+  const matched = score >= 5;
+
+  return {
+    name: 'Description Overlap',
+    score,
+    maxScore: MATCH_CONFIG.WEIGHTS.DESCRIPTION,
+    matched,
+    explanation: matched
+      ? 'Public descriptions share notable keywords and context.'
+      : 'Limited overlapping detail in public descriptions.',
   };
 }
 
@@ -274,6 +367,17 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
     matched: nameResult.matched,
     explanation: nameResult.explanation,
   };
+
+  // 2b. Public Description Similarity (Max 15 pts — NEVER uses private evidence)
+  const descriptionBreakdown = calculateDescriptionSimilarity(
+    lostItem.description,
+    foundItem.description,
+    lostItem.name,
+    foundItem.name
+  );
+  totalScore += descriptionBreakdown.score;
+  if (descriptionBreakdown.matched) matchingAttributes.push('Description');
+  else differingAttributes.push('Description');
 
   // 3. Color (Max 15 pts)
   let colorScore = 0;
@@ -407,8 +511,24 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
       ? 'possible'
       : 'low';
 
+  // Plain-English, zero-private-evidence match summary (Section 17)
+  const colorLabel =
+    colorMatched && lostItem.color && lostItem.color.toLowerCase() !== 'unspecified'
+      ? `${lostItem.color.toLowerCase()} `
+      : '';
+  const itemLabel = (lostItem.name || lostItem.category).trim().toLowerCase();
+  const locationPhrase =
+    locationScore >= MATCH_CONFIG.WEIGHTS.LOCATION && lostItem.locationBuilding
+      ? ` near ${lostItem.locationBuilding}`
+      : locationMatched
+      ? ' on the same campus'
+      : '';
+  const datePhrase = chronologyMatched ? ' on similar dates' : '';
+
   const safeExplanation =
-    matchingAttributes.length > 0
+    matchingAttributes.length >= 2
+      ? `Potential match because both reports describe ${colorLabel}${itemLabel}${locationPhrase}${datePhrase}.`
+      : matchingAttributes.length > 0
       ? `Alignment detected on: ${matchingAttributes.join(', ')}.`
       : 'Low attribute similarity between reports.';
 
@@ -419,6 +539,7 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
     breakdown: {
       category: categoryBreakdown,
       nameSimilarity: nameBreakdown,
+      description: descriptionBreakdown,
       color: colorBreakdown,
       brand: brandBreakdown,
       location: locationBreakdown,

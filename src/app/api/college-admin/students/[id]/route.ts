@@ -1,14 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requireCollegeAdmin, errorResponse } from '@/lib/auth/tenant';
-import { MembershipStatus } from '@prisma/client';
+import { MembershipStatus, UserRole } from '@prisma/client';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const updateMembershipSchema = z.object({
-  status: z.enum([MembershipStatus.VERIFIED, MembershipStatus.REJECTED, MembershipStatus.SUSPENDED]),
+  status: z
+    .enum([MembershipStatus.VERIFIED, MembershipStatus.REJECTED, MembershipStatus.SUSPENDED])
+    .optional(),
+  role: z
+    .enum([UserRole.STUDENT, UserRole.CAMPUS_SECURITY, UserRole.COLLEGE_MODERATOR])
+    .optional(),
   notes: z.string().max(500).optional(),
 });
 
@@ -43,18 +48,52 @@ export async function PATCH(
       );
     }
 
-    const { status, notes } = parsed.data;
+    const { status, role, notes } = parsed.data;
+    if (!status && !role) {
+      return NextResponse.json(
+        { error: 'Either membership status or role update is required.' },
+        { status: 400 }
+      );
+    }
+
+    // Strict least-privilege: only COLLEGE_ADMIN or PLATFORM_ADMIN may assign staff roles,
+    // and never to themselves or to promote into COLLEGE_ADMIN/PLATFORM_ADMIN.
+    if (role) {
+      if (user.role !== UserRole.COLLEGE_ADMIN && user.role !== UserRole.PLATFORM_ADMIN) {
+        return NextResponse.json(
+          { error: 'Only a University Administrator may assign Campus Moderator or Security roles.' },
+          { status: 403 }
+        );
+      }
+      if (membership.userId === user.id) {
+        return NextResponse.json(
+          { error: 'You cannot modify your own role.' },
+          { status: 400 }
+        );
+      }
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
-      const result = await tx.collegeMembership.update({
-        where: { id: membershipId },
-        data: {
-          status,
-          verifiedAt: status === MembershipStatus.VERIFIED ? new Date() : null,
-          verifiedBy: status === MembershipStatus.VERIFIED ? user.email : membership.verifiedBy,
-          verificationNotes: notes ?? membership.verificationNotes,
-        },
-      });
+      const result = status
+        ? await tx.collegeMembership.update({
+            where: { id: membershipId },
+            data: {
+              status,
+              verifiedAt: status === MembershipStatus.VERIFIED ? new Date() : null,
+              verifiedBy: status === MembershipStatus.VERIFIED ? user.email : membership.verifiedBy,
+              verificationNotes: notes ?? membership.verificationNotes,
+            },
+          })
+        : membership;
+
+      if (role) {
+        await tx.user.update({
+          where: { id: membership.userId },
+          data: { role },
+        });
+        // Force session refresh so updated permissions take effect immediately
+        await tx.session.deleteMany({ where: { userId: membership.userId } });
+      }
 
       if (status === MembershipStatus.VERIFIED) {
         await tx.notification.create({
@@ -70,14 +109,15 @@ export async function PATCH(
 
       await tx.auditLog.create({
         data: {
-          action: 'MEMBERSHIP_STATUS_CHANGED',
+          action: role ? 'CAMPUS_STAFF_ROLE_UPDATED' : 'MEMBERSHIP_STATUS_CHANGED',
           actorId: user.id,
           collegeId: membership.collegeId,
           resourceType: 'CollegeMembership',
           resourceId: membershipId,
           metadata: JSON.stringify({
             previousStatus: membership.status,
-            newStatus: status,
+            newStatus: status || membership.status,
+            assignedRole: role || null,
             targetUserId: membership.userId,
             targetUserName: membership.user.name,
             notes,
@@ -90,7 +130,9 @@ export async function PATCH(
 
     return NextResponse.json({
       success: true,
-      message: `Membership status updated to ${status}`,
+      message: role
+        ? `Campus member role updated to ${role}`
+        : `Membership status updated to ${status}`,
       membership: updated,
     });
   } catch (error) {

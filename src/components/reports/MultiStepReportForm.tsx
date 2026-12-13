@@ -4,9 +4,14 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import { ReportType, ItemCategory, ItemReport } from '@/types/report';
+import { ReportType, ItemCategory, ItemReport, CustodyStatusType } from '@/types/report';
 import { ReportService, MatchingService } from '@/lib/services/api';
-import { CATEGORY_LABELS, generateReferenceNumber } from '@/lib/utils';
+import { generateReferenceNumber } from '@/lib/utils';
+import {
+  ITEM_CATEGORIES,
+  ITEM_CATEGORY_MAP,
+  CUSTODY_STATUS_OPTIONS,
+} from '@/lib/constants/categories';
 import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
 import { Select } from '@/components/ui/Select';
@@ -20,6 +25,9 @@ import {
   Lock,
   ShieldCheck,
   Target,
+  AlertTriangle,
+  WifiOff,
+  Save,
 } from 'lucide-react';
 
 interface MultiStepReportFormProps {
@@ -53,13 +61,96 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
   const [timeOccurred, setTimeOccurred] = useState('14:00');
 
   const [images, setImages] = useState<string[]>([]);
+  const [custodyStatus, setCustodyStatus] = useState<CustodyStatusType>('WITH_FINDER');
   const [depositedWithOffice, setDepositedWithOffice] = useState(false);
   const [officeLocationNotes, setOfficeLocationNotes] = useState('');
+  const [finderQuestion, setFinderQuestion] = useState('');
   const [uniqueIdentifiers, setUniqueIdentifiers] = useState('');
   const [serialNumberSnippet, setSerialNumberSnippet] = useState('');
   const [privateNotes, setPrivateNotes] = useState('');
+  const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState(false);
+  const [idempotencyKey] = useState(
+    () => `ll-${reportType}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  );
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const draftStorageKey = `lostlink_report_draft_${reportType}`;
+
+  // Track online/offline connectivity and restore saved local draft on mount
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setIsOffline(!navigator.onLine);
+    const goOffline = () => setIsOffline(true);
+    const goOnline = () => setIsOffline(false);
+    window.addEventListener('offline', goOffline);
+    window.addEventListener('online', goOnline);
+
+    try {
+      const saved = window.localStorage.getItem(draftStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.title) setTitle(parsed.title);
+        if (parsed.category) setCategory(parsed.category);
+        if (parsed.brand) setBrand(parsed.brand);
+        if (parsed.color) setColor(parsed.color);
+        if (parsed.publicDescription) setPublicDescription(parsed.publicDescription);
+        if (parsed.locationBuilding) setLocationBuilding(parsed.locationBuilding);
+        if (parsed.locationRoomOrSpecifics) setLocationRoomOrSpecifics(parsed.locationRoomOrSpecifics);
+        if (parsed.savedAt) setDraftSavedAt(parsed.savedAt);
+      }
+    } catch {
+      // Ignore corrupt draft
+    }
+
+    return () => {
+      window.removeEventListener('offline', goOffline);
+      window.removeEventListener('online', goOnline);
+    };
+  }, [draftStorageKey]);
+
+  // Persist non-sensitive form fields locally as an offline-resilient draft
+  useEffect(() => {
+    if (typeof window === 'undefined' || createdReport) return;
+    if (!title.trim() && !publicDescription.trim() && !locationBuilding.trim()) return;
+
+    const timer = setTimeout(() => {
+      try {
+        const savedAt = new Date().toLocaleTimeString('en-IN', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        window.localStorage.setItem(
+          draftStorageKey,
+          JSON.stringify({
+            title,
+            category,
+            brand,
+            color,
+            publicDescription,
+            locationBuilding,
+            locationRoomOrSpecifics,
+            savedAt,
+          })
+        );
+        setDraftSavedAt(savedAt);
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 800);
+
+    return () => clearTimeout(timer);
+  }, [
+    draftStorageKey,
+    createdReport,
+    title,
+    category,
+    brand,
+    color,
+    publicDescription,
+    locationBuilding,
+    locationRoomOrSpecifics,
+  ]);
 
   // Set default date client-side to avoid UTC SSR hydration mismatch
   useEffect(() => {
@@ -144,8 +235,17 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
         dateOccurred,
         timeOccurred: timeOccurred || undefined,
         images,
-        finderDepositedWithOffice: depositedWithOffice,
-        officeLocationNotes: depositedWithOffice ? officeLocationNotes.trim() : undefined,
+        custodyStatus: reportType === 'found' ? custodyStatus : 'WITH_FINDER',
+        finderDepositedWithOffice:
+          custodyStatus === 'DEPOSITED_SECURITY_DESK' ||
+          custodyStatus === 'DEPOSITED_LOST_FOUND_OFFICE' ||
+          depositedWithOffice,
+        officeLocationNotes: officeLocationNotes.trim() || undefined,
+        finderQuestions:
+          reportType === 'found' && finderQuestion.trim().length >= 5
+            ? [finderQuestion.trim()]
+            : undefined,
+        idempotencyKey,
         privateEvidence: {
           uniqueIdentifiers: uniqueIdentifiers.trim() || undefined,
           serialNumberSnippet: serialNumberSnippet.trim() || undefined,
@@ -164,6 +264,11 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
 
       const created = await ReportService.createReport(newReport);
       setCreatedReport(created);
+      try {
+        window.localStorage.removeItem(draftStorageKey);
+      } catch {
+        // Ignore
+      }
 
       try {
         const matches = await MatchingService.findMatchesForReport(created.id);
@@ -306,6 +411,31 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
 
       {/* Step Container */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
+        {(isOffline || draftSavedAt) && (
+          <div
+            role="status"
+            className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs ${
+              isOffline
+                ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <span className="flex items-center gap-2 font-medium">
+              {isOffline ? (
+                <>
+                  <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                  Offline — your draft is saved locally on this device and will not be submitted until you reconnect.
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5 shrink-0" />
+                  Draft auto-saved locally at {draftSavedAt} (not submitted yet).
+                </>
+              )}
+            </span>
+          </div>
+        )}
+
         {step === 1 && (
           <div className="space-y-4">
             <div className="pb-3 border-b border-slate-100 dark:border-slate-800">
@@ -317,9 +447,18 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
               </p>
             </div>
 
+            {reportType === 'found' && (
+              <div className="p-3.5 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-950 dark:text-amber-200 flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  <strong>Campus Safety Notice:</strong> Do not touch or move unattended bags, chemical containers, sharp objects, or any potentially hazardous item — notify campus security immediately instead. For wallets, ID cards, or high-value electronics, deposit at the approved security desk whenever possible.
+                </p>
+              </div>
+            )}
+
             <Input
               label="Item Title / Name *"
-              placeholder="e.g. 14-inch MacBook Pro, Car Key Fob, Student ID Card"
+              placeholder="e.g. Black Wireless Earbuds, Scientific Calculator, Student ID Card"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               error={errors.title}
@@ -332,20 +471,27 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
                 value={category}
                 onChange={(e) => setCategory(e.target.value as ItemCategory)}
               >
-                {Object.entries(CATEGORY_LABELS).map(([key, info]) => (
-                  <option key={key} value={key}>
-                    {info.label}
+                {ITEM_CATEGORIES.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.label}
                   </option>
                 ))}
               </Select>
 
               <Input
                 label="Brand / Manufacturer (Optional)"
-                placeholder="e.g. Apple, Sony, Hydro Flask"
+                placeholder="e.g. Apple, Sony, Casio, Milton"
                 value={brand}
                 onChange={(e) => setBrand(e.target.value)}
               />
             </div>
+
+            {ITEM_CATEGORY_MAP[category]?.privacyWarning && (
+              <div className="p-3.5 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/30 text-xs text-blue-950 dark:text-blue-200 flex items-start gap-2.5">
+                <Lock className="w-4 h-4 text-brandBlue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">{ITEM_CATEGORY_MAP[category].privacyWarning}</p>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
@@ -470,32 +616,42 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
             <PhotoUploader images={images} onChange={setImages} />
 
             {reportType === 'found' ? (
-              <div className="p-4 rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50/50 dark:bg-teal-950/30 space-y-3">
-                <label className="flex items-start gap-2.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={depositedWithOffice}
-                    onChange={(e) => setDepositedWithOffice(e.target.checked)}
-                    className="mt-0.5 rounded border-slate-300 text-brandTeal-600 focus:ring-brandTeal-600"
-                  />
-                  <div>
-                    <span className="text-xs font-bold text-slate-900 dark:text-white">
-                      Deposited with Campus Security / Lost &amp; Found Desk
-                    </span>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                      Check this if you have handed the item to campus security, library desk, or student affairs staff.
-                    </p>
-                  </div>
-                </label>
+              <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/40 dark:bg-blue-950/30 space-y-4">
+                <Select
+                  label="Current Custody Status *"
+                  value={custodyStatus}
+                  onChange={(e) => {
+                    const next = e.target.value as CustodyStatusType;
+                    setCustodyStatus(next);
+                    setDepositedWithOffice(
+                      next === 'DEPOSITED_SECURITY_DESK' || next === 'DEPOSITED_LOST_FOUND_OFFICE'
+                    );
+                  }}
+                >
+                  {CUSTODY_STATUS_OPTIONS.filter((o) => o.id !== 'RETURNED_TO_OWNER').map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </Select>
 
-                {depositedWithOffice && (
+                {(custodyStatus === 'DEPOSITED_SECURITY_DESK' ||
+                  custodyStatus === 'DEPOSITED_LOST_FOUND_OFFICE') && (
                   <Input
-                    label="Custody Desk Reference"
-                    placeholder="e.g. Student Union Room 104, Main Gate Security Desk"
+                    label="Approved Custody Desk Notes (Optional)"
+                    placeholder="e.g. Left with Security Desk staff at Main Reception"
                     value={officeLocationNotes}
                     onChange={(e) => setOfficeLocationNotes(e.target.value)}
                   />
                 )}
+
+                <Input
+                  label="Optional Verification Question for Claimants"
+                  placeholder="e.g. What sticker or wallpaper is on the device?"
+                  value={finderQuestion}
+                  onChange={(e) => setFinderQuestion(e.target.value)}
+                  helperText="Withhold at least one unique detail so only the true owner can answer."
+                />
               </div>
             ) : (
               <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/40 dark:bg-amber-950/30 space-y-3">
@@ -563,7 +719,7 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
                 <div>
                   <span className="text-slate-500">Category</span>
                   <p className="font-semibold text-slate-800 dark:text-slate-200">
-                    {CATEGORY_LABELS[category].label}
+                    {ITEM_CATEGORY_MAP[category]?.label || category}
                   </p>
                 </div>
                 <div>

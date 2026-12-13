@@ -38,11 +38,32 @@ const envSchema = z.object({
   DATABASE_URL: z.string().optional(),
   DIRECT_URL: z.string().optional(),
 
-  // Application Origin
+  // Application Origin & University-First Feature Flags
   APP_URL: z.string().optional(),
+  NEXT_PUBLIC_APP_URL: z.string().optional(),
   VERCEL_URL: z.string().optional(),
   VERCEL_ENV: z.enum(['production', 'preview', 'development']).optional(),
   VERCEL_PROJECT_PRODUCTION_URL: z.string().optional(),
+  DEFAULT_INSTITUTION_SLUG: z.string().default('iilm-university'),
+  ENABLE_MULTI_UNIVERSITY: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true' || v === '1'),
+  NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true' || v === '1'),
+
+  // Bot Protection (Cloudflare Turnstile) & Optional OAuth / Web Push
+  NEXT_PUBLIC_TURNSTILE_SITE_KEY: z.string().optional(),
+  TURNSTILE_SECRET_KEY: z.string().optional(),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  NEXT_PUBLIC_SUPABASE_URL: z.string().optional(),
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: z.string().optional(),
+  NEXT_PUBLIC_VAPID_PUBLIC_KEY: z.string().optional(),
+  VAPID_PRIVATE_KEY: z.string().optional(),
+  VAPID_SUBJECT: z.string().optional(),
 
   // Cryptographic Secrets
   AUTH_SECRET: z.string().optional(),
@@ -56,7 +77,7 @@ const envSchema = z.object({
   // Email Delivery
   EMAIL_PROVIDER: z.enum(['resend', 'smtp', 'test']).optional(),
   RESEND_API_KEY: z.string().optional(),
-  EMAIL_FROM: z.string().default('LostLink <noreply@lostlink.org>'),
+  EMAIL_FROM: z.string().default('LostLink <noreply@mail.lostlink.cv>'),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
   SMTP_USER: z.string().optional(),

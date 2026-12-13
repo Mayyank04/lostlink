@@ -5,10 +5,12 @@ import {
   requireAuth,
   requireCollegeMembership,
   isCollegeAdminFor,
+  isCampusCustodyStaffFor,
   errorResponse,
 } from '@/lib/auth/tenant';
 import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
-import { ItemStatus } from '@prisma/client';
+import { triggerMatchingEngineForItem } from '@/lib/matching/matchEngine';
+import { CustodyStatus, ItemStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,6 +19,14 @@ const updateItemSchema = z.object({
   title: z.string().trim().min(2).max(160).optional(),
   description: z.string().trim().min(5).max(2000).optional(),
   status: z.enum(['OPEN', 'CLAIM_PENDING', 'RETURNED', 'CLOSED']).optional(),
+  custodyStatus: z
+    .enum([
+      'WITH_FINDER',
+      'DEPOSITED_SECURITY_DESK',
+      'DEPOSITED_LOST_FOUND_OFFICE',
+      'RETURNED_TO_OWNER',
+    ])
+    .optional(),
   locationDescription: z.string().trim().min(2).max(200).optional(),
 });
 
@@ -78,6 +88,8 @@ export async function GET(
         dateIncident: item.occurredAt.toISOString(),
         locationDescription: item.locationBuilding,
         status: item.status,
+        custodyStatus: item.custodyStatus,
+        finderQuestions: item.finderQuestions ? JSON.parse(item.finderQuestions) : [],
         depositedWithOffice: item.depositedWithOffice,
         collegeId: item.collegeId,
         collegeName: item.college.name,
@@ -125,8 +137,9 @@ export async function PATCH(
 
     const isOwner = user.id === existing.reporterId;
     const isAdmin = isCollegeAdminFor(user, existing.collegeId);
+    const isCustodyStaff = isCampusCustodyStaffFor(user, existing.collegeId);
 
-    if (!isOwner && !isAdmin) {
+    if (!isOwner && !isAdmin && !isCustodyStaff) {
       return NextResponse.json(
         { error: 'You are not authorized to update this item report' },
         { status: 403 }
@@ -143,9 +156,31 @@ export async function PATCH(
     }
 
     const updateData: Record<string, unknown> = {};
-    if (result.data.title) updateData.name = result.data.title;
-    if (result.data.description) updateData.description = result.data.description;
-    if (result.data.locationDescription) updateData.locationBuilding = result.data.locationDescription;
+    let shouldRematch = false;
+    if (result.data.title && (isOwner || isAdmin)) {
+      updateData.name = result.data.title;
+      shouldRematch = true;
+    }
+    if (result.data.description && (isOwner || isAdmin)) {
+      updateData.description = result.data.description;
+      shouldRematch = true;
+    }
+    if (result.data.locationDescription && (isOwner || isAdmin)) {
+      updateData.locationBuilding = result.data.locationDescription;
+      shouldRematch = true;
+    }
+    if (result.data.custodyStatus) {
+      if (result.data.custodyStatus === CustodyStatus.RETURNED_TO_OWNER && !isAdmin && !isCustodyStaff) {
+        return NextResponse.json(
+          { error: 'Only verified handover completion or campus security staff can mark an item returned.' },
+          { status: 403 }
+        );
+      }
+      updateData.custodyStatus = result.data.custodyStatus;
+      updateData.depositedWithOffice =
+        result.data.custodyStatus === CustodyStatus.DEPOSITED_SECURITY_DESK ||
+        result.data.custodyStatus === CustodyStatus.DEPOSITED_LOST_FOUND_OFFICE;
+    }
 
     if (result.data.status) {
       if (!isAdmin) {
@@ -191,6 +226,11 @@ export async function PATCH(
       return item;
     });
 
+    // Automatically re-run bounded matching when relevant item details change on an active report
+    if (shouldRematch && (updated.status === ItemStatus.OPEN || updated.status === ItemStatus.POTENTIAL_MATCH)) {
+      await triggerMatchingEngineForItem(updated.id).catch(() => {});
+    }
+
     return NextResponse.json({
       message: 'Item updated successfully',
       item: {
@@ -200,6 +240,8 @@ export async function PATCH(
         description: updated.description,
         locationDescription: updated.locationBuilding,
         status: updated.status,
+        custodyStatus: updated.custodyStatus,
+        depositedWithOffice: updated.depositedWithOffice,
       },
     });
   } catch (error) {

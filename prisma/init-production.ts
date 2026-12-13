@@ -47,35 +47,45 @@ interface ApprovedCollegeSeedSpec {
   }>;
 }
 
+const iilmDomains = (process.env.INIT_IILM_DOMAINS || 'iilm.edu')
+  .split(',')
+  .map((d) => d.trim().toLowerCase())
+  .filter(Boolean);
+
 const APPROVED_COLLEGE_CATALOG: Record<string, ApprovedCollegeSeedSpec> = {
   iilm: {
-    slug: 'iilm-university',
+    slug: (process.env.DEFAULT_INSTITUTION_SLUG || 'iilm-greater-noida').trim().toLowerCase(),
     name: 'IILM University, Greater Noida',
     shortName: 'IILM',
-    emailDomains: ['iilm.edu'],
+    emailDomains: iilmDomains.length > 0 ? iilmDomains : ['iilm.edu'],
     city: 'Greater Noida',
     state: 'Uttar Pradesh',
     country: 'India',
-    primaryColor: '#0F766E',
-    institutionType: 'Private University',
+    primaryColor: '#2563EB',
+    institutionType: 'University',
     website: 'https://iilm.edu',
-    address: 'Plot 16-18, Knowledge Park II, Greater Noida, Uttar Pradesh 201306',
-    contactEmail: 'lostfound@iilm.edu',
+    address: 'Knowledge Park II, Greater Noida, Uttar Pradesh, India',
+    contactEmail: process.env.INIT_IILM_CONTACT_EMAIL || 'support@lostlink.cv',
     campuses: [
       {
         code: 'IILM-GN',
-        name: 'Greater Noida Main Campus',
-        addressLabel: 'Plot 16-18, Knowledge Park II, Greater Noida',
-        lostFoundDeskRoom: 'Academic Block A — Reception & Security Desk',
-        operatingHours: 'Mon - Sat: 8:30 AM - 6:00 PM IST',
-        contactEmail: 'security.gn@iilm.edu',
+        name: 'Greater Noida Campus',
+        addressLabel: 'Greater Noida, Uttar Pradesh (configure exact desk room in Campus Admin)',
+        lostFoundDeskRoom: 'Approved Campus Security / Lost-and-Found Desk (configure in Admin)',
+        operatingHours: 'Configure official campus desk hours in Campus Admin',
+        contactEmail: process.env.INIT_IILM_CONTACT_EMAIL || 'support@lostlink.cv',
+        // Configurable location categories — university administrators replace/add verified building names
         locations: [
-          { name: 'Central Library', building: 'Academic Block A', floorLabel: '2nd Floor', locationType: 'library', hasDesk: false },
-          { name: 'Main Security & Custody Desk', building: 'Academic Block A', floorLabel: 'Ground Floor', locationType: 'desk', hasDesk: true },
-          { name: 'Student Cafeteria', building: 'Student Center', floorLabel: 'Ground Floor', locationType: 'canteen', hasDesk: false },
-          { name: 'Engineering Labs Wing', building: 'Academic Block B', floorLabel: '1st Floor', locationType: 'lab', hasDesk: false },
-          { name: 'Auditorium & Seminar Hall', building: 'Academic Block C', floorLabel: 'Ground Floor', locationType: 'auditorium', hasDesk: false },
-          { name: 'Sports Complex & Ground', building: 'Sports Arena', locationType: 'sports', hasDesk: false },
+          { name: 'Security Desk / Lost & Found Office', building: 'Approved Security Desk', locationType: 'security_desk', hasDesk: true },
+          { name: 'Campus Reception', building: 'Main Reception', locationType: 'reception', hasDesk: true },
+          { name: 'Library', building: 'Campus Library', locationType: 'library', hasDesk: false },
+          { name: 'Academic Buildings & Classrooms', building: 'Academic Area', locationType: 'academic_building', hasDesk: false },
+          { name: 'Laboratories', building: 'Laboratory Area', locationType: 'laboratory', hasDesk: false },
+          { name: 'Cafeteria / Dining Area', building: 'Cafeteria', locationType: 'cafeteria', hasDesk: false },
+          { name: 'Hostel Common Areas', building: 'Hostel Common Area', locationType: 'hostel_common_area', hasDesk: false },
+          { name: 'Sports Facilities', building: 'Sports Area', locationType: 'sports_facility', hasDesk: false },
+          { name: 'Auditorium', building: 'Auditorium', locationType: 'auditorium', hasDesk: false },
+          { name: 'Parking Areas', building: 'Campus Parking', locationType: 'parking_area', hasDesk: false },
         ],
       },
     ],

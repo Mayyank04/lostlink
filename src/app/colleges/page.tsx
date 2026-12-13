@@ -24,6 +24,44 @@ import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import Link from 'next/link';
 
+function SingleUniversityNotice() {
+  const { activeCollege } = useAuth();
+  return (
+    <div className="container mx-auto px-4 sm:px-6 py-16 max-w-2xl">
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 space-y-5">
+        <div className="w-11 h-11 rounded-xl bg-brandTeal-50 dark:bg-brandTeal-950 border border-brandTeal-200 dark:border-brandTeal-900 text-brandTeal-700 dark:text-brandTeal-300 flex items-center justify-center">
+          <School className="w-5 h-5" />
+        </div>
+        <div className="space-y-2">
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+            {activeCollege?.id ? activeCollege.name : 'IILM University, Greater Noida'}
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            LostLink is currently launching exclusively for IILM University, Greater Noida. Public multi-university onboarding is disabled during the initial campus pilot.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-3 pt-2">
+          <Link href="/register">
+            <Button type="button" variant="primary" size="sm">
+              Register as a Student
+            </Button>
+          </Link>
+          <Link href="/login">
+            <Button type="button" variant="outline" size="sm">
+              Sign In
+            </Button>
+          </Link>
+          <Link href="/contact">
+            <Button type="button" variant="ghost" size="sm">
+              Contact Support
+            </Button>
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CollegesPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -547,6 +585,10 @@ function CollegesPageContent() {
 }
 
 export default function CollegesPage() {
+  if (process.env.NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY !== 'true') {
+    return <SingleUniversityNotice />;
+  }
+
   return (
     <Suspense
       fallback={

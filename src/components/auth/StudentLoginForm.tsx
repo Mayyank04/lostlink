@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
+import { TurnstileWidget } from '@/components/security/TurnstileWidget';
 import {
   CheckCircle2,
   AlertCircle,
@@ -16,6 +17,7 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface DetectedCollege {
@@ -49,8 +51,10 @@ function StudentLoginFormContent() {
       } else if (
         user.role === 'college_admin' ||
         user.role === 'college_moderator' ||
+        user.role === 'campus_security' ||
         (user.role as string) === 'COLLEGE_ADMIN' ||
-        (user.role as string) === 'COLLEGE_MODERATOR'
+        (user.role as string) === 'COLLEGE_MODERATOR' ||
+        (user.role as string) === 'CAMPUS_SECURITY'
       ) {
         router.replace('/college-admin');
       } else if (!user.isOnboarded) {
@@ -68,7 +72,14 @@ function StudentLoginFormContent() {
   const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [mfaPromptVisible, setMfaPromptVisible] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(
+    process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === 'true'
+  );
+  const oauthError = searchParams.get('error');
 
   // Status & loading
   const [isLoading, setIsLoading] = useState(false);
@@ -89,13 +100,22 @@ function StudentLoginFormContent() {
   // Resend cooldown timer (60s)
   const [cooldown, setCooldown] = useState(0);
 
-  // Fetch server-authoritative sandbox status
+  // Fetch server-authoritative sandbox status & public auth config
   useEffect(() => {
     fetch('/api/auth/sandbox-status')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data) {
           setSandboxStatus(data);
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/config/public')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (typeof data?.googleOAuthEnabled === 'boolean') {
+          setGoogleOAuthEnabled(data.googleOAuthEnabled);
         }
       })
       .catch(() => {});
@@ -209,18 +229,24 @@ function StudentLoginFormContent() {
     }
   };
 
-  // Alternative: Password Login Handler
+  // Alternative: Password Login Handler (with optional TOTP MFA + Turnstile)
   const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) return;
 
     setIsLoading(true);
     try {
-      const res = await login(email.trim(), password);
+      const res = await login(email.trim(), password, {
+        totpCode: mfaPromptVisible ? totpCode.trim() : undefined,
+        turnstileToken: turnstileToken || undefined,
+      });
       if (res.success) {
         success('Signed In Successfully', 'Welcome back to LostLink.');
         const target = res.redirectTo || '/dashboard';
         router.push(target);
+      } else if (res.mfaRequired) {
+        setMfaPromptVisible(true);
+        error('Authenticator Code Required', res.error || 'Enter your 6-digit TOTP or recovery code.');
       } else {
         error('Sign In Failed', res.error || 'Invalid institutional email or password.');
       }
@@ -256,6 +282,19 @@ function StudentLoginFormContent() {
 
   return (
     <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
+      {oauthError && (
+        <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
+          <span>
+            {oauthError === 'membership_pending'
+              ? 'Your campus membership is awaiting administrator review before sign-in.'
+              : oauthError === 'account_suspended'
+              ? 'This account is currently suspended. Contact your campus administrator.'
+              : 'Google sign-in could not be completed. Use your verified campus email or password.'}
+          </span>
+        </div>
+      )}
+
       {/* Sandbox Mode Notification Banner */}
       {sandboxStatus.enabled && (
         <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/80 dark:bg-amber-950/30 p-3.5 flex items-start gap-3 text-xs">
@@ -349,6 +388,20 @@ function StudentLoginFormContent() {
               </>
             )}
           </Button>
+
+          {googleOAuthEnabled && (
+            <div className="pt-1">
+              <a
+                href="/api/auth/google"
+                className="w-full inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold transition-colors"
+              >
+                Continue with Google (Campus Email)
+              </a>
+              <p className="mt-1.5 text-[11px] text-center text-slate-500">
+                Personal Gmail accounts require administrator-reviewed Student ID approval.
+              </p>
+            </div>
+          )}
 
           <div className="pt-2 text-center">
             <button
@@ -510,6 +563,25 @@ function StudentLoginFormContent() {
               </button>
             </div>
           </div>
+
+          {mfaPromptVisible && (
+            <div className="p-3.5 rounded-xl bg-brandTeal-50/70 dark:bg-brandTeal-950/30 border border-brandTeal-200 dark:border-brandTeal-900 space-y-2">
+              <div className="flex items-center gap-1.5 text-brandTeal-800 dark:text-brandTeal-300 font-semibold text-xs">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>Two-Factor Verification</span>
+              </div>
+              <Input
+                label="Authenticator Code or Recovery Code *"
+                placeholder="123456 or XXXX-XXXX"
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
+                required
+                autoComplete="one-time-code"
+              />
+            </div>
+          )}
+
+          <TurnstileWidget onVerify={setTurnstileToken} />
 
           <Button
             type="submit"

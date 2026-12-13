@@ -26,6 +26,7 @@ enum CollegeStatus {
 
 enum UserRole {
   STUDENT
+  CAMPUS_SECURITY
   COLLEGE_MODERATOR
   COLLEGE_ADMIN
   PLATFORM_ADMIN
@@ -47,6 +48,13 @@ enum MembershipStatus {
 enum ItemReportType {
   LOST
   FOUND
+}
+
+enum CustodyStatus {
+  WITH_FINDER
+  DEPOSITED_SECURITY_DESK
+  DEPOSITED_LOST_FOUND_OFFICE
+  RETURNED_TO_OWNER
 }
 
 enum ItemStatus {
@@ -222,6 +230,10 @@ model User {
   isDemoUser    Boolean    @default(false)
   mustChangePassword Boolean @default(false)
   isOnboarded   Boolean    @default(false)
+  mfaEnabled    Boolean    @default(false)
+  mfaSecret     String?    // Encrypted TOTP secret (AES-256-GCM)
+  mfaRecoveryCodes String[] @default([])
+  googleSub     String?    @unique
   lastLoginAt   DateTime?
   createdAt     DateTime   @default(now())
   updatedAt     DateTime   @updatedAt
@@ -239,6 +251,7 @@ model User {
   claimStatusActions       ClaimStatusHistory[]      @relation("ActorClaimStatusHistory")
   notificationPreference   NotificationPreference?
   moderationActions        ModerationAction[]        @relation("ActorModerationActions")
+  pushSubscriptions        PushSubscription[]
 
   @@index([email])
   @@index([role])
@@ -315,8 +328,12 @@ model Item {
   occurredAt          DateTime
   reportedAt          DateTime        @default(now())
   status              ItemStatus      @default(OPEN)
+  custodyStatus       CustodyStatus   @default(WITH_FINDER)
   depositedWithOffice Boolean         @default(false)
   officeLocationNotes String?
+  finderQuestions     String?         // Optional JSON array of verification questions from finder
+  idempotencyKey      String?         @unique // Prevents duplicate report submissions on retry/reconnect
+  expiresAt           DateTime?       // Configurable report expiration window
   viewsCount          Int             @default(0)
   isArchived          Boolean         @default(false)
   createdAt           DateTime        @default(now())
@@ -851,5 +868,20 @@ model ModerationAction {
   @@index([collegeId])
   @@index([targetType, targetId])
   @@index([createdAt])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 

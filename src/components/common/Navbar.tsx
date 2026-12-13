@@ -28,13 +28,14 @@ import {
 
 export const Navbar: React.FC = () => {
   const pathname = usePathname();
-  const { user, role, serverAuthenticated, isDemoMode } = useAuth();
+  const { user, role, activeCollege, serverAuthenticated, isDemoMode } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [unreadMessages, setUnreadMessages] = useState(0);
 
   const isSignedIn = Boolean(user && (serverAuthenticated || isDemoMode));
+  const multiUniversityEnabled = process.env.NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY === 'true';
 
   useEffect(() => {
     if (!isSignedIn || !user) {
@@ -72,29 +73,36 @@ export const Navbar: React.FC = () => {
   };
 
   const publicLinks: NavLinkItem[] = [
-    { label: 'Colleges', href: '/colleges', icon: School },
+    ...(multiUniversityEnabled ? [{ label: 'Colleges', href: '/colleges', icon: School }] : []),
     { label: 'About', href: '/about', icon: Building2 },
     { label: 'Help & Safety', href: '/help', icon: HelpCircle },
   ];
 
   const normalizedRole = role?.toLowerCase();
-  const isAdminUser =
+  const isStaffUser =
     isSignedIn &&
     (normalizedRole === 'college_admin' ||
       normalizedRole === 'platform_admin' ||
-      normalizedRole === 'college_moderator');
+      normalizedRole === 'college_moderator' ||
+      normalizedRole === 'campus_security');
 
   const authenticatedLinks: NavLinkItem[] = [
-    { label: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
-    { label: 'Discover', href: '/discover', icon: Compass },
+    { label: 'Overview', href: '/dashboard', icon: LayoutDashboard },
+    { label: 'Explore', href: '/discover', icon: Compass },
     { label: 'Matches', href: '/matches', icon: Target },
     { label: 'Claims', href: '/claims', icon: ShieldCheck },
     { label: 'Messages', href: '/messages', icon: MessageSquare, badge: unreadMessages },
-    ...(!isAdminUser ? [{ label: 'Colleges', href: '/colleges', icon: School }] : []),
+    ...(!isStaffUser && multiUniversityEnabled
+      ? [{ label: 'Colleges', href: '/colleges', icon: School }]
+      : []),
   ];
 
-  if (isAdminUser) {
-    authenticatedLinks.push({ label: 'College Admin', href: '/college-admin', icon: Building2 });
+  if (isStaffUser) {
+    authenticatedLinks.push({
+      label: normalizedRole === 'campus_security' ? 'Campus Desk' : 'University Admin',
+      href: '/college-admin',
+      icon: Building2,
+    });
   }
   if (isSignedIn && normalizedRole === 'platform_admin') {
     authenticatedLinks.push({ label: 'Platform Admin', href: '/platform-admin', icon: ShieldAlert });
@@ -135,13 +143,21 @@ export const Navbar: React.FC = () => {
             </span>
           </Link>
 
-          {isSignedIn && !isAdminUser && (
+          {isSignedIn && !isStaffUser && multiUniversityEnabled && (
             <>
               <div className="hidden 2xl:block h-5 w-px bg-slate-200 dark:bg-slate-700" />
               <div className="hidden 2xl:block max-w-[180px]">
                 <CollegeSwitcher compact />
               </div>
             </>
+          )}
+
+          {!multiUniversityEnabled && (
+            <span className="hidden xl:inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
+              {activeCollege?.shortName ||
+                activeCollege?.name?.split(',')[0] ||
+                'IILM University'}
+            </span>
           )}
         </div>
 
@@ -177,17 +193,17 @@ export const Navbar: React.FC = () => {
 
         {/* Right: Actions, Notifications, Theme, User */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {isSignedIn && !isAdminUser && (
+          {isSignedIn && !isStaffUser && (
             <div className="hidden lg:flex items-center gap-1.5">
               <Link
                 href="/report/lost"
-                className="inline-flex items-center justify-center h-8 px-3 rounded-lg text-xs font-medium border border-rose-200 hover:bg-rose-50 text-rose-700 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950/40 transition-colors"
+                className="inline-flex items-center justify-center h-8 px-3 rounded-lg text-xs font-semibold border border-amber-300 hover:bg-amber-50 text-amber-800 dark:border-amber-800 dark:text-amber-300 dark:hover:bg-amber-950/40 transition-colors"
               >
                 Report Lost
               </Link>
               <Link
                 href="/report/found"
-                className="inline-flex items-center justify-center h-8 px-3 rounded-lg text-xs font-medium bg-brandTeal-700 hover:bg-brandTeal-800 text-white transition-colors"
+                className="inline-flex items-center justify-center h-8 px-3 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white transition-colors"
               >
                 <PlusCircle className="w-3.5 h-3.5 mr-1" />
                 Report Found
@@ -284,22 +300,24 @@ export const Navbar: React.FC = () => {
         >
           {isSignedIn && (
             <>
-              <div className="pt-1">
-                <CollegeSwitcher />
-              </div>
+              {multiUniversityEnabled && (
+                <div className="pt-1">
+                  <CollegeSwitcher />
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2">
                 <Link
                   href="/report/lost"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="inline-flex items-center justify-center h-9 px-3 rounded-lg text-xs font-semibold border border-rose-300 text-rose-700 dark:border-rose-900 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                  className="inline-flex items-center justify-center h-9 px-3 rounded-lg text-xs font-semibold border border-amber-300 text-amber-800 dark:border-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 transition-colors"
                 >
                   Report Lost
                 </Link>
                 <Link
                   href="/report/found"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="inline-flex items-center justify-center h-9 px-3 rounded-lg text-xs font-semibold bg-brandTeal-700 hover:bg-brandTeal-800 text-white transition-colors"
+                  className="inline-flex items-center justify-center h-9 px-3 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white transition-colors"
                 >
                   Report Found
                 </Link>

@@ -1,129 +1,72 @@
-# LostLink 2.0 — Design System Specification (DESIGN.md)
+# LostLink — University-First Design System Specification (DESIGN.md)
 
-This document establishes the official design system, visual direction, design tokens, typography scale, layout rules, component standards, and anti-patterns for LostLink 2.0.
+This document defines the official visual direction, color tokens, typography scale, navigation architecture, PWA ergonomics, accessibility floor, and anti-patterns for **LostLink** (`https://lostlink.cv`), launching first for **IILM University, Greater Noida, India**, with multi-university expansion behind explicit feature flags.
 
 ---
 
 ## 1. Product Identity & Domain Direction
 
 ### 1.1 Purpose
-LostLink 2.0 is a secure, multi-university lost and found management platform. It replaces informal social media posts and scattered bulletin boards with an accountable, privacy-preserving, institutional campus workflow.
+LostLink is a free, university-first Progressive Web App (PWA) for campus lost-and-found recovery. It replaces scattered messaging groups and paper security desk ledgers with a simple, privacy-preserving workflow that first-time students can use immediately on any phone or desktop browser.
 
 ### 1.2 Core Design Principles
-1. **Institutional Trust & Restraint:** The visual language reflects academic infrastructure, public safety custody desks, and student affairs offices. We avoid whimsical SaaS decorations, saturated neon colors, and gimmicky AI metaphors.
-2. **Deterministic Clarity:** Matching and claims are mathematically explainable (rule-based similarity scores across 6 weighted factors: Category 25%, Keywords 25%, Color 15%, Brand 10%, Location 15%, Timeline 10%). Icons and UI copy must reflect deterministic algorithms, not "magical AI".
-3. **Zero-Knowledge Privacy by Design:** The UI strictly separates public item metadata from confidential ownership escrow proofs (serial snippets, lockscreen contents, identifying marks).
-4. **Equal Edges & Compositional Balance:** Sections maintain equal vertical rhythm and structured grid alignments. We reject arbitrary bento box collages and floating gradient orbs.
-5. **Authentic Product Content:** Every screen displays real platform capabilities, accurate academic terms, and transparent demonstration labels. Never use fabricated testimonials, unverified statistics, or fake partner logos.
+1. **Approachable University Clarity:** Clean surfaces, crisp 1px borders, legible type, and obvious primary actions (`Report Lost Item`, `Report Found Item`).
+2. **Transparent Deterministic Matching:** Match scores are explainable across 7 tunable rule-based dimensions (Category 20%, Name 20%, Description 15%, Location 15%, Date 10%, Brand 10%, Color 10%). Copy never claims paid AI or guarantees ownership from a score.
+3. **Privacy & Campus Safety First:** Public item metadata is strictly separated from encrypted private ownership proofs. Students never expose phone numbers, room numbers, or identity documents publicly.
+4. **Mobile-First PWA Ergonomics:** Thumb-reachable 5-tab mobile bottom navigation (`Home`, `Explore`, `Report`, `Inbox`, `Profile`), iPhone safe-area inset handling, `>= 44×44px` touch targets, and zero horizontal overflow down to `320px`.
+5. **Restraint Over Decoration:** No floating gradient blur orbs, no heavy glassmorphism, no WebGL/Three.js, no fabricated metrics or fake university endorsement claims.
 
 ---
 
 ## 2. Color System & Semantic Tokens
 
-LostLink uses an academic teal and deep slate palette, supplemented by clear semantic status tokens.
+### 2.1 Core Light & Dark Palette
+- **Light Mode Canvas & Surfaces:**
+  - Background: `#F8FAFC` (`slate-50`)
+  - Surface / Cards: `#FFFFFF`
+  - Border: `#E2E8F0` (`slate-200`)
+  - Text Primary: `#0F172A` (`slate-900`)
+  - Text Secondary: `#64748B` (`slate-500`) / `#475569` (`slate-600`)
+- **Primary Brand (University Blue):**
+  - Primary Action: `#2563EB` (`blue-600`)
+  - Primary Hover: `#1D4ED8` (`blue-700`)
+  - Primary Dark: `#172554` (`blue-950`)
+  - Subtle Tint: `#EFF6FF` (`blue-50`) / Border `#BFDBFE` (`blue-200`)
+- **Dark Mode Canvas & Surfaces:**
+  - Canvas Dark: `#020617` (`slate-950`)
+  - Surface Dark: `#0F172A` (`slate-900`)
+  - Elevated Surface: `#1E293B` (`slate-800`)
+  - Primary Accent Dark: `#3B82F6` / `#60A5FA`
 
-### 2.1 Brand & Neutral Scales
-- **Primary Brand (Academic Teal):**
-  - `brandTeal-50`: `#F0FDFA` (Light tint backgrounds)
-  - `brandTeal-100`: `#CCFBF1` (Subtle selection highlight)
-  - `brandTeal-500`: `#14B8A6` (Active indicators)
-  - `brandTeal-600`: `#0D9488` (Interactive hover states)
-  - `brandTeal-700`: `#0F766E` (Primary button fill, brand accents, dark text on light)
-  - `brandTeal-800`: `#115E59` (Primary button active state)
-  - `brandTeal-900`: `#134E4A` (Deep surface tint)
-  - `brandTeal-950`: `#042F2E` (Dark mode surface accent)
-
-- **Neutral Canvas & Surfaces (Slate / Navy):**
-  - Canvas Light: `slate-50` (`#F8FAFC`) — Soft neutral base preventing pure white glare
-  - Surface Light (Cards / Panels): `#FFFFFF` — Crisp container surface with 1px border
-  - Border Light: `slate-200` (`#E2E8F0`) — Structural 1px separation
-  - Border Light Subtle: `slate-100` (`#F1F5F9`) — Internal divider lines
-  - Canvas Dark: `slate-950` (`#020617`) — Deep background
-  - Surface Dark: `slate-900` (`#0F172A`) — Card and panel surface
-  - Border Dark: `slate-800` (`#1E293B`) — Dark mode container border
-  - Text Primary: `slate-900` (`#0F172A`) on light / `white` (`#FFFFFF`) on dark
-  - Text Secondary: `slate-600` (`#475569`) on light / `slate-300` (`#CBD5E1`) on dark
-  - Text Muted: `slate-400` (`#94A3B8`) on light / `slate-500` (`#64748B`) on dark
-
-### 2.2 Semantic Status Tokens
-Status indicators are strictly bound to functional states:
-| State | Light Background | Border Token | Text Token | Indicator Dot | Meaning |
-|---|---|---|---|---|---|
-| **Lost Report** | `rose-50` (`#FFF1F2`) | `rose-200` (`#FECDD3`) | `rose-700` (`#BE123C`) | `rose-500` | Item reported lost by owner |
-| **Found Report** | `teal-50` (`#F0FDFA`) | `teal-200` (`#99F6E4`) | `teal-700` (`#0F766E`) | `teal-500` | Item recovered on campus |
-| **Potential Match** | `indigo-50` (`#EEF2FF`) | `indigo-200` (`#C7D2FE`) | `indigo-700` (`#4338CA`) | `indigo-500` | Correlated by match engine |
-| **Claim Under Review** | `amber-50` (`#FEFCE8`) | `amber-200` (`#FDE047`) | `amber-800` (`#854D0E`) | `amber-500` | Custody desk reviewing proof |
-| **Returned / Complete**| `emerald-50` (`#F0FDF4`)| `emerald-200` (`#BBF7D0`)| `emerald-700` (`#15803D`)| `emerald-500`| Physical handover completed |
+### 2.2 Semantic Status Tokens (Never Color-Alone — Always Paired With Label & Icon)
+| State | Text Token | Light Tint | Border | Meaning |
+| --- | --- | --- | --- | --- |
+| **Found Report** | `#15803D` (`green-700`) | `#F0FDF4` (`green-50`) | `#BBF7D0` (`green-200`) | Item found on campus |
+| **Lost Report** | `#B45309` (`amber-700`) | `#FFFBEB` (`amber-50`) | `#FDE68A` (`amber-200`) | Item reported lost by owner |
+| **Potential Match** | `#1D4ED8` (`blue-700`) | `#EFF6FF` (`blue-50`) | `#BFDBFE` (`blue-200`) | Deterministic match candidate |
+| **Claim Under Review** | `#B45309` (`amber-700`) | `#FEF3C7` (`amber-100`) | `#FCD34D` (`amber-300`) | Evidence review in progress |
+| **Returned / Resolved** | `#15803D` (`green-700`) | `#DCFCE7` (`green-100`) | `#86EFAC` (`green-300`) | Verified custody handover completed |
+| **Error / Disputed** | `#B91C1C` (`red-700`) | `#FEF2F2` (`red-50`) | `#FECACA` (`red-200`) | Action required or escalated dispute |
 
 ---
 
-## 3. Typography Scale & Hierarchy
-
-- **Primary Font Family:** Inter / Plus Jakarta Sans (`font-sans`)
-- **Monospace Font Family:** JetBrains Mono / ui-monospace (`font-mono`) — strictly used for Reference IDs, Exchange Verification Codes, and Serial Numbers.
-
-### 3.1 Scale & Leading
-| Level | Font Size | Line Height | Tracking | Weight | Typical Element |
-|---|---|---|---|---|---|
-| Display Hero | 40px–52px (`sm:text-5xl`) | 1.1 | `tracking-tight` | `font-black` (900) | Landing page hero headline |
-| H1 Section | 28px–36px (`text-3xl`) | 1.2 | `tracking-tight` | `font-bold` (700) | Major page headers & modal titles |
-| H2 Subtitle | 20px–24px (`text-xl`) | 1.25 | `tracking-tight` | `font-bold` (700) | Section headings & card titles |
-| H3 Component | 16px–18px (`text-base`) | 1.4 | `tracking-normal` | `font-semibold` (600) | Item card titles, table headers |
-| Body Default | 14px (`text-sm`) | 1.5 | `tracking-normal` | `font-normal` (400) | Form labels, description text |
-| Body Compact | 12px–13px (`text-xs`) | 1.5 | `tracking-normal` | `font-normal` (400) | Metadata, table cells, secondary copy |
-| Caption / Code | 11px–12px (`text-[11px]`) | 1.4 | `tracking-wide` | `font-mono font-medium` | Ref IDs, timestamps, exchange tokens |
+## 3. Typography & Time Formatting
+- **UI & Body Font:** `Inter` (`var(--font-sans)`)
+- **Display Headings:** `Plus Jakarta Sans` (`var(--font-display)`)
+- **Monospace:** `JetBrains Mono` (`var(--font-mono)`) — Reference IDs, 6-digit handover codes, timestamps, and score weights.
+- **Timezone:** All campus dates and timestamps display in **`Asia/Kolkata` (IST)** for the IILM University launch.
 
 ---
 
-## 4. Radius, Border & Elevation Scale
-
-### 4.1 Corner Radius Scale
-To maintain consistent geometry across all viewports:
-- **`rounded-md` (6px):** Badges, status pills, small code snippets, inline tags.
-- **`rounded-lg` (8px):** Form inputs, buttons, dropdown menu triggers.
-- **`rounded-xl` (12px):** Standard cards, table rows, image thumbnails.
-- **`rounded-2xl` (16px):** Modals, interactive demonstration panels, large feature containers.
-- **`rounded-full`:** Reserved exclusively for user profile avatars and status indicator dots.
-
-### 4.2 Elevation & Shadows
-- Avoid heavy, blurry `shadow-2xl` drop shadows.
-- Primary tactile definition is achieved via a crisp **1px border** (`border border-slate-200 dark:border-slate-800`).
-- Subtle elevation is used sparingly:
-  - `shadow-xs`: Buttons, small dropdowns
-  - `shadow-sm`: Interactive cards on hover (`hover:shadow-sm`)
-  - `shadow-md`: Floating modals and slide-overs
+## 4. Navigation Architecture
+- **Mobile (`< 768px`, authenticated):** Fixed bottom tab bar with safe-area padding (`Home`, `Explore`, `Report`, `Inbox`, `Profile`) + compact top bar with notifications, theme toggle, and drawer menu.
+- **Desktop (`>= 768px`, authenticated):** Clean top navigation bar (`Overview`, `Explore`, `Matches`, `Claims`, `Messages`, quick `Report Lost` / `Report Found`, notifications, theme, profile/settings) plus role-gated `Campus Admin` / `Platform Admin` entries.
+- **University-First Scope:** While `ENABLE_MULTI_UNIVERSITY=false`, multi-college pickers and public institution-application prompts stay hidden so students move directly into the IILM University experience.
 
 ---
 
-## 5. Iconography Conventions
-
-- **Library:** Lucide React icons.
-- **Principle:** Every icon must perform a distinct orientation or navigational purpose. No decorative filler.
-- **Replacements for AI Clichés:**
-  - `Sparkles` $\rightarrow$ Replaced with `Target`, `SlidersHorizontal`, or `Layers` for the deterministic matching radar.
-  - Emojis in titles/buttons $\rightarrow$ Replaced with standard SVG icons or clean semantic labels.
-  - Bouncing arrows $\rightarrow$ Replaced with static `ArrowRight` with gentle horizontal transition on hover.
-
----
-
-## 6. Motion & Interaction Standards
-
-1. **Duration:** 150ms–200ms maximum for UI transitions (`duration-150 ease-out`).
-2. **Hover States:**
-   - Buttons: Subtle brightness/background shift (`bg-brandTeal-700 hover:bg-brandTeal-800`).
-   - Cards: 1px border highlight (`hover:border-slate-300 dark:hover:border-slate-700`) and subtle 1px upward translation (`hover:-translate-y-0.5`).
-   - No continuous bouncing, spinning, or large scale zoom transforms (`hover:scale-105` is removed).
-3. **Accessibility:** All interactive elements feature high-contrast focus rings (`focus-visible:ring-2 focus-visible:ring-brandTeal-600 focus-visible:outline-none`).
-
----
-
-## 7. Anti-Patterns & Prohibited AI Tropes
-
-1. **No Harsh Multi-Hue Gradients:** No rainbow background gradients or artificial clip-text gradients across headlines.
-2. **No Pure White Glare:** Canvas surfaces use `slate-50` with distinct card borders.
-3. **No Radial Blur Orbs:** No floating `blur-3xl` gradient circles behind content.
-4. **No Bento Grid Puzzles:** Layouts are structured as clean procedural timelines, split inspection panels, or data tables.
-5. **No Fake Testimonials or Fabricated Metrics:** Any demonstration metrics must be explicitly identified as evaluation fixtures.
-6. **No "It's not X, it's Y" Marketing Slogans:** Copy is clear, declarative, and domain-accurate.
-7. **No Three Pricing Tiers:** LostLink is an institutional university platform without SaaS pricing plans.
-8. **No Repetitive Checkmark Bullets:** Use labeled attributes and structured rows instead.
+## 5. Accessibility & Motion Floor (WCAG 2.2 AA)
+- Visible high-contrast focus rings (`focus-visible:ring-2 focus-visible:ring-brandBlue-600`).
+- Minimum `44×44px` interactive tap targets on mobile controls.
+- Full keyboard navigation, skip-to-content link, semantic landmarks (`header`, `nav`, `main`, `footer`), `aria-live` status announcements, and descriptive `alt` text.
+- Subtle `150–200ms` CSS transitions only; full `prefers-reduced-motion: reduce` support.

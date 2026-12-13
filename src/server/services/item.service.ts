@@ -7,7 +7,8 @@ import { triggerMatchingEngineForItem } from '@/lib/matching/matchEngine';
 import { enqueueMatchingJob } from '@/lib/hybrid/queue';
 import { validateSafeUrl } from '@/lib/security/ssrf';
 import { NotFoundError, AuthorizationError, ValidationError } from '@/lib/errors';
-import { ItemReportType, ItemStatus, JobStatus, WorkerType } from '@prisma/client';
+import { getFreeTierQuotas } from '@/lib/config/institution';
+import { CustodyStatus, ItemReportType, ItemStatus, JobStatus, WorkerType } from '@prisma/client';
 import { prisma } from '@/lib/db';
 
 export interface CreateReportInput {
@@ -25,6 +26,9 @@ export interface CreateReportInput {
   locationDescription: string;
   isPublic?: boolean;
   depositedWithOffice?: boolean;
+  custodyStatus?: CustodyStatus;
+  finderQuestions?: string[];
+  idempotencyKey?: string | null;
   images?: Array<{ url: string; objectKey?: string; isPrimary?: boolean }>;
   privateEvidence?: Array<{
     evidenceType: string;
@@ -53,6 +57,34 @@ export const itemService = {
   async createReport(user: AuthenticatedUser, input: CreateReportInput) {
     // 1. Strict server-side verified membership check for target college
     requireCollegeMembership(user, input.collegeId);
+
+    // 1b. Idempotency check (prevents duplicate reports on reconnect / accidental double submit)
+    const cleanIdempotencyKey = input.idempotencyKey?.trim().slice(0, 128) || null;
+    if (cleanIdempotencyKey) {
+      const duplicate = await prisma.item.findFirst({
+        where: { idempotencyKey: cleanIdempotencyKey, reporterId: user.id },
+      });
+      if (duplicate) {
+        return duplicate;
+      }
+    }
+
+    // 1c. Configurable free-tier anti-abuse active report quota for student accounts
+    const quotas = getFreeTierQuotas();
+    if (user.role === 'STUDENT') {
+      const activeCount = await prisma.item.count({
+        where: {
+          reporterId: user.id,
+          isArchived: false,
+          status: { in: [ItemStatus.OPEN, ItemStatus.POTENTIAL_MATCH, ItemStatus.CLAIM_PENDING] },
+        },
+      });
+      if (activeCount >= quotas.maxActiveReportsPerUser) {
+        throw new ValidationError(
+          `Active report quota reached (maximum ${quotas.maxActiveReportsPerUser} active reports per account). Please close or archive resolved reports before submitting another.`
+        );
+      }
+    }
 
     // 2. Validate incident date
     const occurredAt = new Date(input.dateIncident);
@@ -97,9 +129,9 @@ export const itemService = {
       verifiedLocationId = validLoc.id;
     }
 
-    // 5. Validate image URLs (block javascript:, data:, blob:, SSRF URLs)
+    // 5. Validate image URLs (block javascript:, data:, blob:, SSRF URLs; enforce free-tier max images)
     const validatedImages: Array<{ url: string; objectKey?: string }> = [];
-    for (const img of (input.images || []).slice(0, 6)) {
+    for (const img of (input.images || []).slice(0, quotas.maxImagesPerReport)) {
       const check = validateSafeUrl(img.url, {
         allowedProtocols: ['https:', 'http:'],
         allowRelative: true,
@@ -131,6 +163,24 @@ export const itemService = {
     const randomSuffix = `${crypto.randomInt(100000, 1000000)}`;
     const reportNumber = `${prefix}-${new Date().getFullYear()}-${randomSuffix}`;
 
+    const resolvedCustodyStatus: CustodyStatus =
+      input.custodyStatus ||
+      (input.depositedWithOffice
+        ? CustodyStatus.DEPOSITED_LOST_FOUND_OFFICE
+        : CustodyStatus.WITH_FINDER);
+
+    const sanitizedFinderQuestions =
+      input.finderQuestions && input.finderQuestions.length > 0
+        ? JSON.stringify(
+            input.finderQuestions
+              .map((q) => q.trim().slice(0, 240))
+              .filter(Boolean)
+              .slice(0, 3)
+          )
+        : null;
+
+    const expiresAt = new Date(Date.now() + quotas.reportExpiryDays * 24 * 60 * 60 * 1000);
+
     const createdItem = await prisma.$transaction(async (tx) => {
       const item = await tx.item.create({
         data: {
@@ -146,7 +196,14 @@ export const itemService = {
           campusId,
           locationId: verifiedLocationId,
           locationBuilding: input.locationDescription.trim(),
-          depositedWithOffice: Boolean(input.depositedWithOffice),
+          custodyStatus: resolvedCustodyStatus,
+          depositedWithOffice:
+            Boolean(input.depositedWithOffice) ||
+            resolvedCustodyStatus === CustodyStatus.DEPOSITED_SECURITY_DESK ||
+            resolvedCustodyStatus === CustodyStatus.DEPOSITED_LOST_FOUND_OFFICE,
+          finderQuestions: sanitizedFinderQuestions,
+          idempotencyKey: cleanIdempotencyKey,
+          expiresAt,
           reporterId: user.id,
           status: ItemStatus.OPEN,
         },

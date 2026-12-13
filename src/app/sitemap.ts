@@ -1,4 +1,5 @@
 import type { MetadataRoute } from 'next';
+import { isMultiUniversityEnabled } from '@/lib/config/institution';
 
 function getBaseUrl(): string {
   const raw =
@@ -7,17 +8,20 @@ function getBaseUrl(): string {
     (process.env.VERCEL_PROJECT_PRODUCTION_URL
       ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
       : undefined) ||
-    'https://lostlink.vercel.app';
+    'https://lostlink.cv';
   return raw.replace(/\/$/, '');
 }
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const baseUrl = getBaseUrl();
   const lastModified = new Date();
+  const multiUniversity = isMultiUniversityEnabled();
 
   const publicPaths = [
     { path: '/', priority: 1.0, changeFrequency: 'weekly' as const },
-    { path: '/colleges', priority: 0.9, changeFrequency: 'weekly' as const },
+    ...(multiUniversity
+      ? [{ path: '/colleges', priority: 0.9, changeFrequency: 'weekly' as const }]
+      : []),
     { path: '/about', priority: 0.7, changeFrequency: 'monthly' as const },
     { path: '/help', priority: 0.7, changeFrequency: 'monthly' as const },
     { path: '/faq', priority: 0.7, changeFrequency: 'monthly' as const },

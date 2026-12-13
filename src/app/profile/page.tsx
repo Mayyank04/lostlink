@@ -16,6 +16,9 @@ import {
   CheckCircle2,
   Trash2,
   LogOut,
+  Download,
+  KeyRound,
+  Bell,
 } from 'lucide-react';
 
 export default function ProfilePage() {
@@ -30,6 +33,206 @@ export default function ProfilePage() {
 
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Data export state
+  const [isExporting, setIsExporting] = useState(false);
+
+  // Two-Factor Authentication (TOTP MFA) state
+  const [mfaSetupData, setMfaSetupData] = useState<{ secret: string; otpauthUrl: string } | null>(
+    null
+  );
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaRecoveryCodes, setMfaRecoveryCodes] = useState<string[] | null>(null);
+  const [mfaDisablePassword, setMfaDisablePassword] = useState('');
+  const [mfaDisableCode, setMfaDisableCode] = useState('');
+  const [mfaBusy, setMfaBusy] = useState(false);
+
+  // Optional Browser Web Push state
+  const [pushSupported, setPushSupported] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushVapidKey, setPushVapidKey] = useState<string | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+
+  useEffect(() => {
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      'serviceWorker' in navigator &&
+      'PushManager' in window
+    ) {
+      setPushSupported(true);
+      fetch('/api/notifications/push')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data) {
+            setPushSubscribed(Boolean(data.subscribed));
+            setPushVapidKey(typeof data.vapidPublicKey === 'string' ? data.vapidPublicKey : null);
+          }
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  const handleExportData = async () => {
+    setIsExporting(true);
+    try {
+      const res = await fetch('/api/users/me/export', { cache: 'no-store' });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        error('Export Failed', errData.error || 'Could not export your account data.');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `lostlink-data-export-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      success('Data Export Ready', 'Your LostLink JSON export has been downloaded.');
+    } catch {
+      error('Network Error', 'Unable to download your data export right now.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleStartMfaSetup = async () => {
+    setMfaBusy(true);
+    try {
+      const res = await fetch('/api/auth/mfa/setup', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        error('MFA Setup Failed', data.error || 'Could not start authenticator setup.');
+        return;
+      }
+      setMfaSetupData({ secret: data.secret, otpauthUrl: data.otpauthUri || data.otpauthUrl || '' });
+      setMfaRecoveryCodes(Array.isArray(data.recoveryCodes) ? data.recoveryCodes : null);
+    } catch {
+      error('Network Error', 'Could not reach MFA setup endpoint.');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleVerifyMfaSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaCode.trim()) return;
+    setMfaBusy(true);
+    try {
+      const res = await fetch('/api/auth/mfa/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: mfaCode.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        error('Verification Failed', data.error || 'Invalid authenticator code.');
+        return;
+      }
+      setMfaSetupData(null);
+      setMfaCode('');
+      await refreshUser();
+      success('Two-Factor Enabled', 'Authenticator app verification is now active on your account.');
+    } catch {
+      error('Network Error', 'Unable to verify authenticator code.');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleDisableMfa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaDisablePassword || !mfaDisableCode.trim()) return;
+    setMfaBusy(true);
+    try {
+      const res = await fetch('/api/auth/mfa/disable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          password: mfaDisablePassword,
+          code: mfaDisableCode.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        error('Could Not Disable MFA', data.error || 'Check your password and current code.');
+        return;
+      }
+      setMfaDisablePassword('');
+      setMfaDisableCode('');
+      setMfaRecoveryCodes(null);
+      await refreshUser();
+      success('Two-Factor Disabled', 'Authenticator app verification has been turned off.');
+    } catch {
+      error('Network Error', 'Unable to update MFA settings.');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleToggleWebPush = async () => {
+    if (!pushSupported) return;
+    setPushBusy(true);
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if (pushSubscribed) {
+        const existing = await reg.pushManager.getSubscription();
+        const endpoint = existing?.endpoint;
+        if (existing) await existing.unsubscribe();
+        await fetch('/api/notifications/push', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(endpoint ? { endpoint } : {}),
+        });
+        setPushSubscribed(false);
+        success('Browser Alerts Disabled', 'You will still receive in-app notifications.');
+      } else {
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') {
+          error('Permission Declined', 'Browser notifications remain turned off.');
+          return;
+        }
+        if (!pushVapidKey) {
+          error(
+            'Web Push Not Configured',
+            'Browser push alerts require VAPID keys on the server. In-app notifications remain active.'
+          );
+          return;
+        }
+        const padding = '='.repeat((4 - (pushVapidKey.length % 4)) % 4);
+        const base64 = (pushVapidKey + padding).replace(/-/g, '+').replace(/_/g, '/');
+        const rawData = window.atob(base64);
+        const applicationServerKey = Uint8Array.from(rawData, (char) => char.charCodeAt(0));
+
+        const subscription = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey,
+        });
+        const json = subscription.toJSON();
+        const res = await fetch('/api/notifications/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            endpoint: json.endpoint,
+            keys: json.keys,
+          }),
+        });
+        if (!res.ok) {
+          error('Subscription Failed', 'Could not save browser push subscription.');
+          return;
+        }
+        setPushSubscribed(true);
+        success('Browser Alerts Enabled', 'You will get generic match and handover alerts.');
+      }
+    } catch {
+      error('Push Error', 'Browser push alerts are unavailable on this device.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (user) {
@@ -202,6 +405,121 @@ export default function ProfilePage() {
             </div>
           </form>
 
+          {/* Two-Factor Authentication (TOTP MFA) */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-brandTeal-600 dark:text-brandTeal-400" />
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Two-Factor Authentication (Authenticator App)
+                </h2>
+              </div>
+              <span
+                className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                  user?.mfaEnabled
+                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                }`}
+              >
+                {user?.mfaEnabled ? 'Enabled' : 'Not Enabled'}
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Protect your account with an RFC 6238 TOTP authenticator app (Google Authenticator, Authy, 1Password, or Apple Passwords). Recommended for all university administrators, moderators, and campus security staff.
+            </p>
+
+            {mfaRecoveryCodes && mfaRecoveryCodes.length > 0 && (
+              <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-2 text-xs">
+                <p className="font-semibold text-amber-900 dark:text-amber-200">
+                  Save these single-use recovery codes now (shown only once):
+                </p>
+                <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] text-slate-900 dark:text-slate-100">
+                  {mfaRecoveryCodes.map((code) => (
+                    <span
+                      key={code}
+                      className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 text-center"
+                    >
+                      {code}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {!user?.mfaEnabled && !mfaSetupData && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleStartMfaSetup}
+                isLoading={mfaBusy}
+                className="text-xs"
+              >
+                Set Up Authenticator App
+              </Button>
+            )}
+
+            {mfaSetupData && (
+              <form onSubmit={handleVerifyMfaSetup} className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">
+                    Step 1: Add this setup key to your authenticator app
+                  </p>
+                  <p className="font-mono text-xs break-all select-all text-brandTeal-700 dark:text-brandTeal-300">
+                    {mfaSetupData.secret}
+                  </p>
+                </div>
+                <Input
+                  label="Step 2: Enter the 6-digit code from your app *"
+                  placeholder="123456"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                  required
+                />
+                <div className="flex gap-2">
+                  <Button type="submit" size="sm" variant="primary" isLoading={mfaBusy}>
+                    Verify &amp; Enable
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setMfaSetupData(null)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {user?.mfaEnabled && (
+              <form onSubmit={handleDisableMfa} className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                <p className="font-semibold text-slate-700 dark:text-slate-300">
+                  Turn off two-factor authentication
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Input
+                    label="Account Password *"
+                    type="password"
+                    value={mfaDisablePassword}
+                    onChange={(e) => setMfaDisablePassword(e.target.value)}
+                    required
+                  />
+                  <Input
+                    label="Current 6-Digit or Recovery Code *"
+                    value={mfaDisableCode}
+                    onChange={(e) => setMfaDisableCode(e.target.value)}
+                    required
+                  />
+                </div>
+                <Button type="submit" size="sm" variant="outline" isLoading={mfaBusy}>
+                  Disable Authenticator App
+                </Button>
+              </form>
+            )}
+          </div>
+
           {/* Privacy & Account Deletion */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -222,6 +540,51 @@ export default function ProfilePage() {
                   <CheckCircle2 className="w-3.5 h-3.5" /> Active
                 </span>
               </div>
+
+              <div className="flex items-center justify-between pt-3">
+                <div>
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">
+                    Export My Personal Data (JSON)
+                  </p>
+                  <p className="text-slate-500">
+                    Download your profile, reports, claims, notifications, and message history in a machine-readable file.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleExportData}
+                  isLoading={isExporting}
+                  className="text-xs shrink-0 ml-3"
+                >
+                  <Download className="w-3.5 h-3.5 mr-1" /> Export
+                </Button>
+              </div>
+
+              {pushSupported && (
+                <div className="flex items-center justify-between pt-3">
+                  <div>
+                    <p className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                      <Bell className="w-3.5 h-3.5 text-brandTeal-600" />
+                      Browser Push Alerts (Optional)
+                    </p>
+                    <p className="text-slate-500">
+                      Receive generic alerts for new matches, claims, and handovers. Private ownership evidence and message contents are never shown on your lock screen.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleToggleWebPush}
+                    isLoading={pushBusy}
+                    className="text-xs shrink-0 ml-3"
+                  >
+                    {pushSubscribed ? 'Disable' : 'Enable'}
+                  </Button>
+                </div>
+              )}
 
               <div className="flex items-center justify-between pt-3">
                 <div>

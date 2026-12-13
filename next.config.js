@@ -44,8 +44,10 @@ const imgSources = [
 const connectSources = [
   "'self'",
   'https://*.supabase.co',
+  'wss://*.supabase.co',
   'https://*.r2.cloudflarestorage.com',
   'https://*.amazonaws.com',
+  'https://challenges.cloudflare.com',
 ];
 
 for (const host of [supabaseHost, storagePublicHost, storageEndpointHost]) {
@@ -59,12 +61,14 @@ for (const host of [supabaseHost, storagePublicHost, storageEndpointHost]) {
 const cspDirectives = [
   "default-src 'self'",
   isProduction
-    ? "script-src 'self' 'unsafe-inline'"
-    : "script-src 'self' 'unsafe-eval' 'unsafe-inline'",
+    ? "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com"
+    : "script-src 'self' 'unsafe-eval' 'unsafe-inline' https://challenges.cloudflare.com",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   `img-src ${imgSources.join(' ')}`,
   `connect-src ${connectSources.join(' ')}`,
+  "frame-src 'self' https://challenges.cloudflare.com",
+  "worker-src 'self'",
   "object-src 'none'",
   "frame-ancestors 'none'",
   "base-uri 'self'",
@@ -93,8 +97,31 @@ const nextConfig = {
     }
     return config;
   },
+  async redirects() {
+    return [
+      {
+        source: '/:path*',
+        has: [{ type: 'host', value: 'www.lostlink.cv' }],
+        destination: 'https://lostlink.cv/:path*',
+        permanent: true,
+      },
+    ];
+  },
   async headers() {
     return [
+      {
+        source: '/sw.js',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'no-cache, no-store, must-revalidate',
+          },
+          {
+            key: 'Service-Worker-Allowed',
+            value: '/',
+          },
+        ],
+      },
       {
         source: '/api/:path*',
         headers: [

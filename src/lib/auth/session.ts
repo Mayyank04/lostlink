@@ -35,6 +35,7 @@ export interface AuthenticatedUser {
   gradYear?: number | null;
   isOnboarded?: boolean;
   mustChangePassword?: boolean;
+  mfaEnabled?: boolean;
   studentProfile?: {
     id: string;
     studentIdNumber: string | null;
@@ -306,6 +307,7 @@ export async function getCurrentUser(req?: Request): Promise<AuthenticatedUser |
       gradYear: session.user.gradYear,
       isOnboarded: session.user.isOnboarded,
       mustChangePassword: session.user.mustChangePassword,
+      mfaEnabled: Boolean(session.user.mfaEnabled),
       studentProfile: session.user.studentProfile
         ? {
             id: session.user.studentProfile.id,

@@ -1,56 +1,49 @@
-# LostLink — Free-Tier Quotas, Terms & Operational Limitations
+# LostLink Free-Tier Limitations & Resource Management
 
-This document records the verified free-tier limits and licensing terms (verified against official provider documentation in 2026) for the recommended zero-fixed-cost Vercel pilot stack, along with concrete upgrade triggers as student adoption grows.
-
-LostLink does **not** silently upgrade any provider to a paid plan and does **not** weaken security checks (such as disabling OTP verification) to work around provider quotas.
+LostLink is designed to launch an initial eligible pilot for **IILM University, Greater Noida** with **zero additional monthly infrastructure cost**. Free infrastructure is strictly bounded — **this platform does not promise unlimited free usage**. Verify every provider's current pricing and fair-use terms before onboarding real students.
 
 ---
 
-## 1. Provider Free-Tier Summary
+## 1. Provider Free-Tier Limits (Reference Baseline — Re-Verify Before Launch)
 
-| Service | Free Plan | Key Verified Quotas & Limits | Licensing / Usage Eligibility |
+| Provider | Role | Typical Free-Tier Allowance | Key Operational Caveats |
 | --- | --- | --- | --- |
-| **Vercel** | **Hobby** (`$0/mo`) | 1M Fluid/Serverless invocations/mo; 4 active CPU-hours/mo; 360 GB-hours/mo memory; 100 GB Fast Data Transfer/mo; max function duration 300s; **Cron jobs strictly max 1× per day** (timing jitter within the hour on Hobby) | **Personal, non-commercial use only.** Suitable for an individual student/faculty prototype or academic pilot. Official university-wide institutional operation requires **Vercel Pro** (or an approved educational/non-profit sponsorship). |
-| **Neon PostgreSQL** | **Free** (`$0/mo`) | 1 GB storage per project; 100 compute-unit (CU) hours/mo per project; scales to zero after **5 minutes** of inactivity (~300–800 ms cold wake latency); 5 GB egress/mo; limited Point-in-Time Restore (PITR) history (6 hours / up to 1 GB change history) | Commercial & institutional pilots permitted within quota. No guaranteed SLA or long-term automated backup retention on Free. |
-| **Supabase Storage** | **Free** (`$0/mo`) | 1 GB file storage per project; 10 GB egress/org/month (5 GB cached + 5 GB uncached); max 2 free active projects per org; **projects automatically pause after 7 consecutive days of database/API inactivity** | Permitted for pilots; no SLA on Free tier. |
-| **Resend** | **Free** (`$0/mo`) | **100 emails/day** and **3,000 emails/month**; 1 verified custom sending domain; 2 requests/sec rate limit | Permitted for pilots; **requires a verified custom domain** to email arbitrary student addresses (sandbox `onboarding@resend.dev` cannot deliver to students). |
+| **Vercel Hobby** | Serverless Next.js Hosting | 100 GB bandwidth/mo, 1M edge requests/mo, daily Cron jobs only (minimum once per day on Hobby), 10s–60s function duration limits | **Non-commercial / personal use only.** Review Vercel's Fair Use Policy before official institutional deployment. If university policy or Vercel terms disallow Hobby, move to an institutional server (Docker) or paid/education hosting rather than evading restrictions. |
+| **Supabase Free** | Managed PostgreSQL + Object Storage + Realtime | 500 MB database storage, 1 GB file storage, 5 GB egress/mo, 200 concurrent Realtime connections, **projects pause after 7 days of inactivity** | **No automated daily backups on Free tier** — run manual weekly `pg_dump` backups (see [`IILM_LAUNCH_GUIDE.md`](./IILM_LAUNCH_GUIDE.md)). Daily Vercel maintenance cron (`/api/cron/maintenance`) keeps the database active during term time. |
+| **Resend Free** | Transactional Email (`mail.lostlink.cv`) | **100 emails/day** and **3,000 emails/month** | **Primary onboarding bottleneck.** Do NOT announce registration to 2,000 students on Day 1. Use controlled pilot batches (30–50 students/day) or administrator-reviewed Student ID approval. Ordinary match/claim/message updates use free in-app notifications instead of emails. |
+| **Cloudflare Turnstile Free** | Bot Protection | Generous free tier (up to 1M challenges/month on standard free plan) | Requires client script from `challenges.cloudflare.com` (allowed in CSP). |
 
 ---
 
-## 2. How LostLink Is Engineered to Stay Within Free Quotas
+## 2. Built-In Application Quotas & Optimizations
 
-1. **Bounded Inline Serverless Matching**: Matching runs deterministically inside the awaited `POST /api/items` request against capped candidate slices (max 200 opposite-type open reports per college), avoiding continuous polling loops, dedicated worker VMs, or high-frequency cron jobs.
-2. **Daily Hobby-Compliant Maintenance Cron**: `vercel.json` schedules `/api/cron/maintenance` once per day (`0 3 * * *` UTC) to purge expired sessions, verification tokens, password resets, expired rate-limit buckets, stale handover challenges, and orphaned uploads, and to drain any fallback queued matching jobs.
-3. **Direct-to-Storage Uploads + Client Compression**: `PhotoUploader.tsx` resizes images client-side (max 1600 px, JPEG/WebP re-encoding that also strips EXIF/GPS metadata) and uploads directly from the browser to Supabase Storage via short-lived signed upload URLs (`/api/uploads/presign`), keeping file bytes out of Vercel Function bodies and minimizing storage usage (typical compressed photo: ~150–350 KB, allowing ~2,500–5,000 photos per 1 GB).
-4. **Visibility-Aware Messaging Polling**: The messaging UI pauses polling completely when the browser tab is hidden (`document.visibilityState === 'hidden'`) and uses cursor pagination (`?cursor=...`), avoiding idle Vercel function invocations and unnecessary Neon wake-ups.
-5. **Pooled Connections & Singleton Prisma Client**: Serverless instances reuse one global `PrismaClient` instance through Neon's `-pooler` endpoint (`?connection_limit=5`) to prevent connection exhaustion under concurrent traffic.
-6. **Configurable Per-Account & IP Rate Limits**: Atomic PostgreSQL rate limits (`RateLimitBucket`) protect OTP dispatch, login attempts, password resets, uploads, and contact forms against abuse and quota exhaustion.
+To stay safely inside free-tier limits without degrading normal student usage, LostLink enforces configurable quotas (`src/lib/config/institution.ts` & `src/lib/auth/rateLimit.ts`):
 
----
-
-## 3. Practical Capacity & Bottlenecks
-
-### Primary Free-Tier Bottleneck: Email Volume (Resend Free: 100 emails/day)
-- **What this means in practice**: During a fresh campus launch day (e.g., orientation week when 500 students try to register on the same afternoon), Resend's free cap of **100 emails/day** will be hit after ~80–100 student registrations/OTP requests.
-- **How LostLink handles exhaustion safely**: When Resend returns HTTP `429` or quota failure, LostLink **never** pretends the email was sent and **never** falls back to a fixed OTP. It returns a clear user-facing `503` message advising the user to retry later or contact campus IT.
-- **Recommended mitigation for >100 daily signups**:
-  - **Option A (Zero extra vendor cost if campus IT cooperates)**: Switch `EMAIL_PROVIDER=smtp` and connect your university's official institutional SMTP relay (Google Workspace / Microsoft 365 relay / campus mail server).
-  - **Option B**: Upgrade Resend to Pro (`$20/mo` for 50,000 emails/month) or use Amazon SES (`$0.10` per 1,000 emails).
-
-### Secondary Bottleneck: Neon Scale-to-Zero Cold Starts
-- After 5 minutes without traffic, Neon suspends compute. The first request after an idle period incurs ~0.5–1.5 s latency while the database wakes up. LostLink handles this cleanly without crashing, and subsequent requests execute normally.
-
-### Tertiary Bottleneck: Storage (1 GB) & Backups
-- At ~250 KB average compressed photo size, 1 GB holds roughly **3,500–4,000 images** before older closed/archived report media should be purged or storage upgraded (Supabase Pro `$25/mo` includes 100 GB, or Cloudflare R2 Free includes **10 GB/month storage** and **zero egress fees** via the built-in `STORAGE_PROVIDER=r2` adapter!).
-- Free-tier Neon does **not** provide 30-day enterprise backup retention. For real institutional deployments, schedule periodic logical `pg_dump` exports (via `DIRECT_URL`) from an authorized campus administrator machine or upgrade Neon to a plan with longer PITR retention.
+| Resource | Default Configurable Limit | Enforcement Mechanism |
+| --- | --- | --- |
+| Active Reports per Student | `MAX_ACTIVE_REPORTS_PER_USER=15` | Checked atomically before `POST /api/items` |
+| Images per Report | `MAX_IMAGES_PER_REPORT=3` | Enforced in UI uploader & server validation |
+| Compressed Image Target | Max 1280px long edge, ~100–200 KB WebP/JPEG (`MAX_IMAGE_UPLOAD_MB=5` hard limit) | Client-side canvas compression + server byte/magic-byte check |
+| Report Submissions Rate | 15 submissions / 10 min per user+IP | Atomic PostgreSQL `RateLimitBucket` |
+| Auth / OTP Requests | 5 OTPs / 15 min per email, 60s resend cooldown, 10–15 logins / window | Atomic PostgreSQL `RateLimitBucket` (fail-closed) |
+| Messages Rate | 20 messages / minute per user | Atomic PostgreSQL `RateLimitBucket` |
+| Data Exports | 5 JSON exports / hour per user | Atomic PostgreSQL `RateLimitBucket` |
+| Inline Matching Bound | Max 100 active opposite-type candidates per college | Bounded awaited execution inside `POST`/`PATCH /api/items` |
+| List & Search Queries | Default 18–20 rows per request + cursor pagination (`nextCursor`) | Never loads entire table into browser |
+| Messaging Polling | Supabase Realtime metadata broadcast + adaptive fallback that **pauses when tab is hidden** | Eliminates idle background function invocations |
 
 ---
 
-## 4. When to Upgrade Off Free Tiers
+## 3. Pilot Capacity Estimate (IILM University Greater Noida)
 
-| Trigger | Recommended Upgrade |
-| --- | --- |
-| Transitioning from a personal/student pilot to an official university-operated service | **Vercel Pro** (or Vercel Education/Non-Profit program) |
-| Consistently > 80–100 registration/OTP/reset emails per day | University SMTP relay (`EMAIL_PROVIDER=smtp`) or **Resend Pro** |
-| Database storage approaching 800 MB, > 80 CU-hrs/month, or need > 6-hour PITR | **Neon Launch / Scale** |
-| Image storage approaching 800 MB or egress approaching 8 GB/month | Switch `STORAGE_PROVIDER=r2` (Cloudflare R2: 10 GB free, zero egress) or upgrade **Supabase Pro** |
+- **Storage (1 GB Supabase Free):** At ~150 KB average compressed photo and ~1.5 photos per report, 1 GB holds roughly **4,000–4,500 report images** before cleanup — easily covering multiple academic semesters when expired reports are cleaned up periodically.
+- **Database (500 MB Supabase Free):** Text reports, matches, claims, messages, and audit rows average ~5–15 KB per report lifecycle — comfortably supporting **10,000+ item reports** with daily pruning of expired sessions, OTPs, and rate-limit buckets.
+- **Email (100/day, 3,000/month Resend Free):** Supports **~60–80 new student OTP registrations + password resets per day**. Keep email notifications reserved for account verification, password recovery, and staff invitations — all ordinary item/match/claim/message alerts stay inside in-app notifications.
+
+---
+
+## 4. What Happens When a Quota Is Exhausted
+
+- **Resend daily limit hit:** `src/lib/email/provider.ts` never fabricates success; the API returns a clean `503` user-friendly message asking the student to retry later or use administrator-reviewed registration.
+- **Storage limit approached:** University administrators monitor **Stored Media Usage** and **Email Volume Estimate** directly inside `/college-admin` -> **Overview**.
+- **Scaling path:** If IILM University or future partner universities exceed free limits, upgrade only the specific constrained tier (e.g., Resend Pro or Supabase Pro) with institutional approval — zero code changes required.

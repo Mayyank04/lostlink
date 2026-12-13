@@ -8,25 +8,21 @@ import { ReportService } from '@/lib/services/api';
 import { ItemCard } from '@/components/items/ItemCard';
 import { ItemCardSkeleton } from '@/components/common/LoadingSkeleton';
 import { EmptyState } from '@/components/common/EmptyState';
-import { Pagination } from '@/components/common/Pagination';
 import { Button } from '@/components/ui/Button';
-import { CATEGORY_LABELS } from '@/lib/utils';
+import { ITEM_CATEGORIES } from '@/lib/constants/categories';
 import {
   Search,
-  Filter,
   Grid,
   List,
   RotateCcw,
   SlidersHorizontal,
-  ChevronDown,
-  Building,
-  ShieldCheck,
 } from 'lucide-react';
 
 function DiscoverContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { activeCollege, allColleges } = useAuth();
+  const multiUniversityEnabled = process.env.NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY === 'true';
 
   // Search and Filter States
   const [searchQuery, setSearchQuery] = useState(searchParams.get('q') || '');
@@ -39,20 +35,21 @@ function DiscoverContent() {
   const [category, setCategory] = useState<'all' | ItemCategory>(
     (searchParams.get('category') as 'all' | ItemCategory) || 'all'
   );
-  const [status, setStatus] = useState<'all' | ItemStatus>('all');
+  const [status, setStatus] = useState<'all' | 'recently_resolved' | ItemStatus>('all');
   const [color, setColor] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [officeOnly, setOfficeOnly] = useState(false);
-  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'date_occurred'>('newest');
+  const [sortBy, setSortBy] = useState<'newest' | 'relevance' | 'oldest' | 'date_occurred'>('newest');
 
-  // UI state
+  // UI & Cursor Pagination state
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 9;
-
-  // Data state
   const [items, setItems] = useState<ItemReport[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [totalItems, setTotalItems] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
 
   // Debounce search query to avoid excessive API calls per keystroke
   useEffect(() => {
@@ -72,7 +69,7 @@ function DiscoverContent() {
   useEffect(() => {
     let cancelled = false;
     setIsLoading(true);
-    ReportService.getReports({
+    ReportService.getReportsPage({
       searchQuery: debouncedQuery,
       type: reportType,
       collegeId: collegeId && collegeId !== 'all' ? collegeId : undefined,
@@ -80,18 +77,64 @@ function DiscoverContent() {
       category: category === 'all' ? undefined : category,
       status: status === 'all' ? undefined : status,
       color: color || undefined,
+      dateFrom: dateFrom || undefined,
+      dateTo: dateTo || undefined,
       depositedAtOfficeOnly: officeOnly || undefined,
       sortBy,
+      limit: 18,
     }).then((res) => {
       if (cancelled) return;
-      setItems(res);
+      setItems(res.items);
+      setNextCursor(res.nextCursor);
+      setTotalItems(res.total);
       setIsLoading(false);
-      setCurrentPage(1);
     });
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery, reportType, collegeId, campusId, category, status, color, officeOnly, sortBy]);
+  }, [
+    debouncedQuery,
+    reportType,
+    collegeId,
+    campusId,
+    category,
+    status,
+    color,
+    dateFrom,
+    dateTo,
+    officeOnly,
+    sortBy,
+  ]);
+
+  const handleLoadMore = async () => {
+    if (!nextCursor || isLoadingMore) return;
+    setIsLoadingMore(true);
+    try {
+      const res = await ReportService.getReportsPage({
+        searchQuery: debouncedQuery,
+        type: reportType,
+        collegeId: collegeId && collegeId !== 'all' ? collegeId : undefined,
+        campusId: campusId === 'all' ? undefined : campusId,
+        category: category === 'all' ? undefined : category,
+        status: status === 'all' ? undefined : status,
+        color: color || undefined,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+        depositedAtOfficeOnly: officeOnly || undefined,
+        sortBy,
+        cursor: nextCursor,
+        limit: 18,
+      });
+      setItems((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const additions = res.items.filter((i) => !seen.has(i.id));
+        return [...prev, ...additions];
+      });
+      setNextCursor(res.nextCursor);
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
 
   const handleClearFilters = () => {
     setSearchQuery('');
@@ -99,17 +142,14 @@ function DiscoverContent() {
     setCategory('all');
     setStatus('all');
     setColor('');
+    setDateFrom('');
+    setDateTo('');
     setCampusId('all');
     setOfficeOnly(false);
     setSortBy('newest');
   };
 
-  const selectedCollege = allColleges.find((c) => c.id === collegeId);
-  const totalPages = Math.ceil(items.length / itemsPerPage);
-  const paginatedItems = items.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
-  );
+  const selectedCollege = allColleges.find((c) => c.id === collegeId) || activeCollege;
 
   const hasActiveFilters =
     searchQuery ||
@@ -117,6 +157,8 @@ function DiscoverContent() {
     category !== 'all' ||
     status !== 'all' ||
     color ||
+    dateFrom ||
+    dateTo ||
     campusId !== 'all' ||
     officeOnly;
 
@@ -150,36 +192,62 @@ function DiscoverContent() {
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-subtle space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Quick Type Selector Pills */}
-          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">
+          <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">
             <button
-              onClick={() => setReportType('all')}
+              type="button"
+              onClick={() => {
+                setReportType('all');
+                if (status === 'recently_resolved') setStatus('all');
+              }}
               className={`px-3 py-1 rounded-lg transition-colors ${
-                reportType === 'all'
+                reportType === 'all' && status !== 'recently_resolved'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
               }`}
             >
-              All Items ({items.length})
+              All Active ({totalItems})
             </button>
             <button
-              onClick={() => setReportType('lost')}
+              type="button"
+              onClick={() => {
+                setReportType('lost');
+                if (status === 'recently_resolved') setStatus('all');
+              }}
               className={`px-3 py-1 rounded-lg transition-colors ${
-                reportType === 'lost'
-                  ? 'bg-rose-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-rose-600'
+                reportType === 'lost' && status !== 'recently_resolved'
+                  ? 'bg-amber-700 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-amber-700'
               }`}
             >
               Lost Only
             </button>
             <button
-              onClick={() => setReportType('found')}
+              type="button"
+              onClick={() => {
+                setReportType('found');
+                if (status === 'recently_resolved') setStatus('all');
+              }}
               className={`px-3 py-1 rounded-lg transition-colors ${
-                reportType === 'found'
-                  ? 'bg-teal-700 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-teal-700'
+                reportType === 'found' && status !== 'recently_resolved'
+                  ? 'bg-emerald-700 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-emerald-700'
               }`}
             >
               Found Only
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setReportType('all');
+                setStatus('recently_resolved');
+              }}
+              className={`px-3 py-1 rounded-lg transition-colors ${
+                status === 'recently_resolved'
+                  ? 'bg-brandTeal-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-brandTeal-700'
+              }`}
+            >
+              Recently Resolved
             </button>
           </div>
 
@@ -200,11 +268,13 @@ function DiscoverContent() {
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as any)}
+              aria-label="Sort items"
               className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-300 focus:outline-none"
             >
               <option value="newest">Newest First</option>
-              <option value="oldest">Oldest First</option>
+              <option value="relevance">Relevance</option>
               <option value="date_occurred">Date Lost/Found</option>
+              <option value="oldest">Oldest First</option>
             </select>
 
             <div className="hidden sm:flex items-center rounded-lg border border-slate-200 dark:border-slate-700 p-0.5">
@@ -237,26 +307,28 @@ function DiscoverContent() {
         {/* Expandable Advanced Filters Drawer */}
         {isFilterOpen && (
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 animate-fade-in text-xs">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                Institution
-              </label>
-              <select
-                value={collegeId}
-                onChange={(e) => {
-                  setCollegeId(e.target.value);
-                  setCampusId('all');
-                }}
-                className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs"
-              >
-                <option value="all">All Institutions</option>
-                {allColleges.map((col) => (
-                  <option key={col.id} value={col.id}>
-                    {col.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {multiUniversityEnabled && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  Institution
+                </label>
+                <select
+                  value={collegeId}
+                  onChange={(e) => {
+                    setCollegeId(e.target.value);
+                    setCampusId('all');
+                  }}
+                  className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs"
+                >
+                  <option value="all">All Institutions</option>
+                  {allColleges.map((col) => (
+                    <option key={col.id} value={col.id}>
+                      {col.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="block text-[11px] font-semibold text-slate-500 mb-1">
@@ -265,8 +337,7 @@ function DiscoverContent() {
               <select
                 value={campusId}
                 onChange={(e) => setCampusId(e.target.value)}
-                disabled={collegeId === 'all'}
-                className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs disabled:opacity-50"
+                className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs"
               >
                 <option value="all">All Campuses</option>
                 {selectedCollege?.campuses.map((camp) => (
@@ -287,12 +358,25 @@ function DiscoverContent() {
                 className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs"
               >
                 <option value="all">All Categories</option>
-                {Object.entries(CATEGORY_LABELS).map(([key, info]) => (
-                  <option key={key} value={key}>
-                    {info.label}
+                {ITEM_CATEGORIES.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.label}
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                Color
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. Black, Blue, Silver"
+                value={color}
+                onChange={(e) => setColor(e.target.value)}
+                className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs"
+              />
             </div>
 
             <div>
@@ -304,12 +388,37 @@ function DiscoverContent() {
                 onChange={(e) => setStatus(e.target.value as any)}
                 className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs"
               >
-                <option value="all">All Statuses</option>
-                <option value="active">Active Listing</option>
+                <option value="all">All Active Statuses</option>
+                <option value="active">Open Listing</option>
                 <option value="matched">Potential Match Found</option>
                 <option value="pending_claim">Claim In Progress</option>
+                <option value="recently_resolved">Recently Resolved</option>
                 <option value="returned">Successfully Returned</option>
               </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                Date From
+              </label>
+              <input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                Date To
+              </label>
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs"
+              />
             </div>
 
             <div className="sm:col-span-2 flex items-center gap-4 pt-1">
@@ -321,7 +430,7 @@ function DiscoverContent() {
                   className="rounded border-slate-300 text-brandTeal-600 focus:ring-brandTeal-600"
                 />
                 <span className="font-medium text-slate-700 dark:text-slate-300">
-                  Deposited at Campus Lost & Found Desk Only
+                  Deposited at Campus Security / Lost &amp; Found Desk Only
                 </span>
               </label>
             </div>
@@ -353,40 +462,46 @@ function DiscoverContent() {
             ))}
           </div>
         )
-      ) : paginatedItems.length > 0 ? (
-        <div
-          className={
-            layout === 'grid'
-              ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6'
-              : 'space-y-4'
-          }
-        >
-          {paginatedItems.map((item) => (
-            <ItemCard key={item.id} item={item} layout={layout} />
-          ))}
+      ) : items.length > 0 ? (
+        <div className="space-y-6">
+          <div
+            className={
+              layout === 'grid'
+                ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6'
+                : 'space-y-4'
+            }
+          >
+            {items.map((item) => (
+              <ItemCard key={item.id} item={item} layout={layout} />
+            ))}
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+            <span>
+              Showing <strong className="text-slate-800 dark:text-slate-200">{items.length}</strong> of{' '}
+              <strong className="text-slate-800 dark:text-slate-200">{totalItems}</strong> reports
+            </span>
+            {nextCursor && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleLoadMore}
+                isLoading={isLoadingMore}
+              >
+                Load More Reports
+              </Button>
+            )}
+          </div>
         </div>
       ) : (
         <EmptyState
           title="No Matching Belongings Found"
-          description="Try broadening your search query, checking neighboring campus branches, or resetting your filters."
+          description="Try broadening your search query, checking different categories or dates, or resetting your filters."
           actionLabel="Clear All Filters"
           onAction={handleClearFilters}
           secondaryActionLabel="Report This Item"
           onSecondaryAction={() => router.push('/report/lost')}
-        />
-      )}
-
-      {/* Pagination */}
-      {!isLoading && (
-        <Pagination
-          currentPage={currentPage}
-          totalPages={totalPages}
-          onPageChange={(page) => {
-            setCurrentPage(page);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          totalItems={items.length}
-          itemsPerPage={itemsPerPage}
         />
       )}
     </div>

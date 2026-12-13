@@ -7,7 +7,7 @@ function getBaseUrl(): string {
     (process.env.VERCEL_PROJECT_PRODUCTION_URL
       ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
       : undefined) ||
-    'https://lostlink.vercel.app';
+    'https://lostlink.cv';
   return raw.replace(/\/$/, '');
 }
 
@@ -37,6 +37,7 @@ export default function robots(): MetadataRoute.Robots {
           '/college-admin',
           '/platform-admin',
           '/auth/',
+          '/offline',
         ],
       },
     ],

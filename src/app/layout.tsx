@@ -6,6 +6,8 @@ import { ToastProvider } from '@/context/ToastContext';
 import { AuthProvider } from '@/context/AuthContext';
 import { Navbar } from '@/components/common/Navbar';
 import { Footer } from '@/components/common/Footer';
+import { MobileBottomNav } from '@/components/common/MobileBottomNav';
+import { PwaManager } from '@/components/pwa/PwaManager';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -35,51 +37,67 @@ function resolveMetadataBase(): URL {
       ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
       : undefined) ||
     (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined) ||
-    'http://localhost:3000';
+    'https://lostlink.cv';
 
   try {
     return new URL(raw);
   } catch {
-    return new URL('http://localhost:3000');
+    return new URL('https://lostlink.cv');
   }
 }
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#F8FAFC' },
+    { media: '(prefers-color-scheme: light)', color: '#2563EB' },
     { media: '(prefers-color-scheme: dark)', color: '#020617' },
   ],
   width: 'device-width',
   initialScale: 1,
+  viewportFit: 'cover',
 };
 
 export const metadata: Metadata = {
   metadataBase: resolveMetadataBase(),
   title: {
-    default: 'LostLink — Verified Multi-College Lost & Found Platform',
+    default: 'LostLink — Campus Lost & Found for IILM University',
     template: '%s | LostLink',
   },
   description:
-    'Institutional campus lost-and-found network for universities and colleges. Report lost or found belongings, review deterministic match suggestions, verify ownership privately, and complete tracked campus handovers.',
+    'Free university lost-and-found Progressive Web App for IILM University, Greater Noida. Report lost or found campus belongings, discover intelligent matches, verify ownership privately, and complete supervised desk handovers.',
   applicationName: 'LostLink',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: 'LostLink',
+  },
+  icons: {
+    icon: [
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: [{ url: '/icons/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
   keywords: [
+    'IILM University lost and found',
     'campus lost and found',
     'university lost and found',
-    'college lost property',
+    'Greater Noida campus lost property',
     'student belongings recovery',
     'verified campus handover',
   ],
   openGraph: {
     type: 'website',
     siteName: 'LostLink',
-    title: 'LostLink — Verified Multi-College Lost & Found Platform',
+    title: 'LostLink — Campus Lost & Found for IILM University',
     description:
-      'Report lost and found campus belongings with institutional email verification, encrypted ownership proofs, and tracked desk handovers.',
+      'Report lost and found campus belongings with institutional verification, encrypted ownership proofs, and supervised desk handovers.',
     url: '/',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'LostLink — Multi-College Lost & Found Network',
+    title: 'LostLink — Campus Lost & Found',
     description:
       'Privacy-preserving lost-and-found recovery built for university students and campus custody desks.',
   },
@@ -114,10 +132,12 @@ export default function RootLayout({
           <ToastProvider>
             <AuthProvider>
               <Navbar />
-              <main id="main-content" className="flex-1">
+              <main id="main-content" className="flex-1 pb-20 md:pb-0">
                 {children}
               </main>
               <Footer />
+              <MobileBottomNav />
+              <PwaManager />
             </AuthProvider>
           </ToastProvider>
         </ThemeProvider>

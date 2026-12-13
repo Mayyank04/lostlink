@@ -6,11 +6,14 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+const CAMPUS_TIMEZONE = process.env.NEXT_PUBLIC_TIMEZONE || "Asia/Kolkata";
+
 export function formatDate(dateString: string): string {
   try {
     const date = new Date(dateString);
     if (isNaN(date.getTime())) return dateString;
-    return new Intl.DateTimeFormat("en-US", {
+    return new Intl.DateTimeFormat("en-IN", {
+      timeZone: CAMPUS_TIMEZONE,
       month: "short",
       day: "numeric",
       year: "numeric",
@@ -24,12 +27,14 @@ export function formatDateTime(dateString: string): string {
   try {
     const date = new Date(dateString);
     if (isNaN(date.getTime())) return dateString;
-    return new Intl.DateTimeFormat("en-US", {
+    return new Intl.DateTimeFormat("en-IN", {
+      timeZone: CAMPUS_TIMEZONE,
       month: "short",
       day: "numeric",
       year: "numeric",
       hour: "numeric",
       minute: "2-digit",
+      hour12: true,
     }).format(date);
   } catch {
     return dateString;
@@ -58,14 +63,21 @@ export function timeAgo(dateString: string): string {
 }
 
 export const CATEGORY_LABELS: Record<ItemCategory, { label: string; icon: string }> = {
-  electronics: { label: "Electronics & Gadgets", icon: "Laptop" },
-  id_cards: { label: "Student IDs & Cards", icon: "CreditCard" },
-  keys: { label: "Keys & Keychains", icon: "Key" },
+  electronics: { label: "Electronics (Laptops, Phones, Tablets)", icon: "Laptop" },
+  earphones: { label: "Earphones & Headphones", icon: "Headphones" },
+  chargers: { label: "Chargers & Power Banks", icon: "Zap" },
   bags: { label: "Bags & Backpacks", icon: "Backpack" },
-  clothing: { label: "Clothing & Apparel", icon: "Shirt" },
-  books: { label: "Books & Study Material", icon: "BookOpen" },
-  accessories: { label: "Watches & Jewelry", icon: "Watch" },
-  water_bottles: { label: "Bottles & Flasks", icon: "Coffee" },
+  books: { label: "Books & Notebooks", icon: "BookOpen" },
+  stationery: { label: "Stationery & Calculators", icon: "Pencil" },
+  water_bottles: { label: "Water Bottles & Flasks", icon: "Coffee" },
+  clothing: { label: "Clothing & Outerwear", icon: "Shirt" },
+  keys: { label: "Keys & Keychains", icon: "Key" },
+  wallets: { label: "Wallets & Purses", icon: "Wallet" },
+  student_id: { label: "Student ID Cards", icon: "CreditCard" },
+  id_cards: { label: "Student ID Cards (Legacy)", icon: "CreditCard" },
+  documents: { label: "Documents & Folders", icon: "FileText" },
+  accessories: { label: "Accessories (Watches, Eyewear)", icon: "Watch" },
+  sports: { label: "Sports Equipment", icon: "Trophy" },
   other: { label: "Other Belongings", icon: "Package" },
 };
 

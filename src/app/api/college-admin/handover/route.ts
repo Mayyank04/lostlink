@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { prisma } from '@/lib/db';
-import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
+import { requireAuth, isCampusCustodyStaffFor, errorResponse } from '@/lib/auth/tenant';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
-import { ClaimStatus, ItemStatus, HandoverStatus } from '@prisma/client';
+import { ClaimStatus, CustodyStatus, ItemStatus, HandoverStatus } from '@prisma/client';
 import { verifyTokenHash } from '@/lib/handover/crypto';
 import { z } from 'zod';
 
@@ -73,9 +73,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Claim record not found' }, { status: 404 });
     }
 
-    if (!isCollegeAdminFor(user, claim.item.collegeId)) {
+    if (!isCampusCustodyStaffFor(user, claim.item.collegeId)) {
       return NextResponse.json(
-        { error: 'Verified college administrative privileges for this institution are required.' },
+        { error: 'Verified campus security or administrative privileges for this institution are required.' },
         { status: 403 }
       );
     }
@@ -153,7 +153,7 @@ export async function POST(req: NextRequest) {
 
       await tx.item.update({
         where: { id: claim.itemId },
-        data: { status: ItemStatus.RETURNED },
+        data: { status: ItemStatus.RETURNED, custodyStatus: CustodyStatus.RETURNED_TO_OWNER },
       });
 
       await tx.match.updateMany({

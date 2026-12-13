@@ -13,7 +13,7 @@
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
 
-    --primary: 174 77% 26%; /* #0F766E Academic Teal */
+    --primary: 221 83% 53%; /* #2563EB University Blue */
     --primary-foreground: 0 0% 100%;
 
     --secondary: 217 91% 60%;
@@ -30,7 +30,7 @@
 
     --border: 214.3 31.8% 91.4%;
     --input: 214.3 31.8% 91.4%;
-    --ring: 174 77% 26%;
+    --ring: 221 83% 53%;
 
     --radius: 0.5rem;
   }
@@ -45,7 +45,7 @@
     --popover: 222 47% 11%;
     --popover-foreground: 210 40% 98%;
 
-    --primary: 174 77% 39%;
+    --primary: 217 91% 60%;
     --primary-foreground: 222 47% 11%;
 
     --secondary: 217 91% 60%;
@@ -62,7 +62,7 @@
 
     --border: 217.2 32.6% 20%;
     --input: 217.2 32.6% 20%;
-    --ring: 174 77% 39%;
+    --ring: 217 91% 60%;
   }
 
   * {
@@ -81,7 +81,7 @@
   body {
     @apply bg-background text-foreground antialiased font-sans;
     font-feature-settings: "rlig" 1, "calt" 1;
-    caret-color: #0f766e;
+    caret-color: #2563eb;
   }
 
   a {
@@ -94,8 +94,16 @@
   }
 
   ::selection {
-    background-color: #0f766e;
+    background-color: #2563eb;
     color: #ffffff;
+  }
+
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .pt-safe {
+    padding-top: env(safe-area-inset-top, 0px);
   }
 
   ::-webkit-scrollbar {

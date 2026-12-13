@@ -67,6 +67,8 @@ jobs:
           npx prisma migrate status
 
       - name: Verify Safe Production Initialization Idempotency
+        env:
+          INIT_COLLEGES: iilm
         run: |
           npm run db:init
           npm run db:init
@@ -96,4 +98,8 @@ jobs:
       - name: Verify Next.js Production Build (Serverless Mode)
         env:
           NODE_ENV: production
+          APP_URL: https://lostlink.cv
+          NEXT_PUBLIC_APP_URL: https://lostlink.cv
+          ENABLE_MULTI_UNIVERSITY: 'false'
+          NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY: 'false'
         run: npm run build

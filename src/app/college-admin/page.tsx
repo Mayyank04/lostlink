@@ -77,7 +77,11 @@ export default function CollegeAdminPage() {
 
   const collegeId = activeCollege?.id || '';
   const isAuthorized =
-    role === 'college_admin' || role === 'college_moderator' || role === 'platform_admin';
+    role === 'college_admin' ||
+    role === 'college_moderator' ||
+    role === 'campus_security' ||
+    role === 'platform_admin';
+  const canManageRoles = role === 'college_admin' || role === 'platform_admin';
 
   const buildQuery = useCallback(
     (path: string) => (collegeId ? `${path}?collegeId=${encodeURIComponent(collegeId)}` : path),
@@ -258,6 +262,28 @@ export default function CollegeAdminPage() {
       }
     } catch {
       error('Network Error', 'Could not update membership.');
+    }
+  };
+
+  const handleAssignRole = async (
+    membershipId: string,
+    nextRole: 'STUDENT' | 'CAMPUS_SECURITY' | 'COLLEGE_MODERATOR'
+  ) => {
+    try {
+      const res = await fetch(`/api/college-admin/students/${membershipId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: nextRole }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.success) {
+        success('Role Updated', data.message);
+        void loadAll();
+      } else {
+        error('Role Update Failed', data.error || 'Unable to change staff role.');
+      }
+    } catch {
+      error('Network Error', 'Could not update member role.');
     }
   };
 
@@ -489,6 +515,39 @@ export default function CollegeAdminPage() {
                 <p className="text-xs text-slate-500">{stats.returnedItems} returned items</p>
               </div>
             </div>
+
+            {/* Free-Tier Storage, Email Estimates & Disputes */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                <span className="text-xs font-medium text-slate-500">Disputed Claims &amp; Flags</span>
+                <p className="text-xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
+                  {(stats.disputedClaims || 0) + (stats.reportedMessagesCount || 0)}
+                </p>
+                <p className="text-xs text-slate-500">
+                  {stats.disputedClaims || 0} disputed claims · {stats.reportedMessagesCount || 0} reported messages
+                </p>
+              </div>
+
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                <span className="text-xs font-medium text-slate-500">Stored Media Usage</span>
+                <p className="text-xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
+                  {((stats.storageUsedBytes || 0) / (1024 * 1024)).toFixed(2)} MB
+                </p>
+                <p className="text-xs text-slate-500">
+                  {stats.storageFilesCount || 0} uploaded report &amp; proof files
+                </p>
+              </div>
+
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                <span className="text-xs font-medium text-slate-500">Email Volume Estimate</span>
+                <p className="text-xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
+                  {stats.emailEstimate24h || 0} <span className="text-xs font-normal text-slate-500">/ 24h</span>
+                </p>
+                <p className="text-xs text-slate-500">
+                  {stats.emailEstimate30d || 0} verification &amp; reset tokens in last 30 days
+                </p>
+              </div>
+            </div>
           </div>
         ))}
 
@@ -547,6 +606,29 @@ export default function CollegeAdminPage() {
                           {new Date(s.createdAt).toLocaleDateString()}
                         </td>
                         <td className="p-3.5 text-right space-x-1 whitespace-nowrap">
+                          {canManageRoles &&
+                            s.membershipStatus === 'VERIFIED' &&
+                            s.role !== 'COLLEGE_ADMIN' &&
+                            s.role !== 'PLATFORM_ADMIN' && (
+                              <select
+                                aria-label={`Assign role for ${s.name}`}
+                                value={s.role || 'STUDENT'}
+                                onChange={(e) =>
+                                  void handleAssignRole(
+                                    s.membershipId,
+                                    e.target.value as
+                                      | 'STUDENT'
+                                      | 'CAMPUS_SECURITY'
+                                      | 'COLLEGE_MODERATOR'
+                                  )
+                                }
+                                className="h-7 px-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium mr-1"
+                              >
+                                <option value="STUDENT">Student</option>
+                                <option value="CAMPUS_SECURITY">Campus Security</option>
+                                <option value="COLLEGE_MODERATOR">Moderator</option>
+                              </select>
+                            )}
                           {s.membershipStatus !== 'VERIFIED' && (
                             <button
                               type="button"
@@ -626,12 +708,24 @@ export default function CollegeAdminPage() {
                         <td className="p-3.5">
                           <span
                             className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
-                              r.depositedWithOffice
+                              r.depositedWithOffice ||
+                              r.custodyStatus === 'DEPOSITED_SECURITY_DESK' ||
+                              r.custodyStatus === 'DEPOSITED_LOST_FOUND_OFFICE'
                                 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                                : r.custodyStatus === 'RETURNED_TO_OWNER'
+                                ? 'bg-brandTeal-50 text-brandTeal-700 dark:bg-brandTeal-950 dark:text-brandTeal-300'
                                 : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
                             }`}
                           >
-                            {r.depositedWithOffice ? 'Security Desk' : 'With Student'}
+                            {r.custodyStatus === 'DEPOSITED_SECURITY_DESK'
+                              ? 'Security Desk'
+                              : r.custodyStatus === 'DEPOSITED_LOST_FOUND_OFFICE'
+                              ? 'Lost & Found Office'
+                              : r.custodyStatus === 'RETURNED_TO_OWNER'
+                              ? 'Returned to Owner'
+                              : r.depositedWithOffice
+                              ? 'Security Desk'
+                              : 'With Finder'}
                           </span>
                         </td>
                         <td className="p-3.5 font-semibold text-slate-800 dark:text-slate-200">

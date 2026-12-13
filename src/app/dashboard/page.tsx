@@ -178,21 +178,18 @@ export default function StudentDashboardPage() {
         </div>
 
         <div className="flex items-center gap-2.5 w-full md:w-auto shrink-0">
-          <Link href="/report/lost" className="flex-1 md:flex-none">
-            <Button
-              type="button"
-              size="md"
-              variant="outline"
-              className="w-full text-rose-700 border-rose-200 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300 text-xs"
-            >
-              Report Lost Item
-            </Button>
+          <Link
+            href="/report/lost"
+            className="flex-1 md:flex-none inline-flex items-center justify-center h-10 px-4 rounded-lg text-xs font-semibold border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-950/60 transition-colors whitespace-nowrap"
+          >
+            Report Lost
           </Link>
-          <Link href="/report/found" className="flex-1 md:flex-none">
-            <Button type="button" size="md" variant="primary" className="w-full text-xs">
-              <PlusCircle className="w-4 h-4 mr-1" />
-              Report Found Item
-            </Button>
+          <Link
+            href="/report/found"
+            className="flex-1 md:flex-none inline-flex items-center justify-center h-10 px-4 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white transition-colors whitespace-nowrap"
+          >
+            <PlusCircle className="w-4 h-4 mr-1.5 shrink-0" />
+            Report Found
           </Link>
         </div>
       </div>
