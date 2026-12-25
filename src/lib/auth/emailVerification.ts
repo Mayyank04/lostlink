@@ -50,6 +50,8 @@ export interface CreateOtpOptions {
 
 /**
  * Generates, stores (HMAC-SHA256 verifier only), and dispatches a single-use 6-digit OTP.
+ * Uses a transaction-scoped advisory lock per email+purpose so concurrent requests cannot
+ * race cooldown checks or leave multiple active valid challenges.
  * Throws EmailDeliveryError if the configured production email provider fails.
  */
 export async function createEmailVerificationOTP(
@@ -62,35 +64,6 @@ export async function createEmailVerificationOTP(
   const purpose: OtpPurpose = options.purpose || 'EMAIL_VERIFICATION';
   const enforceCooldown = options.enforceCooldown ?? false;
 
-  // Optional per-email resend cooldown guard
-  if (enforceCooldown) {
-    const recentToken = await prisma.verificationToken.findFirst({
-      where: {
-        identifier: normalizedEmail,
-        purpose,
-        consumedAt: null,
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    if (recentToken) {
-      const elapsedSeconds = Math.floor((Date.now() - recentToken.createdAt.getTime()) / 1000);
-      if (elapsedSeconds < RESEND_COOLDOWN_SECONDS) {
-        throw new OtpCooldownError(RESEND_COOLDOWN_SECONDS - elapsedSeconds);
-      }
-    }
-  }
-
-  // 1. Invalidate any prior unconsumed challenges for this email + purpose
-  await prisma.verificationToken.deleteMany({
-    where: {
-      identifier: normalizedEmail,
-      purpose,
-      ...(collegeId ? { collegeId } : {}),
-    },
-  });
-
-  // 2. Cryptographically secure 6-digit OTP + keyed HMAC-SHA256 verifier
   const rawOtp = crypto.randomInt(100000, 1000000).toString();
   const tokenHash = computeOtpVerifier({
     otp: rawOtp,
@@ -99,22 +72,53 @@ export async function createEmailVerificationOTP(
     collegeId: collegeId || null,
   });
   const expiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
+  const lockKey = `otp-create:${normalizedEmail}:${purpose}`;
 
-  // 3. Persist hashed verifier bound to purpose, email, institution, and optional user
-  const record = await prisma.verificationToken.create({
-    data: {
-      identifier: normalizedEmail,
-      purpose,
-      collegeId: collegeId || null,
-      userId: userId || null,
-      token: tokenHash,
-      attempts: 0,
-      maxAttempts: MAX_VERIFICATION_ATTEMPTS,
-      expiresAt,
-    },
+  // Atomically enforce cooldown, invalidate prior challenges, and create new verifier
+  const record = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+
+    if (enforceCooldown) {
+      const recentToken = await tx.verificationToken.findFirst({
+        where: {
+          identifier: normalizedEmail,
+          purpose,
+          consumedAt: null,
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      if (recentToken) {
+        const elapsedSeconds = Math.floor((Date.now() - recentToken.createdAt.getTime()) / 1000);
+        if (elapsedSeconds < RESEND_COOLDOWN_SECONDS) {
+          throw new OtpCooldownError(RESEND_COOLDOWN_SECONDS - elapsedSeconds);
+        }
+      }
+    }
+
+    await tx.verificationToken.deleteMany({
+      where: {
+        identifier: normalizedEmail,
+        purpose,
+        ...(collegeId ? { collegeId } : {}),
+      },
+    });
+
+    return tx.verificationToken.create({
+      data: {
+        identifier: normalizedEmail,
+        purpose,
+        collegeId: collegeId || null,
+        userId: userId || null,
+        token: tokenHash,
+        attempts: 0,
+        maxAttempts: MAX_VERIFICATION_ATTEMPTS,
+        expiresAt,
+      },
+    });
   });
 
-  // 4. Actually deliver email via configured provider (Resend / SMTP / dev test)
+  // Deliver email via configured provider (Resend / SMTP / dev test)
   try {
     await sendVerificationOtpEmail({
       to: normalizedEmail,
@@ -147,13 +151,18 @@ export async function createEmailVerificationOTP(
 }
 
 export interface VerifyOtpOptions {
-  purpose?: OtpPurpose;
+  /**
+   * Expected OTP purpose(s). Always enforced (defaults to 'EMAIL_VERIFICATION' when omitted
+   * for direct legacy helper calls; all API routes MUST pass their exact purpose explicitly).
+   */
+  purpose?: OtpPurpose | OtpPurpose[];
   allowSandbox?: boolean;
 }
 
 /**
- * Validates a submitted OTP with timing-safe keyed HMAC comparison, purpose & college binding,
- * atomic attempt limits, expiration, and atomic single-use consumption.
+ * Validates a submitted OTP with strict purpose & college binding, timing-safe keyed HMAC
+ * comparison, serialized atomic attempt tracking (preventing parallel brute-force races),
+ * expiration enforcement, and atomic single-use consumption.
  */
 export async function verifyEmailVerificationOTP(
   email: string,
@@ -163,7 +172,11 @@ export async function verifyEmailVerificationOTP(
 ): Promise<{ success: boolean; error?: string; tokenRecord?: any; isSandbox?: boolean }> {
   const normalizedEmail = email.trim().toLowerCase();
   const trimmedOtp = (candidateOtp || '').trim();
-  const purpose = options.purpose;
+  const allowedPurposes: OtpPurpose[] = options.purpose
+    ? Array.isArray(options.purpose)
+      ? options.purpose
+      : [options.purpose]
+    : ['EMAIL_VERIFICATION'];
   const allowSandbox = options.allowSandbox ?? true;
 
   if (!/^\d{6}$/.test(trimmedOtp)) {
@@ -173,58 +186,75 @@ export async function verifyEmailVerificationOTP(
     };
   }
 
-  const whereClause: Record<string, unknown> = {
-    identifier: normalizedEmail,
-  };
-  if (purpose) {
-    whereClause.purpose = purpose;
-  }
-  if (collegeId) {
-    whereClause.collegeId = collegeId;
-  }
+  const lockKey = `otp-verify:${normalizedEmail}`;
 
-  const activeRecord = await prisma.verificationToken.findFirst({
-    where: whereClause,
-    orderBy: { createdAt: 'desc' },
-  });
+  // Serialize verification attempts per email inside a PostgreSQL advisory-locked transaction
+  // so concurrent guesses cannot bypass maxAttempts or double-consume a token.
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
 
-  // Local-development-only sandbox check (STRICTLY disabled in production & preview)
-  if (allowSandbox && isSandboxModeEnabled() && isSandboxOtpValid(trimmedOtp)) {
-    if (activeRecord) {
-      if (activeRecord.consumedAt) {
-        return {
-          success: false,
-          error: 'This verification code has already been used. Please request a new code.',
-        };
-      }
-      if (activeRecord.expiresAt <= new Date()) {
-        await prisma.verificationToken.delete({ where: { id: activeRecord.id } }).catch(() => {});
-        return {
-          success: false,
-          error: 'Verification code has expired. Please request a new code.',
-        };
-      }
-      if (activeRecord.attempts >= activeRecord.maxAttempts) {
-        return {
-          success: false,
-          error: 'Maximum verification attempts exceeded. Please request a new code.',
-        };
-      }
-      if (collegeId && activeRecord.collegeId && activeRecord.collegeId !== collegeId) {
-        return {
-          success: false,
-          error: 'Verification code does not belong to the selected institution.',
-        };
-      }
+    const whereClause: Record<string, unknown> = {
+      identifier: normalizedEmail,
+      purpose: allowedPurposes.length === 1 ? allowedPurposes[0] : { in: allowedPurposes },
+    };
+    if (collegeId) {
+      whereClause.collegeId = collegeId;
+    }
 
-      const consumed = await prisma.verificationToken.updateMany({
+    const activeRecord = await tx.verificationToken.findFirst({
+      where: whereClause,
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!activeRecord) {
+      return {
+        success: false,
+        error: 'Verification code is invalid or has expired. Please request a new code.',
+      };
+    }
+
+    if (activeRecord.consumedAt) {
+      return {
+        success: false,
+        error: 'This verification code has already been used. Please request a new code.',
+      };
+    }
+
+    const now = new Date();
+    if (activeRecord.expiresAt <= now) {
+      await tx.verificationToken.delete({ where: { id: activeRecord.id } }).catch(() => {});
+      return {
+        success: false,
+        error: 'Verification code has expired. Please request a new code.',
+      };
+    }
+
+    if (activeRecord.attempts >= activeRecord.maxAttempts) {
+      return {
+        success: false,
+        error:
+          'Maximum verification attempts exceeded. For security, this challenge has been locked. Please request a new code.',
+      };
+    }
+
+    if (collegeId && activeRecord.collegeId && activeRecord.collegeId !== collegeId) {
+      return {
+        success: false,
+        error: 'Verification code does not belong to the selected institution.',
+      };
+    }
+
+    // Local-development-only sandbox check (STRICTLY disabled in production & preview,
+    // and now requires an active, unexpired, unconsumed challenge matching the exact purpose).
+    if (allowSandbox && isSandboxModeEnabled() && isSandboxOtpValid(trimmedOtp)) {
+      const consumed = await tx.verificationToken.updateMany({
         where: {
           id: activeRecord.id,
           consumedAt: null,
           attempts: { lt: activeRecord.maxAttempts },
-          expiresAt: { gt: new Date() },
+          expiresAt: { gt: now },
         },
-        data: { consumedAt: new Date() },
+        data: { consumedAt: now },
       });
 
       if (consumed.count === 0) {
@@ -233,108 +263,81 @@ export async function verifyEmailVerificationOTP(
           error: 'This verification code has already been used or expired. Please request a new code.',
         };
       }
+
+      return {
+        success: true,
+        isSandbox: true,
+        tokenRecord: {
+          ...activeRecord,
+          consumedAt: now,
+          isSandbox: true,
+        },
+      };
     }
 
-    return {
-      success: true,
-      isSandbox: true,
-      tokenRecord: {
-        identifier: normalizedEmail,
-        collegeId: collegeId || activeRecord?.collegeId || null,
-        consumedAt: new Date(),
-        isSandbox: true,
+    // Atomically increment attempt counter BEFORE verification completes inside the locked tx
+    const incremented = await tx.verificationToken.updateMany({
+      where: {
+        id: activeRecord.id,
+        consumedAt: null,
+        attempts: { lt: activeRecord.maxAttempts },
+        expiresAt: { gt: now },
       },
-    };
-  }
-
-  if (!activeRecord) {
-    return {
-      success: false,
-      error: 'Verification code is invalid or has expired. Please request a new code.',
-    };
-  }
-
-  if (activeRecord.consumedAt) {
-    return {
-      success: false,
-      error: 'This verification code has already been used. Please request a new code.',
-    };
-  }
-
-  const now = new Date();
-  if (activeRecord.expiresAt <= now) {
-    await prisma.verificationToken.delete({ where: { id: activeRecord.id } }).catch(() => {});
-    return {
-      success: false,
-      error: 'Verification code has expired. Please request a new code.',
-    };
-  }
-
-  if (activeRecord.attempts >= activeRecord.maxAttempts) {
-    return {
-      success: false,
-      error: 'Maximum verification attempts exceeded. For security, this challenge has been locked. Please request a new code.',
-    };
-  }
-
-  if (collegeId && activeRecord.collegeId && activeRecord.collegeId !== collegeId) {
-    return {
-      success: false,
-      error: 'Verification code does not belong to the selected institution.',
-    };
-  }
-
-  const recordPurpose = (activeRecord.purpose || 'EMAIL_VERIFICATION') as OtpPurpose;
-  const candidateHash = computeOtpVerifier({
-    otp: trimmedOtp,
-    email: normalizedEmail,
-    purpose: recordPurpose,
-    collegeId: activeRecord.collegeId,
-  });
-
-  const candidateBuf = Buffer.from(candidateHash, 'hex');
-  const storedBuf = Buffer.from(activeRecord.token, 'hex');
-
-  let isMatch = false;
-  if (candidateBuf.length === storedBuf.length) {
-    isMatch = crypto.timingSafeEqual(candidateBuf, storedBuf);
-  }
-
-  if (!isMatch) {
-    // Atomic increment with cap guard so concurrent brute-force requests cannot bypass maxAttempts
-    const updated = await prisma.verificationToken.update({
-      where: { id: activeRecord.id },
       data: { attempts: { increment: 1 } },
-      select: { attempts: true, maxAttempts: true },
     });
 
-    const remainingAttempts = Math.max(0, updated.maxAttempts - updated.attempts);
-    return {
-      success: false,
-      error:
-        remainingAttempts > 0
-          ? `Incorrect verification code. ${remainingAttempts} attempt(s) remaining.`
-          : 'Maximum verification attempts exceeded. Please request a new code.',
-    };
-  }
+    if (incremented.count === 0) {
+      return {
+        success: false,
+        error: 'Maximum verification attempts exceeded or code expired. Please request a new code.',
+      };
+    }
 
-  // Atomic single-use consumption preventing concurrent replay
-  const consumeResult = await prisma.verificationToken.updateMany({
-    where: {
-      id: activeRecord.id,
-      consumedAt: null,
-      attempts: { lt: activeRecord.maxAttempts },
-      expiresAt: { gt: new Date() },
-    },
-    data: { consumedAt: new Date() },
+    const nextAttempts = activeRecord.attempts + 1;
+    const recordPurpose = (activeRecord.purpose || 'EMAIL_VERIFICATION') as OtpPurpose;
+    const candidateHash = computeOtpVerifier({
+      otp: trimmedOtp,
+      email: normalizedEmail,
+      purpose: recordPurpose,
+      collegeId: activeRecord.collegeId,
+    });
+
+    const candidateBuf = Buffer.from(candidateHash, 'hex');
+    const storedBuf = Buffer.from(activeRecord.token, 'hex');
+
+    let isMatch = false;
+    if (candidateBuf.length === storedBuf.length) {
+      isMatch = crypto.timingSafeEqual(candidateBuf, storedBuf);
+    }
+
+    if (!isMatch) {
+      const remainingAttempts = Math.max(0, activeRecord.maxAttempts - nextAttempts);
+      return {
+        success: false,
+        error:
+          remainingAttempts > 0
+            ? `Incorrect verification code. ${remainingAttempts} attempt(s) remaining.`
+            : 'Maximum verification attempts exceeded. Please request a new code.',
+      };
+    }
+
+    // Atomic single-use consumption preventing replay
+    const consumeResult = await tx.verificationToken.updateMany({
+      where: {
+        id: activeRecord.id,
+        consumedAt: null,
+        expiresAt: { gt: now },
+      },
+      data: { consumedAt: now },
+    });
+
+    if (consumeResult.count === 0) {
+      return {
+        success: false,
+        error: 'This verification code has already been used or locked. Please request a new code.',
+      };
+    }
+
+    return { success: true, tokenRecord: { ...activeRecord, consumedAt: now } };
   });
-
-  if (consumeResult.count === 0) {
-    return {
-      success: false,
-      error: 'This verification code has already been used or locked. Please request a new code.',
-    };
-  }
-
-  return { success: true, tokenRecord: activeRecord };
 }

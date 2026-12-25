@@ -4,9 +4,10 @@ import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useToast } from '@/context/ToastContext';
-import { Input } from '@/components/ui/Input';
+import { AuthSplitShell } from '@/components/auth/AuthSplitShell';
+import { PasswordInput } from '@/components/ui/PasswordInput';
 import { Button } from '@/components/ui/Button';
-import { Lock, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2 } from 'lucide-react';
 
 function ResetPasswordForm() {
   const router = useRouter();
@@ -22,21 +23,19 @@ function ResetPasswordForm() {
 
   if (!token) {
     return (
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 text-center">
-        <AlertCircle className="w-8 h-8 text-amber-600 mx-auto" />
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          Missing Reset Token
-        </h2>
-        <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-          Open the password reset link sent to your email address, or request a new recovery link.
-        </p>
-        <div className="pt-1">
-          <Link href="/auth/forgot-password">
-            <Button type="button" variant="primary" size="sm">
-              Request New Reset Link
-            </Button>
-          </Link>
+      <div className="p-5 rounded-2xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] space-y-4">
+        <div className="flex items-center gap-2.5 text-[#B45309] dark:text-[#FCD34D] font-display font-bold text-[16px]">
+          <AlertCircle className="w-5 h-5 shrink-0" aria-hidden="true" />
+          <span>Missing reset link</span>
         </div>
+        <p className="text-[14px] text-[var(--ll-ink-muted)] leading-relaxed">
+          Open the password reset link from your email, or request a fresh recovery link.
+        </p>
+        <Link href="/auth/forgot-password">
+          <Button type="button" variant="primary" size="md">
+            Request new reset link
+          </Button>
+        </Link>
       </div>
     );
   }
@@ -65,39 +64,38 @@ function ResetPasswordForm() {
       if (!res.ok) {
         const msg = data.error || 'This reset link is invalid or has expired.';
         setErrorMessage(msg);
-        error('Reset Failed', msg);
+        error('Reset failed', msg);
         return;
       }
 
       setIsComplete(true);
-      success('Password Updated', 'All previous sessions were revoked. You may now sign in.');
+      success('Password updated', 'Previous sessions were revoked. You can sign in now.');
       setTimeout(() => router.push('/login'), 1500);
     } catch {
-      const msg = 'Network error connecting to the authentication server.';
+      const msg = 'Could not connect to the authentication server.';
       setErrorMessage(msg);
-      error('Network Error', msg);
+      error('Network error', msg);
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+    <div className="space-y-5">
       {isComplete ? (
-        <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-center space-y-3">
-          <CheckCircle2 className="w-8 h-8 text-emerald-700 dark:text-emerald-400 mx-auto" />
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-            Password Changed Successfully
-          </h2>
-          <p className="text-xs text-slate-600 dark:text-slate-300">
-            Redirecting you to the sign-in screen...
+        <div className="p-5 rounded-2xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] space-y-2.5">
+          <div className="flex items-center gap-2 text-[#15803D] dark:text-[#4ADE80] font-display font-bold text-[16px]">
+            <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
+            <span>Password updated</span>
+          </div>
+          <p className="text-[14px] text-[var(--ll-ink-muted)]">
+            Redirecting you to sign in...
           </p>
         </div>
       ) : (
-        <form onSubmit={handleReset} className="space-y-4 text-xs">
-          <Input
-            label="New Password *"
-            type="password"
+        <form onSubmit={handleReset} className="space-y-4">
+          <PasswordInput
+            label="New password *"
             placeholder="At least 8 characters"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -105,9 +103,8 @@ function ResetPasswordForm() {
             autoComplete="new-password"
           />
 
-          <Input
-            label="Confirm New Password *"
-            type="password"
+          <PasswordInput
+            label="Confirm new password *"
             placeholder="Repeat new password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
@@ -116,8 +113,11 @@ function ResetPasswordForm() {
           />
 
           {errorMessage && (
-            <div className="flex items-start gap-2 p-3 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#B91C1C]/25 text-[13px] text-[#991B1B] dark:text-[#FCA5A5]"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>{errorMessage}</span>
             </div>
           )}
@@ -125,22 +125,22 @@ function ResetPasswordForm() {
           <Button
             type="submit"
             variant="primary"
-            size="md"
-            className="w-full text-xs font-semibold"
+            size="lg"
+            className="w-full"
             isLoading={isLoading}
             disabled={isLoading}
           >
-            Update Password &amp; Revoke Old Sessions
+            Update password
           </Button>
         </form>
       )}
 
-      <div className="pt-3 text-center text-xs text-slate-500 border-t border-slate-100 dark:border-slate-800">
+      <div className="pt-4 border-t border-[var(--ll-border)] text-center">
         <Link
           href="/login"
-          className="font-semibold text-brandTeal-700 dark:text-brandTeal-400 hover:underline"
+          className="text-[14px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
         >
-          Return to Sign In
+          Return to sign in
         </Link>
       </div>
     </div>
@@ -149,28 +149,30 @@ function ResetPasswordForm() {
 
 export default function ResetPasswordPage() {
   return (
-    <div className="container mx-auto px-4 sm:px-6 py-12 max-w-md space-y-6">
-      <div className="text-center space-y-2">
-        <div className="w-12 h-12 rounded-xl bg-brandTeal-50 dark:bg-brandTeal-950 border border-brandTeal-200 dark:border-brandTeal-900 text-brandTeal-700 dark:text-brandTeal-300 flex items-center justify-center mx-auto">
-          <Lock className="w-6 h-6" />
+    <AuthSplitShell
+      asideHeading="Choose a fresh password."
+      asideBody="Once saved, all prior active sessions are signed out automatically to keep your campus account protected."
+    >
+      <div className="space-y-6">
+        <div className="space-y-2">
+          <h1 className="font-display text-[30px] sm:text-[34px] font-extrabold tracking-[-0.025em] leading-[1.12] text-[var(--ll-ink)]">
+            Set new password
+          </h1>
+          <p className="text-[15px] text-[var(--ll-ink-muted)] leading-relaxed">
+            Pick a strong password of at least 8 characters for your LostLink account.
+          </p>
         </div>
-        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-          Set New Password
-        </h1>
-        <p className="text-xs text-slate-600 dark:text-slate-400">
-          Choose a strong password for your LostLink account.
-        </p>
-      </div>
 
-      <Suspense
-        fallback={
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500">
-            Validating recovery link...
-          </div>
-        }
-      >
-        <ResetPasswordForm />
-      </Suspense>
-    </div>
+        <Suspense
+          fallback={
+            <div className="py-10 text-center text-[14px] text-[var(--ll-ink-muted)]">
+              Validating recovery link...
+            </div>
+          }
+        >
+          <ResetPasswordForm />
+        </Suspense>
+      </div>
+    </AuthSplitShell>
   );
 }

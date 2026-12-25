@@ -1,5 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth/session';
 import {
@@ -9,15 +10,13 @@ import {
 import { CollegeStatus } from '@prisma/client';
 import {
   ArrowRight,
-  Building2,
   Lock,
-  ShieldCheck,
-  Search,
+  MessageSquare,
   MapPin,
-  FileSearch,
-  KeyRound,
+  CheckCircle2,
   UserCheck,
-  Smartphone,
+  KeyRound,
+  Sparkles,
 } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
@@ -34,44 +33,81 @@ interface PublicCollegeSummary {
   _count: { campuses: number };
 }
 
-const MATCH_WEIGHTS = [
-  { label: 'Item category alignment', weight: 20 },
-  { label: 'Item name & synonym match', weight: 20 },
-  { label: 'Description keyword overlap', weight: 15 },
-  { label: 'Campus location proximity', weight: 15 },
-  { label: 'Lost-to-found date window', weight: 10 },
-  { label: 'Brand or manufacturer', weight: 10 },
-  { label: 'Color & finish match', weight: 10 },
+const HOW_IT_WORKS_STEPS = [
+  {
+    number: '01',
+    title: 'Report an item',
+    description:
+      'Describe what went missing or what you found, pick the campus area, and add a photo if you have one. Unique identifying marks stay hidden from public listings.',
+  },
+  {
+    number: '02',
+    title: 'Discover potential matches',
+    description:
+      'LostLink checks new lost and found reports inside your university and explains in plain language why two listings might be the same item.',
+  },
+  {
+    number: '03',
+    title: 'Verify ownership and arrange a safe return',
+    description:
+      'Confirm private details through a claim, message inside the app, and close the handover with a single-use six-digit code at a campus desk.',
+  },
 ];
 
-const WORKFLOW_STEPS = [
+const ILLUSTRATIVE_REPORTS = [
   {
-    step: 'Step 1',
-    title: 'Verify campus membership',
-    detail:
-      'Register with your institutional email and a single-use code, or request administrator-reviewed membership if you do not have an institutional email address yet.',
+    title: 'Matte white wireless earbuds',
+    type: 'Found',
+    typeTone:
+      'bg-[#E8EDE5] text-[#163D30] dark:bg-[#1E3A2F] dark:text-[#DAF69A]',
+    location: 'Library reading room',
+    custody: 'Deposited at campus security desk',
+    time: 'Example · 2h ago',
+  },
+  {
+    title: 'Forest green insulated water bottle',
+    type: 'Lost',
+    typeTone:
+      'bg-[#FEF3C7] text-[#92400E] dark:bg-[#451A03]/60 dark:text-[#FCD34D]',
+    location: 'Academic block courtyard',
+    custody: 'Looking for return',
+    time: 'Example · Yesterday',
+  },
+  {
+    title: 'Black canvas backpack with notebook',
+    type: 'Found',
+    typeTone:
+      'bg-[#E8EDE5] text-[#163D30] dark:bg-[#1E3A2F] dark:text-[#DAF69A]',
+    location: 'Cafeteria seating area',
+    custody: 'With finder · Ready for desk drop-off',
+    time: 'Example · 2d ago',
+  },
+];
+
+const SAFETY_PRINCIPLES = [
+  {
     icon: UserCheck,
+    title: 'Verified campus membership',
+    detail:
+      'Campus listings, claims, and conversations stay inside your university community and are never visible to anonymous visitors.',
   },
   {
-    step: 'Step 2',
-    title: 'Submit a lost or found report',
+    icon: Lock,
+    title: 'Private ownership details',
     detail:
-      'Record the item category, campus location, date window, custody status, and optional compressed photos. Private identifying clues remain hidden from public listings.',
-    icon: FileSearch,
+      'Serial snippets, hidden markings, and purchase receipts are encrypted for claim review and never printed in listings or match hints.',
   },
   {
-    step: 'Step 3',
-    title: 'Review deterministic match alerts',
+    icon: MessageSquare,
+    title: 'Controlled communication',
     detail:
-      'Every new report is scored against complementary reports inside your university across seven tunable criteria, explaining why two reports align without leaking private proof.',
-    icon: Search,
+      'Coordinate pickup times inside item or claim threads without posting your phone number, room number, or social handle.',
   },
   {
-    step: 'Step 4',
-    title: 'Complete a verified desk handover',
-    detail:
-      'Once ownership is verified through a structured claim, LostLink generates a single-use expiring six-digit code for physical collection at a supervised campus desk.',
     icon: KeyRound,
+    title: 'Safe handovers',
+    detail:
+      'Meet at staffed security desks or campus offices and close the return with an expiring six-digit handover code.',
   },
 ];
 
@@ -152,6 +188,9 @@ export default async function HomePage() {
       ? '/college-admin'
       : '/dashboard';
 
+  const lostHref = sessionUser ? '/report/lost' : '/register?intent=lost';
+  const foundHref = sessionUser ? '/report/found' : '/register?intent=found';
+
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'WebApplication',
@@ -160,8 +199,8 @@ export default async function HomePage() {
     applicationCategory: 'EducationalApplication',
     operatingSystem: 'Android, iOS, macOS, Windows, Linux (Progressive Web App)',
     description: multiUniversity
-      ? 'Multi-college campus lost-and-found platform with institutional verification, deterministic item matching, encrypted ownership proof escrow, and verified desk handovers.'
-      : `Free campus lost-and-found Progressive Web App for ${institutionName}, featuring verified student membership, intelligent matching, private ownership claims, and supervised campus handovers.`,
+      ? 'Campus lost-and-found platform with verified university membership, item matching, private ownership claims, and supervised desk handovers.'
+      : `Free campus lost-and-found web app for ${institutionName}, helping verified students report missing and found belongings and arrange safe handovers.`,
     offers: {
       '@type': 'Offer',
       price: '0',
@@ -170,296 +209,300 @@ export default async function HomePage() {
   };
 
   return (
-    <div className="bg-slate-50 dark:bg-slate-950">
+    <div className="bg-[var(--ll-bg)] text-[var(--ll-ink)]">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
 
-      {/* Hero Section: Asymmetric Editorial Split */}
-      <section className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40">
-        <div className="container mx-auto px-4 sm:px-6 py-12 sm:py-16 lg:py-24">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-            <div className="lg:col-span-7 space-y-6">
-              {!multiUniversity && (
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brandTeal-50 dark:bg-brandTeal-950/70 border border-brandTeal-200 dark:border-brandTeal-900 text-xs font-semibold text-brandTeal-700 dark:text-brandTeal-300">
-                  <MapPin className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {institutionName} · {institutionPlace}
-                  </span>
-                </div>
-              )}
-
-              <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-[-0.025em] text-slate-900 dark:text-white leading-[1.08] max-w-2xl text-balance">
-                {multiUniversity
-                  ? 'Recover lost campus belongings through verified custody.'
-                  : `Find and return lost belongings across ${institutionShortName}.`}
+      {/* Hero: Warm Cream Editorial Split */}
+      <section className="border-b border-[var(--ll-border)]">
+        <div className="container mx-auto px-4 sm:px-6 pt-10 pb-14 sm:pt-16 sm:pb-20 lg:pt-20 lg:pb-24">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            <div className="lg:col-span-6 space-y-6">
+              <h1 className="font-display text-[36px] sm:text-[52px] lg:text-[62px] font-extrabold tracking-[-0.032em] leading-[1.04] text-[#163D30] dark:text-[#EEF3EC] text-balance">
+                Lost doesn&apos;t mean gone.
               </h1>
 
-              <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-[60ch]">
-                {multiUniversity
-                  ? 'LostLink gives universities and colleges one structured network for reporting missing and found property. Every campus stays isolated to its verified students and security desks, with private ownership verification and tracked desk handovers.'
-                  : `LostLink is a free lost-and-found web app built for ${institutionName} students. Report lost or found items in minutes, receive automatic match alerts, verify ownership privately, and complete safe handovers at approved campus desks.`}
+              <p className="text-[16px] sm:text-[18px] text-[var(--ll-ink-muted)] leading-[1.6] max-w-[48ch]">
+                Your campus has your back. Find lost belongings and help others get theirs back across{' '}
+                <span className="text-[var(--ll-ink)] font-medium">{institutionName}</span>.
               </p>
 
-              <div className="flex flex-wrap items-center gap-3 pt-2">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 pt-1">
+                <Link
+                  href={lostHref}
+                  prefetch={false}
+                  className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-xl bg-[#163D30] hover:bg-[#102F25] text-white dark:bg-[#DAF69A] dark:hover:bg-[#E7FCA8] dark:text-[#102F25] text-[15px] font-semibold transition-colors"
+                >
+                  I lost something
+                  <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                </Link>
+
+                <Link
+                  href={foundHref}
+                  prefetch={false}
+                  className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-xl border border-[var(--ll-border-strong)] bg-[var(--ll-surface)] hover:bg-[var(--ll-surface-subtle)] text-[var(--ll-ink)] text-[15px] font-semibold transition-colors"
+                >
+                  I found something
+                </Link>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-[14px]">
                 {sessionUser ? (
-                  <>
-                    <Link
-                      href={dashboardHref}
-                      className="inline-flex items-center justify-center px-5 py-3 rounded-lg bg-brandTeal-600 hover:bg-brandTeal-700 text-white text-sm font-semibold transition-colors"
-                    >
-                      Open Your Dashboard
-                      <ArrowRight className="w-4 h-4 ml-2" />
-                    </Link>
-                    <Link
-                      href="/report/lost"
-                      className="inline-flex items-center justify-center px-5 py-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-sm font-semibold transition-colors"
-                    >
-                      Report Lost Item
-                    </Link>
-                    <Link
-                      href="/report/found"
-                      className="inline-flex items-center justify-center px-5 py-3 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-sm font-semibold transition-colors"
-                    >
-                      Report Found Item
-                    </Link>
-                  </>
+                  <Link
+                    href={dashboardHref}
+                    className="inline-flex items-center gap-1.5 font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
+                  >
+                    Open your dashboard
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </Link>
                 ) : (
                   <>
                     <Link
-                      href="/register"
-                      className="inline-flex items-center justify-center px-5 py-3 rounded-lg bg-brandTeal-600 hover:bg-brandTeal-700 text-white text-sm font-semibold transition-colors"
-                    >
-                      Student Registration
-                      <ArrowRight className="w-4 h-4 ml-2" />
-                    </Link>
-                    <Link
                       href="/login"
-                      className="inline-flex items-center justify-center px-5 py-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm font-semibold transition-colors"
+                      className="font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
                     >
-                      Sign In
+                      Already registered? Sign in
                     </Link>
                     <Link
-                      href="/report/lost"
-                      prefetch={false}
-                      className="inline-flex items-center justify-center px-4 py-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-sm font-semibold transition-colors"
+                      href="/register"
+                      className="text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] transition-colors"
                     >
-                      Report Lost
-                    </Link>
-                    <Link
-                      href="/report/found"
-                      prefetch={false}
-                      className="inline-flex items-center justify-center px-4 py-3 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-sm font-semibold transition-colors"
-                    >
-                      Report Found
+                      Join campus
                     </Link>
                   </>
                 )}
               </div>
 
-              {!multiUniversity && (
-                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-2xl leading-relaxed">
-                  Campus reports, messages, and ownership evidence are restricted to verified campus members and never exposed publicly. LostLink is built as a free student-first campus service and does not claim official university endorsement unless formally approved by {institutionShortName}.
-                </p>
-              )}
-
-              {/* Grounded factual scope line */}
-              <dl className="grid grid-cols-1 sm:grid-cols-3 gap-6 pt-6 border-t border-slate-200 dark:border-slate-800 max-w-2xl">
-                <div>
-                  <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Access model
-                  </dt>
-                  <dd className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">
-                    Free PWA on mobile &amp; desktop
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Membership scope
-                  </dt>
-                  <dd className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">
-                    Verified campus accounts only
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Ownership proofs
-                  </dt>
-                  <dd className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">
-                    Encrypted private escrow
-                  </dd>
-                </div>
-              </dl>
+              <p className="pt-4 border-t border-[var(--ll-border)] text-[13px] text-[var(--ll-ink-subtle)] leading-relaxed max-w-[56ch]">
+                Free for {institutionShortName} students ({institutionPlace}). Reports and ownership details stay private to verified campus members. LostLink is an independent student-first service and does not imply official university endorsement unless authorized.
+              </p>
             </div>
 
-            {/* Right Specification Ledger Panel */}
-            <div className="lg:col-span-5">
-              <div className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5">
-                <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                      Deterministic matching weights
-                    </h2>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                      Transparent rule-based scoring run inside each college tenant.
-                    </p>
-                  </div>
-                  <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-md bg-brandTeal-50 dark:bg-brandTeal-950 text-brandTeal-700 dark:text-brandTeal-300 border border-brandTeal-200 dark:border-brandTeal-900 tabular-nums whitespace-nowrap shrink-0">
-                    100 pts
-                  </span>
-                </div>
-
-                <div className="space-y-3">
-                  {MATCH_WEIGHTS.map((factor) => (
-                    <div key={factor.label} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-slate-700 dark:text-slate-300">
-                          {factor.label}
-                        </span>
-                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                          {factor.weight}%
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-brandTeal-600 dark:bg-brandTeal-500"
-                          style={{ width: `${Math.min(100, factor.weight * 5)}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-start gap-3">
-                  <Lock className="w-4 h-4 text-brandTeal-700 dark:text-brandTeal-400 shrink-0 mt-0.5" />
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Private ownership details (serial numbers, receipts, hidden markings) are never displayed publicly or leaked in match explanations.
-                  </p>
-                </div>
+            <div className="lg:col-span-6">
+              <div className="relative aspect-[4/3] w-full rounded-2xl overflow-hidden border border-[var(--ll-border)] bg-[var(--ll-surface-subtle)]">
+                <Image
+                  src="/images/hero-campus-essentials.webp"
+                  alt="Everyday campus belongings on a sunlit wooden table: a forest-green water bottle, wireless earbuds, brass keys, a kraft notebook, a charging cable, and a canvas backpack"
+                  fill
+                  priority
+                  sizes="(min-width: 1024px) 48vw, 100vw"
+                  className="object-cover"
+                />
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* How LostLink Works: Procedural Ledger */}
-      <section id="how-it-works" className="container mx-auto px-4 sm:px-6 py-16 lg:py-20">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
-          <div className="lg:col-span-4 space-y-3">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
-              How campus recovery works
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-md">
-              Built to replace scattered chat groups and paper logs with an auditable custody workflow shared by students and campus staff.
-            </p>
-            <div className="pt-2">
-              <Link
-                href="/help"
-                className="inline-flex items-center text-sm font-semibold text-brandTeal-700 dark:text-brandTeal-400 hover:underline"
-              >
-                Read the safe handover guide
-                <ArrowRight className="w-4 h-4 ml-1.5" />
-              </Link>
-            </div>
-          </div>
-
-          <div className="lg:col-span-8">
-            <ol className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
-              {WORKFLOW_STEPS.map((item) => (
-                <li
-                  key={item.step}
-                  className="py-6 grid grid-cols-1 sm:grid-cols-12 gap-3 sm:gap-6 items-start"
+      {/* How It Works: Soft Sage Editorial Band */}
+      <section
+        id="how-it-works"
+        className="border-b border-[var(--ll-border)] bg-[var(--ll-surface-subtle)]"
+      >
+        <div className="container mx-auto px-4 sm:px-6 py-16 sm:py-20 lg:py-24">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+            <div className="lg:col-span-4 space-y-4">
+              <h2 className="font-display text-[28px] sm:text-[36px] font-extrabold tracking-[-0.025em] leading-[1.12] text-[var(--ll-ink)] text-balance">
+                Three steps from missing to back in your hands
+              </h2>
+              <p className="text-[15px] text-[var(--ll-ink-muted)] leading-relaxed max-w-[38ch]">
+                One campus-only place to log what went missing and return what you find, replacing buried chat threads and paper notebooks.
+              </p>
+              <div className="pt-1">
+                <Link
+                  href="/help#matching"
+                  className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
                 >
-                  <div className="sm:col-span-3 flex items-center gap-2.5">
-                    <span className="w-8 h-8 rounded-lg bg-brandTeal-50 dark:bg-brandTeal-950 border border-brandTeal-200 dark:border-brandTeal-900 text-brandTeal-700 dark:text-brandTeal-300 flex items-center justify-center shrink-0">
-                      <item.icon className="w-4 h-4" />
-                    </span>
-                    <span className="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      {item.step}
-                    </span>
-                  </div>
-                  <div className="sm:col-span-9 space-y-1.5">
-                    <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                      {item.title}
-                    </h3>
-                    <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-[65ch]">
-                      {item.detail}
-                    </p>
-                  </div>
-                </li>
-              ))}
-            </ol>
+                  Read how matching and handovers work
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
+
+            <div className="lg:col-span-8">
+              <ol className="divide-y divide-[var(--ll-border)] border-t border-b border-[var(--ll-border)]">
+                {HOW_IT_WORKS_STEPS.map((step) => (
+                  <li
+                    key={step.number}
+                    className="py-6 sm:py-7 grid grid-cols-1 sm:grid-cols-12 gap-3 sm:gap-6 items-baseline"
+                  >
+                    <div className="sm:col-span-2">
+                      <span className="font-mono text-[13px] font-semibold text-[#163D30] dark:text-[#DAF69A] tabular-nums">
+                        {step.number}
+                      </span>
+                    </div>
+                    <div className="sm:col-span-10 space-y-1.5">
+                      <h3 className="font-display text-[19px] font-bold text-[var(--ll-ink)] tracking-[-0.015em]">
+                        {step.title}
+                      </h3>
+                      <p className="text-[15px] text-[var(--ll-ink-muted)] leading-relaxed max-w-[60ch]">
+                        {step.description}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Participating Institutions (Multi-University Mode Only) */}
+      {/* Product Preview: Clearly Labeled Illustrative Campus Experience */}
+      <section className="border-b border-[var(--ll-border)]">
+        <div className="container mx-auto px-4 sm:px-6 py-16 sm:py-20 lg:py-24 space-y-10">
+          <div className="max-w-[58ch] space-y-3">
+            <h2 className="font-display text-[28px] sm:text-[36px] font-extrabold tracking-[-0.025em] leading-[1.12] text-[var(--ll-ink)] text-balance">
+              See how a campus match comes together
+            </h2>
+            <p className="text-[15px] text-[var(--ll-ink-muted)] leading-relaxed">
+              This is an illustrative preview of how campus discovery, plain-language match hints, and private verification work inside LostLink. Actual student reports are shown only after sign-in.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+            {/* Discovery feed preview (single clean container, hairline dividers, zero nested cards) */}
+            <div className="lg:col-span-7 rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] overflow-hidden flex flex-col">
+              <div className="px-6 py-4 border-b border-[var(--ll-border)] flex flex-wrap items-center justify-between gap-2 bg-[var(--ll-surface-subtle)]/60">
+                <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--ll-ink)]">
+                  <MapPin className="w-4 h-4 text-[#163D30] dark:text-[#DAF69A]" aria-hidden="true" />
+                  <span>{institutionShortName} feed</span>
+                </div>
+                <span className="text-[12px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--ll-surface)] border border-[var(--ll-border)] text-[var(--ll-ink-muted)]">
+                  Illustrative preview
+                </span>
+              </div>
+
+              <ul className="divide-y divide-[var(--ll-border)] flex-1">
+                {ILLUSTRATIVE_REPORTS.map((item) => (
+                  <li key={item.title} className="px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-semibold ${item.typeTone}`}
+                        >
+                          {item.type}
+                        </span>
+                        <span className="text-[13px] text-[var(--ll-ink-subtle)]">{item.time}</span>
+                      </div>
+                      <p className="font-display text-[16px] font-bold text-[var(--ll-ink)]">
+                        {item.title}
+                      </p>
+                      <p className="text-[14px] text-[var(--ll-ink-muted)]">
+                        {item.location} · {item.custody}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Forest Green Match & Ownership Verification Panel */}
+            <div className="lg:col-span-5 rounded-2xl bg-[#163D30] text-[#EEF3EC] p-7 sm:p-8 flex flex-col justify-between gap-7">
+              <div className="space-y-5">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#DAF69A] text-[#102F25] text-[12px] font-semibold">
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Illustrative match alert</span>
+                </div>
+
+                <div className="space-y-2.5">
+                  <h3 className="font-display text-[22px] sm:text-[24px] font-bold tracking-[-0.02em] text-white leading-snug">
+                    Possible match near the library
+                  </h3>
+                  <p className="text-[15px] text-[#EEF3EC]/85 leading-relaxed">
+                    Both reports describe white wireless earbuds near the library reading room within the same 24-hour window.
+                  </p>
+                </div>
+
+                <div className="pt-5 border-t border-white/15 space-y-3">
+                  <div className="flex items-start gap-2.5 text-[14px] text-[#EEF3EC]/90">
+                    <Lock className="w-4 h-4 text-[#DAF69A] shrink-0 mt-1" aria-hidden="true" />
+                    <span>
+                      Private ownership clues (serial digits, case stickers, or receipts) stay hidden until the owner submits a claim.
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-2.5 text-[14px] text-[#EEF3EC]/90">
+                    <CheckCircle2 className="w-4 h-4 text-[#DAF69A] shrink-0 mt-1" aria-hidden="true" />
+                    <span>
+                      Once verified, LostLink issues a single-use six-digit code for handover at the campus desk.
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <Link
+                  href={sessionUser ? dashboardHref : '/register'}
+                  className="inline-flex items-center gap-2 text-[14px] font-semibold text-[#DAF69A] hover:underline"
+                >
+                  {sessionUser ? 'Check your active reports' : 'Verify your campus email to browse listings'}
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Multi-University Directory (only when feature flag is explicitly enabled) */}
       {multiUniversity && (
-        <section className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40">
-          <div className="container mx-auto px-4 sm:px-6 py-16 lg:py-20 space-y-8">
+        <section className="border-b border-[var(--ll-border)] bg-[var(--ll-surface)]">
+          <div className="container mx-auto px-4 sm:px-6 py-16 sm:py-20 space-y-8">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div className="space-y-2 max-w-2xl">
-                <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                <h2 className="font-display text-[28px] sm:text-[34px] font-extrabold tracking-[-0.025em] text-[var(--ll-ink)]">
                   Participating institutions
                 </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Student reports and custody records are visible only to verified members of each active institution.
+                <p className="text-[15px] text-[var(--ll-ink-muted)] leading-relaxed">
+                  Student reports and custody records stay scoped to verified members of each institution.
                 </p>
               </div>
               <Link
                 href="/colleges"
-                className="inline-flex items-center text-sm font-semibold text-brandTeal-700 dark:text-brandTeal-400 hover:underline shrink-0"
+                className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline shrink-0"
               >
                 {totalActiveColleges > 0
                   ? `View full directory (${totalActiveColleges})`
                   : 'Open college directory'}
-                <ArrowRight className="w-4 h-4 ml-1.5" />
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </Link>
             </div>
 
-            {colleges.length > 0 ? (
-              <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+            {colleges.length > 0 && (
+              <div className="overflow-hidden rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)]">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-semibold text-slate-600 dark:text-slate-400">
+                      <tr className="border-b border-[var(--ll-border)] bg-[var(--ll-surface-subtle)] text-[13px] font-semibold text-[var(--ll-ink-muted)]">
                         <th className="py-3.5 px-5">Institution</th>
                         <th className="py-3.5 px-5">Location</th>
                         <th className="py-3.5 px-5">Campuses</th>
                         <th className="py-3.5 px-5 text-right">Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
+                    <tbody className="divide-y divide-[var(--ll-border)] text-[14px]">
                       {colleges.map((college) => (
                         <tr
                           key={college.id}
-                          className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                          className="hover:bg-[var(--ll-surface-subtle)]/50 transition-colors"
                         >
-                          <td className="py-4 px-5">
-                            <div className="font-semibold text-slate-900 dark:text-white">
-                              {college.name}
-                            </div>
-                            <div className="text-xs text-slate-500 dark:text-slate-400">
-                              {college.institutionType}
-                            </div>
+                          <td className="py-4 px-5 font-semibold text-[var(--ll-ink)]">
+                            {college.name}
                           </td>
-                          <td className="py-4 px-5 text-slate-600 dark:text-slate-300">
-                            <span className="inline-flex items-center gap-1.5">
-                              <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              {[college.city, college.state, college.country].filter(Boolean).join(', ')}
-                            </span>
+                          <td className="py-4 px-5 text-[var(--ll-ink-muted)]">
+                            {[college.city, college.state, college.country].filter(Boolean).join(', ')}
                           </td>
-                          <td className="py-4 px-5 font-mono text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                          <td className="py-4 px-5 font-mono text-[13px] text-[var(--ll-ink-muted)] tabular-nums">
                             {college._count.campuses}{' '}
                             {college._count.campuses === 1 ? 'campus' : 'campuses'}
                           </td>
                           <td className="py-4 px-5 text-right">
                             <Link
                               href={`/register?college=${encodeURIComponent(college.slug)}`}
-                              className="text-xs font-semibold text-brandTeal-700 dark:text-brandTeal-400 hover:underline"
+                              className="text-[13px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
                             >
-                              Register student
+                              Join campus
                             </Link>
                           </td>
                         </tr>
@@ -468,155 +511,93 @@ export default async function HomePage() {
                   </table>
                 </div>
               </div>
-            ) : (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                    Institutions are provisioned through verified onboarding
-                  </h3>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 max-w-xl">
-                    Search the college directory or submit an onboarding application to activate your university domain and campus security desk.
-                  </p>
-                </div>
-                <Link
-                  href="/colleges"
-                  className="inline-flex items-center justify-center px-4 py-2.5 rounded-lg bg-brandTeal-600 hover:bg-brandTeal-700 text-white text-sm font-semibold transition-colors shrink-0"
-                >
-                  Request Institution Onboarding
-                </Link>
-              </div>
             )}
           </div>
         </section>
       )}
 
-      {/* Privacy, Safety & Platform Access Split */}
-      <section className="border-t border-slate-200 dark:border-slate-800">
-        <div className="container mx-auto px-4 sm:px-6 py-16 lg:py-20">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 space-y-5">
-              <div className="w-10 h-10 rounded-xl bg-brandTeal-50 dark:bg-brandTeal-950 border border-brandTeal-200 dark:border-brandTeal-900 text-brandTeal-700 dark:text-brandTeal-300 flex items-center justify-center">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+      {/* Trust & Safety Section (Clean Hairline Grid — Zero Nested Card Clutter) */}
+      <section className="bg-[var(--ll-surface)] border-b border-[var(--ll-border)]">
+        <div className="container mx-auto px-4 sm:px-6 py-16 sm:py-20 lg:py-24">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+            <div className="lg:col-span-4 space-y-4">
+              <h2 className="font-display text-[28px] sm:text-[34px] font-extrabold tracking-[-0.025em] leading-[1.14] text-[var(--ll-ink)] text-balance">
                 Built for student privacy and safe handovers
               </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                Lost-and-found posts should never expose phone numbers, hostel room numbers, or full student ID cards to the public internet.
+              <p className="text-[15px] text-[var(--ll-ink-muted)] leading-relaxed">
+                Getting a notebook, bottle, or laptop back should never mean sharing your personal phone number or hostel room in a public channel.
               </p>
-              <dl className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800 text-sm">
-                <div className="flex flex-col sm:flex-row sm:gap-3">
-                  <dt className="font-semibold text-slate-900 dark:text-white sm:w-44 shrink-0">
-                    In-app messaging
-                  </dt>
-                  <dd className="text-slate-600 dark:text-slate-400">
-                    Coordinate returns inside verified item or claim conversations without sharing personal contact numbers.
-                  </dd>
-                </div>
-                <div className="flex flex-col sm:flex-row sm:gap-3">
-                  <dt className="font-semibold text-slate-900 dark:text-white sm:w-44 shrink-0">
-                    Supervised desk custody
-                  </dt>
-                  <dd className="text-slate-600 dark:text-slate-400">
-                    Handovers are designed for approved campus security desks and public staffed locations — never private residences.
-                  </dd>
-                </div>
-                <div className="flex flex-col sm:flex-row sm:gap-3">
-                  <dt className="font-semibold text-slate-900 dark:text-white sm:w-44 shrink-0">
-                    Account &amp; data control
-                  </dt>
-                  <dd className="text-slate-600 dark:text-slate-400">
-                    Export your personal records as JSON, manage alerts, or delete your account directly from your profile.
-                  </dd>
-                </div>
-              </dl>
-              <div className="pt-2 flex flex-wrap gap-4 text-sm font-semibold">
+              <div className="pt-2 flex flex-wrap gap-x-5 gap-y-2 text-[14px] font-semibold">
                 <Link
                   href="/privacy"
-                  className="text-brandTeal-700 dark:text-brandTeal-400 hover:underline"
+                  className="text-[#163D30] dark:text-[#DAF69A] hover:underline"
                 >
                   Privacy policy
                 </Link>
                 <Link
                   href="/terms"
-                  className="text-slate-700 dark:text-slate-300 hover:underline"
+                  className="text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] transition-colors"
                 >
-                  Custody terms
+                  Terms
                 </Link>
                 <Link
                   href="/faq"
-                  className="text-slate-700 dark:text-slate-300 hover:underline"
+                  className="text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] transition-colors"
                 >
                   FAQ
                 </Link>
               </div>
             </div>
 
-            {multiUniversity ? (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 space-y-5">
-                <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 flex items-center justify-center">
-                  <Building2 className="w-5 h-5" />
+            <dl className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-8">
+              {SAFETY_PRINCIPLES.map((item) => (
+                <div
+                  key={item.title}
+                  className="pt-5 border-t border-[var(--ll-border)] space-y-2"
+                >
+                  <dt className="flex items-center gap-2.5 font-display text-[17px] font-bold text-[var(--ll-ink)]">
+                    <item.icon
+                      className="w-4 h-4 text-[#163D30] dark:text-[#DAF69A] shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>{item.title}</span>
+                  </dt>
+                  <dd className="text-[14px] text-[var(--ll-ink-muted)] leading-relaxed">
+                    {item.detail}
+                  </dd>
                 </div>
-                <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-                  Bring LostLink to your college
-                </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Universities, student affairs teams, and campus security desks can onboard their institution with domain-verified student registration or manual membership approval.
-                </p>
-                <ol className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-800 text-sm text-slate-600 dark:text-slate-400 list-decimal list-inside">
-                  <li>Submit your institution details and official email domains.</li>
-                  <li>Platform administrators verify institutional identity and domain ownership.</li>
-                  <li>Invited college administrators configure campuses and custody desk locations.</li>
-                  <li>Eligible students register and manage reports within their isolated campus space.</li>
-                </ol>
-                <div className="pt-2 flex flex-wrap items-center gap-3">
-                  <Link
-                    href="/colleges"
-                    className="inline-flex items-center justify-center px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-100 text-sm font-semibold transition-colors"
-                  >
-                    Submit College Application
-                  </Link>
-                  <Link
-                    href="/contact"
-                    className="inline-flex items-center justify-center px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-semibold transition-colors"
-                  >
-                    Contact Support
-                  </Link>
-                </div>
-              </div>
-            ) : (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 space-y-5">
-                <div className="w-10 h-10 rounded-xl bg-brandTeal-50 dark:bg-brandTeal-950 border border-brandTeal-200 dark:border-brandTeal-900 text-brandTeal-700 dark:text-brandTeal-300 flex items-center justify-center">
-                  <Smartphone className="w-5 h-5" />
-                </div>
-                <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-                  Works on every phone and laptop — no app store needed
-                </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Access LostLink directly in Chrome, Safari, Edge, or Firefox on Android, iPhone, iPad, Windows, macOS, and Linux. Install it to your home screen as a Progressive Web App for fast campus reporting.
-                </p>
-                <ol className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-800 text-sm text-slate-600 dark:text-slate-400 list-decimal list-inside">
-                  <li>Open lostlink.cv in your mobile or desktop browser.</li>
-                  <li>Sign in with your verified {institutionShortName} email or request administrator-reviewed membership.</li>
-                  <li>Tap Install or Add to Home Screen for instant access to campus reports and match alerts.</li>
-                  <li>Need help or want to verify campus administration? Reach our support desk directly.</li>
-                </ol>
-                <div className="pt-2 flex flex-wrap items-center gap-3">
-                  <Link
-                    href="/register"
-                    className="inline-flex items-center justify-center px-4 py-2.5 rounded-lg bg-brandTeal-600 hover:bg-brandTeal-700 text-white text-sm font-semibold transition-colors"
-                  >
-                    Create Student Account
-                  </Link>
-                  <Link
-                    href="/contact"
-                    className="inline-flex items-center justify-center px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-semibold transition-colors"
-                  >
-                    Contact &amp; Support
-                  </Link>
-                </div>
-              </div>
-            )}
+              ))}
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      {/* Bottom Action Band */}
+      <section className="container mx-auto px-4 sm:px-6 py-14 sm:py-20">
+        <div className="rounded-2xl bg-[#163D30] text-[#EEF3EC] px-6 py-9 sm:px-10 sm:py-12 flex flex-col lg:flex-row lg:items-center justify-between gap-7">
+          <div className="space-y-2.5 max-w-xl">
+            <h2 className="font-display text-[26px] sm:text-[32px] font-extrabold tracking-[-0.025em] leading-[1.14] text-white">
+              Found something? Make someone&apos;s day.
+            </h2>
+            <p className="text-[15px] text-[#EEF3EC]/80 leading-relaxed">
+              Use LostLink in any browser on Android, iPhone, iPad, Mac, or Windows with no app store download. Install it to your home screen for fast reporting on campus.
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+            <Link
+              href={sessionUser ? dashboardHref : '/register'}
+              className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-xl bg-[#DAF69A] hover:bg-[#E7FCA8] text-[#102F25] text-[15px] font-semibold transition-colors"
+            >
+              {sessionUser ? 'Open your dashboard' : 'Create student account'}
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </Link>
+            <Link
+              href="/contact"
+              className="inline-flex items-center justify-center min-h-[48px] px-5 py-3 rounded-xl border border-white/25 text-white hover:bg-white/10 text-[15px] font-semibold transition-colors"
+            >
+              Contact support
+            </Link>
           </div>
         </div>
       </section>

@@ -118,7 +118,7 @@ export const OtpInput: React.FC<OtpInputProps> = ({
             onPaste={handlePaste}
             onFocus={(e) => e.currentTarget.select()}
             className={cn(
-              'h-13 sm:h-14 w-full rounded-xl border text-center font-mono text-xl sm:text-2xl font-bold tabular-nums bg-[var(--ll-surface)] text-[var(--ll-ink)] transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[var(--ll-ring)] focus:border-transparent disabled:opacity-50',
+              'h-[52px] sm:h-14 w-full rounded-xl border text-center font-mono text-xl sm:text-2xl font-bold tabular-nums bg-[var(--ll-surface)] text-[var(--ll-ink)] transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[var(--ll-ring)] focus:border-transparent disabled:opacity-50',
               error
                 ? 'border-[#B91C1C] dark:border-[#F87171]'
                 : digit

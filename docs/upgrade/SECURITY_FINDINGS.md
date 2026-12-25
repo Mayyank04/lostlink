@@ -44,16 +44,16 @@
 
 ## High Findings (7)
 
-### H-1. OTP Purpose Confusion Across All Verification Callers + Client-Selectable `purpose`
-- **Severity:** HIGH
+### H-1. OTP Purpose Confusion Across All Verification Callers + Client-Selectable `purpose` — **FIXED (`upgrade/02b-homepage-auth`)**
+- **Severity:** HIGH (Remediated & regression-tested in `src/tests/phase03-auth-otp-security.test.ts`)
 - **Files:** `src/lib/auth/emailVerification.ts:173-185, 265-271`, `src/app/api/auth/login-otp/route.ts:99-101`, `src/app/api/auth/verify-college/route.ts:128-130`, `src/app/api/auth/register/route.ts:403`, `src/app/api/auth/send-otp/route.ts:15, 98-102`
 - **Evidence:** Zero callers pass `options.purpose` to `verifyEmailVerificationOTP`, so HMAC verification derives purpose from the stored record itself. Meanwhile `POST /api/auth/send-otp` lets the client pick `purpose` (`LOGIN_OTP | REGISTRATION | EMAIL_VERIFICATION`).
 - **Reproduction Steps:** Trigger a `REGISTRATION` OTP via `/api/auth/resend-otp`, then submit that code directly to `POST /api/auth/login-otp` — it verifies and creates a full session.
 - **Proposed Resolution:** Make `purpose: OtpPurpose` a mandatory parameter in `verifyEmailVerificationOTP`, enforce exact expected purpose per endpoint (`login-otp` → `LOGIN_OTP`, `register` → `REGISTRATION`, `verify-college` → explicit registration/verification purpose), and hardcode `LOGIN_OTP` in `POST /api/auth/send-otp`.
 - **Target Phase:** Phase 03
 
-### H-2. Non-Atomic OTP Failed-Attempt Increment (Concurrent Brute-Force Race)
-- **Severity:** HIGH
+### H-2. Non-Atomic OTP Failed-Attempt Increment (Concurrent Brute-Force Race) — **FIXED (`upgrade/02b-homepage-auth`)**
+- **Severity:** HIGH (Remediated via PostgreSQL `pg_advisory_xact_lock` transactional verification & regression-tested under 8 concurrent requests in `src/tests/phase03-auth-otp-security.test.ts`)
 - **Files:** `src/lib/auth/emailVerification.ts:179-185, 255-284`
 - **Evidence:** `findFirst` reads `attempts`, checks `attempts >= maxAttempts` in JS memory, checks HMAC, and only afterward runs `prisma.verificationToken.update({ data: { attempts: { increment: 1 } } })` without a row lock or conditional pre-check update.
 - **Reproduction Steps:** Fire 20 concurrent `POST /api/auth/login-otp` requests with distinct 6-digit guesses; all in-flight requests observe `attempts < 5` before increments commit.
@@ -94,8 +94,8 @@
 - **Proposed Resolution:** Remove the `sender.memberships` branch and filter strictly by `conversation.collegeId === collegeId || conversation.item.collegeId === collegeId`.
 - **Target Phase:** Phase 10 / 11
 
-### H-7. Cloudflare Turnstile Bot-Protection Bypass on Password Login
-- **Severity:** HIGH
+### H-7. Cloudflare Turnstile Bot-Protection Bypass on Password Login — **FIXED (`upgrade/02b-homepage-auth`)**
+- **Severity:** HIGH (Remediated via server-signed 3-minute `mfaChallengeToken` bound to user/email/IP & regression-tested in `src/tests/phase03-auth-otp-security.test.ts`)
 - **Files:** `src/app/api/auth/login/route.ts:89-97`
 - **Evidence:** `if (!totpCode)` skips `verifyTurnstileToken(turnstileToken, ip)`. For non-MFA accounts, `totpCode` is completely ignored later in the route.
 - **Reproduction Steps:** Send `POST /api/auth/login` with `{ email, password, totpCode: "000000" }` and omit `turnstileToken` — Turnstile is bypassed completely.

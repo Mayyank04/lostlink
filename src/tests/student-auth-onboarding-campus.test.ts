@@ -326,7 +326,9 @@ describe('LostLink Student Authentication, Onboarding & Campus Isolation Test Su
 
     it('registration with valid OTP creates pre-verified student account and redirects to onboarding', async () => {
       const email = `verified.student.${Date.now()}@test-apex.edu`;
-      const rawOtp = await createEmailVerificationOTP(email, collegeA.id);
+      const rawOtp = await createEmailVerificationOTP(email, collegeA.id, undefined, {
+        purpose: 'REGISTRATION',
+      });
 
       const req = new Request('http://localhost:3000/api/auth/register', {
         method: 'POST',

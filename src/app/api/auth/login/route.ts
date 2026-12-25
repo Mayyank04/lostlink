@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
@@ -8,10 +9,45 @@ import { POST as postOtpLogin } from '@/app/api/auth/login-otp/route';
 import { verifyTurnstileToken } from '@/lib/security/turnstile';
 import { verifyTotp, verifyRecoveryCode } from '@/lib/auth/mfa';
 import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
+import { authConfig } from '@/lib/config/auth';
 import { CollegeStatus, MembershipStatus, UserRole, UserStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const MFA_CHALLENGE_TTL_MS = 3 * 60 * 1000;
+
+function signMfaChallengeToken(userId: string, email: string, ip: string): string {
+  const exp = Date.now() + MFA_CHALLENGE_TTL_MS;
+  const payload = `${userId}|${email.toLowerCase()}|${ip}|${exp}`;
+  const sig = crypto
+    .createHmac('sha256', authConfig.getSecretKey())
+    .update(`mfa-step2:${payload}`)
+    .digest('hex');
+  return Buffer.from(`${payload}|${sig}`, 'utf8').toString('base64url');
+}
+
+function verifyMfaChallengeToken(token: string, expectedEmail: string, expectedIp: string): boolean {
+  try {
+    const decoded = Buffer.from(token, 'base64url').toString('utf8');
+    const parts = decoded.split('|');
+    if (parts.length !== 5) return false;
+    const [userId, email, ip, expStr, sig] = parts;
+    const exp = Number(expStr);
+    if (!userId || !Number.isFinite(exp) || exp <= Date.now()) return false;
+    if (email !== expectedEmail.toLowerCase() || ip !== expectedIp) return false;
+    const expectedSig = crypto
+      .createHmac('sha256', authConfig.getSecretKey())
+      .update(`mfa-step2:${userId}|${email}|${ip}|${expStr}`)
+      .digest('hex');
+    const sigBuf = Buffer.from(sig, 'hex');
+    const expBuf = Buffer.from(expectedSig, 'hex');
+    if (sigBuf.length !== expBuf.length) return false;
+    return crypto.timingSafeEqual(sigBuf, expBuf);
+  } catch {
+    return false;
+  }
+}
 
 const loginSchema = z.object({
   email: z.string().trim().email('Invalid email address').toLowerCase(),
@@ -19,6 +55,7 @@ const loginSchema = z.object({
   otp: z.string().optional(),
   otpCode: z.string().optional(),
   totpCode: z.string().trim().max(32).optional(),
+  mfaChallengeToken: z.string().trim().max(512).optional(),
   turnstileToken: z.string().optional(),
   collegeId: z.string().optional(),
 });
@@ -85,15 +122,20 @@ export async function POST(req: Request) {
       );
     }
 
-    const { email, password, totpCode, turnstileToken } = result.data;
+    const { email, password, totpCode, mfaChallengeToken, turnstileToken } = result.data;
 
-    // Optional server-side Cloudflare Turnstile check (strict when TURNSTILE_SECRET_KEY is configured)
-    if (!totpCode) {
+    // Security fix (H-7): Never allow arbitrary totpCode to bypass Cloudflare Turnstile.
+    // Turnstile is skipped ONLY when presenting a valid server-signed Step-1 mfaChallengeToken.
+    const hasValidMfaStep2Challenge = Boolean(
+      totpCode && mfaChallengeToken && verifyMfaChallengeToken(mfaChallengeToken, email, ip)
+    );
+
+    if (!hasValidMfaStep2Challenge) {
       const turnstile = await verifyTurnstileToken(turnstileToken, ip);
       if (!turnstile.verified) {
         return NextResponse.json(
           { error: turnstile.error || 'Human verification check failed.' },
-          { status: 400 }
+          { status: turnstile.misconfigured ? 503 : 400 }
         );
       }
     }
@@ -177,6 +219,7 @@ export async function POST(req: Request) {
         return NextResponse.json(
           {
             mfaRequired: true,
+            mfaChallengeToken: signMfaChallengeToken(user.id, email, ip),
             message: 'Enter your 6-digit authenticator code or a single-use recovery code to finish signing in.',
           },
           { status: 200 }

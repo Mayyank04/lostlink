@@ -400,7 +400,10 @@ export async function POST(req: Request) {
     let usedSandbox = false;
 
     if (otpCandidate && allowAutoMembershipVerification) {
-      const otpCheck = await verifyEmailVerificationOTP(email, otpCandidate, college.id);
+      const otpCheck = await verifyEmailVerificationOTP(email, otpCandidate, college.id, {
+        purpose: 'REGISTRATION',
+        allowSandbox: true,
+      });
       if (!otpCheck.success) {
         return NextResponse.json(
           { error: otpCheck.error || 'Invalid or expired verification code.' },

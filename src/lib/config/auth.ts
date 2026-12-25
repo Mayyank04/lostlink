@@ -18,7 +18,7 @@ export const authConfig = {
     parallelism: 1,
   },
   otp: {
-    expiryMinutes: 10,
+    expiryMinutes: 5,
     length: 6,
     maxAttempts: 5,
     resendCooldownSeconds: 60,

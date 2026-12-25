@@ -13,7 +13,6 @@ export const dynamic = 'force-dynamic';
 
 const sendOtpSchema = z.object({
   email: z.string().trim().email('Valid institutional email required').toLowerCase(),
-  purpose: z.enum(['LOGIN_OTP', 'REGISTRATION', 'EMAIL_VERIFICATION']).optional(),
 });
 
 export async function POST(req: Request) {
@@ -40,7 +39,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const { email, purpose } = result.data;
+    const { email } = result.data;
 
     // Per-email abuse protection
     const emailRate = await checkDistributedRateLimit(`send-otp:email:${email}`, 5, 15 * 60 * 1000);
@@ -64,7 +63,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // 2. Prevent issuing student login OTPs for suspended accounts or admin roles
+    // 2. Prevent issuing student login OTPs for suspended accounts or privileged staff roles
     const existingUser = await prisma.user.findUnique({
       where: { email },
       select: { id: true, role: true, status: true },
@@ -74,12 +73,13 @@ export async function POST(req: Request) {
       existingUser &&
       (existingUser.role === UserRole.PLATFORM_ADMIN ||
         existingUser.role === UserRole.COLLEGE_ADMIN ||
-        existingUser.role === UserRole.COLLEGE_MODERATOR)
+        existingUser.role === UserRole.COLLEGE_MODERATOR ||
+        existingUser.role === UserRole.CAMPUS_SECURITY)
     ) {
       return NextResponse.json(
         {
           error:
-            'Administrator accounts must sign in via the dedicated administrator portal using password authentication.',
+            'Administrator and campus staff accounts must sign in via the dedicated staff portal using password authentication.',
         },
         { status: 403 }
       );
@@ -94,9 +94,9 @@ export async function POST(req: Request) {
 
     const sandbox = isSandboxModeEnabled();
 
-    // 3. Dispatch real OTP email bound to email, college, and purpose (with cooldown guard)
+    // 3. Dispatch real OTP email strictly bound to LOGIN_OTP purpose (H-1)
     await createEmailVerificationOTP(email, resolution.collegeId, existingUser?.id, {
-      purpose: purpose || 'LOGIN_OTP',
+      purpose: 'LOGIN_OTP',
       collegeName: resolution.collegeName,
       enforceCooldown: true,
     });
