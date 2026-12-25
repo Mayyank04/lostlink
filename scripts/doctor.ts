@@ -75,8 +75,8 @@ async function runDoctor() {
   // 2b. Self-hosted WOFF2 fonts (prevents Vercel build-time next/font/google loader crashes)
   const requiredFonts = [
     'src/app/fonts/inter-latin.woff2',
-    'src/app/fonts/plus-jakarta-sans-latin.woff2',
-    'src/app/fonts/jetbrains-mono-latin.woff2',
+    'src/app/fonts/manrope-latin.woff2',
+    'src/app/fonts/geist-mono-latin.woff2',
   ];
   const missingFonts = requiredFonts.filter((rel) => !fs.existsSync(path.join(cwd, rel)));
   record(

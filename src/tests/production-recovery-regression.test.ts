@@ -485,8 +485,8 @@ describe('Critical Production Recovery & Registration Regression Suite', () => {
 
       for (const rel of [
         'src/app/fonts/inter-latin.woff2',
-        'src/app/fonts/plus-jakarta-sans-latin.woff2',
-        'src/app/fonts/jetbrains-mono-latin.woff2',
+        'src/app/fonts/manrope-latin.woff2',
+        'src/app/fonts/geist-mono-latin.woff2',
       ]) {
         const buf = fs.readFileSync(path.join(root, rel));
         expect(buf.subarray(0, 4).toString('ascii')).toBe('wOF2');

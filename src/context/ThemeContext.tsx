@@ -2,44 +2,71 @@
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
-type Theme = 'light' | 'dark';
+export type ThemePreference = 'light' | 'dark' | 'system';
+export type ResolvedTheme = 'light' | 'dark';
 
 interface ThemeContextType {
-  theme: Theme;
+  theme: ResolvedTheme;
+  preference: ThemePreference;
   toggleTheme: () => void;
-  setTheme: (theme: Theme) => void;
+  setTheme: (theme: ThemePreference) => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
+const STORAGE_KEY = 'lostlink_theme';
+
+function resolveSystemTheme(): ResolvedTheme {
+  if (typeof window === 'undefined') return 'light';
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [theme, setThemeState] = useState<Theme>('light');
-  const [mounted, setMounted] = useState(false);
+  const [preference, setPreference] = useState<ThemePreference>('system');
+  const [resolved, setResolved] = useState<ResolvedTheme>('light');
 
   useEffect(() => {
-    setMounted(true);
-    const saved = localStorage.getItem('lostlink_theme') as Theme | null;
-    if (saved) {
-      setThemeState(saved);
-      document.documentElement.classList.toggle('dark', saved === 'dark');
-    } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-      setThemeState('dark');
-      document.documentElement.classList.add('dark');
-    }
+    const saved = window.localStorage.getItem(STORAGE_KEY) as ThemePreference | null;
+    const initialPref: ThemePreference =
+      saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system';
+    setPreference(initialPref);
+
+    const apply = (pref: ThemePreference) => {
+      const next: ResolvedTheme = pref === 'system' ? resolveSystemTheme() : pref;
+      setResolved(next);
+      document.documentElement.classList.toggle('dark', next === 'dark');
+    };
+
+    apply(initialPref);
+
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const onMediaChange = () => {
+      const currentSaved = (window.localStorage.getItem(STORAGE_KEY) as ThemePreference | null) || 'system';
+      if (currentSaved === 'system') {
+        apply('system');
+      }
+    };
+    media.addEventListener('change', onMediaChange);
+    return () => media.removeEventListener('change', onMediaChange);
   }, []);
 
-  const setTheme = (t: Theme) => {
-    setThemeState(t);
-    localStorage.setItem('lostlink_theme', t);
-    document.documentElement.classList.toggle('dark', t === 'dark');
+  const setTheme = (nextPref: ThemePreference) => {
+    setPreference(nextPref);
+    try {
+      window.localStorage.setItem(STORAGE_KEY, nextPref);
+    } catch {
+      // Ignore storage quota errors in restricted private browsing
+    }
+    const nextResolved: ResolvedTheme = nextPref === 'system' ? resolveSystemTheme() : nextPref;
+    setResolved(nextResolved);
+    document.documentElement.classList.toggle('dark', nextResolved === 'dark');
   };
 
   const toggleTheme = () => {
-    setTheme(theme === 'light' ? 'dark' : 'light');
+    setTheme(resolved === 'dark' ? 'light' : 'dark');
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme, setTheme }}>
+    <ThemeContext.Provider value={{ theme: resolved, preference, toggleTheme, setTheme }}>
       {children}
     </ThemeContext.Provider>
   );
@@ -52,4 +79,3 @@ export function useTheme() {
   }
   return context;
 }
-

@@ -3,16 +3,16 @@ import type { MetadataRoute } from 'next';
 export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'LostLink — Campus Lost & Found',
-    short_name: 'LostLink',
+    short_name: 'lostlink.',
     description:
-      'Free, privacy-preserving university lost-and-found platform for reporting belongings, discovering matches, and completing verified campus handovers.',
+      "Lost doesn't mean gone. Your campus has your back — report lost or found belongings at IILM University, discover matches, and arrange safe desk handovers.",
     start_url: '/',
     scope: '/',
     display: 'standalone',
     orientation: 'portrait-primary',
-    background_color: '#F8FAFC',
-    theme_color: '#2563EB',
-    categories: ['education', 'utilities', 'productivity'],
+    background_color: '#F5F3EB',
+    theme_color: '#163D30',
+    categories: ['education', 'utilities', 'lifestyle'],
     icons: [
       {
         src: '/icons/icon-192.png',
@@ -31,6 +31,23 @@ export default function manifest(): MetadataRoute.Manifest {
         sizes: '512x512',
         type: 'image/png',
         purpose: 'maskable',
+      },
+    ],
+    shortcuts: [
+      {
+        name: 'I lost something',
+        short_name: 'Lost item',
+        url: '/report/lost',
+      },
+      {
+        name: 'I found something',
+        short_name: 'Found item',
+        url: '/report/found',
+      },
+      {
+        name: 'Explore campus',
+        short_name: 'Explore',
+        url: '/discover',
       },
     ],
   };

@@ -26,17 +26,17 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
 
   if (status === 'active' && type) {
     if (type === 'lost') {
-      label = 'Lost Item';
-      bg = 'bg-rose-50 dark:bg-rose-950/40';
-      text = 'text-rose-700 dark:text-rose-400';
-      border = 'border-rose-200 dark:border-rose-800';
-      dot = 'bg-rose-500';
+      label = 'Lost';
+      bg = 'bg-amber-50 dark:bg-amber-950/50';
+      text = 'text-amber-800 dark:text-amber-300';
+      border = 'border-amber-200 dark:border-amber-800/70';
+      dot = 'bg-amber-600 dark:bg-amber-400';
     } else {
-      label = 'Found Item';
-      bg = 'bg-teal-50 dark:bg-teal-950/40';
-      text = 'text-teal-700 dark:text-teal-400';
-      border = 'border-teal-200 dark:border-teal-800';
-      dot = 'bg-teal-500';
+      label = 'Found';
+      bg = 'bg-forest-50 dark:bg-forest-900/50';
+      text = 'text-forest-800 dark:text-lime-accent';
+      border = 'border-forest-200 dark:border-forest-700';
+      dot = 'bg-forest-700 dark:bg-lime-accent';
     }
   }
 
