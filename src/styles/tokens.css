@@ -1,0 +1,119 @@
+/* ============================================================================
+   lostlink. 3.0 — Semantic Design Tokens (Warm Forest & Lime Editorial System)
+   ============================================================================ */
+
+:root {
+  /* Core Surfaces & Ink (Light Mode) */
+  --ll-bg: #f5f3eb;              /* Warm cream canvas */
+  --ll-surface: #ffffff;         /* Elevated card / form surface */
+  --ll-surface-subtle: #e8ede5;  /* Soft sage section / secondary surface */
+  --ll-surface-hover: #dfe6dc;   /* Subtle interactive hover on sage */
+
+  --ll-ink: #171c19;             /* Primary forest-charcoal ink */
+  --ll-ink-muted: #52645a;       /* Secondary readable text (>= 5.3:1 on cream/white) */
+  --ll-ink-subtle: #64776c;      /* Tertiary captions & placeholders */
+
+  --ll-primary: #163d30;         /* Primary forest green */
+  --ll-primary-hover: #102f25;   /* Deep forest hover */
+  --ll-primary-fg: #ffffff;      /* Text on forest primary */
+
+  --ll-accent: #daf69a;          /* Recognizable lime highlight accent */
+  --ll-accent-hover: #caee7d;    /* Lime hover */
+  --ll-accent-fg: #102f25;       /* Dark forest text on lime (12.6:1 contrast) */
+
+  --ll-border: #d7dfd4;          /* Crisp warm sage-gray structural border */
+  --ll-border-strong: #bcc8b8;   /* Hover / focused input border */
+  --ll-ring: #163d30;            /* Keyboard focus ring */
+
+  /* Semantic Statuses (always paired with text/icon) */
+  --ll-success: #15803d;
+  --ll-success-bg: #ecf9f0;
+  --ll-success-border: #b8e6c6;
+
+  --ll-warning: #b45309;
+  --ll-warning-bg: #fef7e6;
+  --ll-warning-border: #f7d996;
+
+  --ll-danger: #b91c1c;
+  --ll-danger-bg: #fdf0f0;
+  --ll-danger-border: #f6c4c4;
+
+  /* HSL bridges for Tailwind semantic utilities */
+  --background: 48 33% 94%;
+  --foreground: 144 10% 10%;
+  --card: 0 0% 100%;
+  --card-foreground: 144 10% 10%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 144 10% 10%;
+  --primary: 160 47% 16%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 98 19% 91%;
+  --secondary-foreground: 144 10% 10%;
+  --muted: 98 19% 91%;
+  --muted-foreground: 147 10% 36%;
+  --accent: 78 84% 78%;
+  --accent-foreground: 161 49% 12%;
+  --destructive: 0 74% 42%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 104 14% 85%;
+  --input: 104 14% 85%;
+  --ring: 160 47% 16%;
+  --radius: 0.75rem;
+}
+
+.dark {
+  /* Core Surfaces & Ink (Deep Forest Night — never flat inverted black) */
+  --ll-bg: #111713;
+  --ll-surface: #1a231e;
+  --ll-surface-subtle: #212d26;
+  --ll-surface-hover: #29382f;
+
+  --ll-ink: #eef3ec;
+  --ll-ink-muted: #a3b5aa;
+  --ll-ink-subtle: #82968a;
+
+  --ll-primary: #daf69a;
+  --ll-primary-hover: #c8ec79;
+  --ll-primary-fg: #102f25;
+
+  --ll-accent: #daf69a;
+  --ll-accent-hover: #c8ec79;
+  --ll-accent-fg: #102f25;
+
+  --ll-border: #2a3830;
+  --ll-border-strong: #3a4e43;
+  --ll-ring: #daf69a;
+
+  --ll-success: #4ade80;
+  --ll-success-bg: #12291c;
+  --ll-success-border: #1e4a30;
+
+  --ll-warning: #fbbf24;
+  --ll-warning-bg: #2a2110;
+  --ll-warning-border: #553f16;
+
+  --ll-danger: #f87171;
+  --ll-danger-bg: #2d1616;
+  --ll-danger-border: #5a2626;
+
+  /* HSL bridges for Tailwind semantic utilities */
+  --background: 140 15% 8%;
+  --foreground: 103 25% 94%;
+  --card: 147 15% 12%;
+  --card-foreground: 103 25% 94%;
+  --popover: 147 15% 12%;
+  --popover-foreground: 103 25% 94%;
+  --primary: 78 84% 78%;
+  --primary-foreground: 161 49% 12%;
+  --secondary: 145 15% 15%;
+  --secondary-foreground: 103 25% 94%;
+  --muted: 145 15% 15%;
+  --muted-foreground: 143 11% 67%;
+  --accent: 78 84% 78%;
+  --accent-foreground: 161 49% 12%;
+  --destructive: 0 70% 56%;
+  --destructive-foreground: 103 25% 94%;
+  --border: 146 14% 19%;
+  --input: 146 14% 19%;
+  --ring: 78 84% 78%;
+}

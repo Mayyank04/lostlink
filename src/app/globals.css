@@ -2,69 +2,9 @@
 @tailwind components;
 @tailwind utilities;
 
+@import '../styles/tokens.css';
+
 @layer base {
-  :root {
-    --background: 210 40% 98%;
-    --foreground: 222 47% 11%;
-
-    --card: 0 0% 100%;
-    --card-foreground: 222 47% 11%;
-
-    --popover: 0 0% 100%;
-    --popover-foreground: 222 47% 11%;
-
-    --primary: 221 83% 53%; /* #2563EB University Blue */
-    --primary-foreground: 0 0% 100%;
-
-    --secondary: 217 91% 60%;
-    --secondary-foreground: 0 0% 100%;
-
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 221 83% 53%;
-
-    --radius: 0.5rem;
-  }
-
-  .dark {
-    --background: 222 47% 7%;
-    --foreground: 210 40% 98%;
-
-    --card: 222 47% 11%;
-    --card-foreground: 210 40% 98%;
-
-    --popover: 222 47% 11%;
-    --popover-foreground: 210 40% 98%;
-
-    --primary: 217 91% 60%;
-    --primary-foreground: 222 47% 11%;
-
-    --secondary: 217 91% 60%;
-    --secondary-foreground: 0 0% 100%;
-
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-
-    --border: 217.2 32.6% 20%;
-    --input: 217.2 32.6% 20%;
-    --ring: 217 91% 60%;
-  }
-
   * {
     @apply border-border;
   }
@@ -72,6 +12,8 @@
   html {
     scroll-behavior: smooth;
     color-scheme: light;
+    background-color: var(--ll-bg);
+    color: var(--ll-ink);
   }
 
   html.dark {
@@ -79,9 +21,11 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased font-sans;
-    font-feature-settings: "rlig" 1, "calt" 1;
-    caret-color: #2563eb;
+    background-color: var(--ll-bg);
+    color: var(--ll-ink);
+    @apply antialiased font-sans;
+    font-feature-settings: 'rlig' 1, 'calt' 1;
+    caret-color: var(--ll-primary);
   }
 
   a {
@@ -94,8 +38,8 @@
   }
 
   ::selection {
-    background-color: #2563eb;
-    color: #ffffff;
+    background-color: var(--ll-accent);
+    color: var(--ll-accent-fg);
   }
 
   .pb-safe {
@@ -116,25 +60,33 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background-color: #cbd5e1;
+    background-color: var(--ll-border-strong);
     border-radius: 9999px;
     border: 2px solid transparent;
     background-clip: content-box;
   }
-
-  .dark ::-webkit-scrollbar-thumb {
-    background-color: #334155;
-  }
 }
 
-/* Accessibility Focus States */
+/* Accessible high-contrast keyboard focus ring */
 :focus-visible {
-  outline: 2px solid #0f766e;
+  outline: 2px solid var(--ll-ring);
   outline-offset: 2px;
 }
 
-.dark :focus-visible {
-  outline-color: #2dd4bf;
+/* Purposeful subtle hero & surface entrance */
+@keyframes ll-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ll-enter {
+  animation: ll-fade-up 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* Respect Reduced Motion Preferences */
@@ -149,19 +101,5 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
-  }
-}
-
-/* Print utilities */
-@media print {
-  header,
-  footer,
-  nav,
-  button {
-    display: none !important;
-  }
-  body {
-    background: white !important;
-    color: black !important;
   }
 }

@@ -2,206 +2,212 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { ShieldCheck } from 'lucide-react';
+import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
+import { LostLinkLogo } from '@/components/brand/LostLinkLogo';
+
+function isSplitAuthRoute(pathname: string): boolean {
+  return (
+    pathname === '/login' ||
+    pathname === '/register' ||
+    pathname.startsWith('/auth/') ||
+    pathname === '/college-admin/login' ||
+    pathname === '/platform-admin/login'
+  );
+}
 
 export const Footer: React.FC = () => {
-  const { allColleges, activeCollege, institutionStatus, user, serverAuthenticated, isDemoMode } =
-    useAuth();
+  const pathname = usePathname();
+  const { allColleges, activeCollege, user, serverAuthenticated, isDemoMode } = useAuth();
   const multiUniversityEnabled = process.env.NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY === 'true';
   const isSignedIn = Boolean(user && (serverAuthenticated || isDemoMode));
+
+  if (isSplitAuthRoute(pathname)) {
+    return null;
+  }
+
   const visibleColleges = allColleges.slice(0, 4);
   const verifiedCollegeName =
-    activeCollege?.id && activeCollege.name ? activeCollege.name : null;
+    activeCollege?.id && activeCollege.name ? activeCollege.name : 'IILM University, Greater Noida';
 
   return (
     <footer
-      className={`border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-400 text-xs ${
-        isSignedIn ? 'pb-20 md:pb-0' : ''
+      className={`border-t border-[var(--ll-border)] bg-[var(--ll-surface)] text-[var(--ll-ink-muted)] text-[14px] ${
+        isSignedIn ? 'pb-24 md:pb-0' : ''
       }`}
     >
-      <div className="container mx-auto px-4 sm:px-6 py-12">
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-8">
-          {/* Brand & Mission */}
-          <div className="space-y-3">
-            <Link href="/" className="inline-flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-brandTeal-700 text-white flex items-center justify-center font-display font-extrabold text-sm">
-                L
-              </div>
-              <span className="font-display text-base font-bold text-slate-900 dark:text-white">
-                LostLink
-              </span>
+      <div className="container mx-auto px-4 sm:px-6 py-12 lg:py-16">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-10">
+          {/* Brand Column */}
+          <div className="lg:col-span-4 space-y-3.5">
+            <Link href="/" className="inline-flex items-center">
+              <LostLinkLogo variant="wordmark" size="md" />
             </Link>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              {multiUniversityEnabled
-                ? 'Multi-college campus lost-and-found network connecting verified students and security desks through private ownership escrow.'
-                : `Free campus lost-and-found Progressive Web App for ${
-                    verifiedCollegeName || 'IILM University, Greater Noida'
-                  }, built for private verification and safe desk handovers.`}
+            <p className="text-[14px] text-[var(--ll-ink-muted)] leading-relaxed max-w-sm">
+              Lost doesn&rsquo;t mean gone. A free campus lost-and-found network built for{' '}
+              {verifiedCollegeName} so everyday belongings find their way home.
             </p>
-            <div className="flex items-center gap-1.5 text-xs text-brandTeal-700 dark:text-brandTeal-400 font-medium">
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>Verified campus custody</span>
-            </div>
+            <p className="text-[13px] text-[var(--ll-ink-subtle)]">
+              Independent student-first campus service. Handovers take place at staffed campus desks.
+            </p>
           </div>
 
-          {/* Student Services */}
-          <div className="space-y-2.5">
-            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-200">
-              Student Services
-            </h3>
-            <ul className="space-y-2">
+          {/* Product */}
+          <div className="lg:col-span-3 space-y-3">
+            <h3 className="font-display text-[14px] font-bold text-[var(--ll-ink)]">Product</h3>
+            <ul className="space-y-2.5">
               <li>
-                <Link href="/register" prefetch={false} className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
-                  Student Registration
+                <Link
+                  href="/#how-it-works"
+                  className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+                >
+                  How it works
                 </Link>
               </li>
               <li>
-                <Link href="/login" prefetch={false} className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
-                  Sign In
+                <Link
+                  href="/report/lost"
+                  prefetch={false}
+                  className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+                >
+                  I lost something
                 </Link>
               </li>
               <li>
-                <Link href="/report/lost" prefetch={false} className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
-                  Report Lost Item
+                <Link
+                  href="/report/found"
+                  prefetch={false}
+                  className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+                >
+                  I found something
                 </Link>
               </li>
               <li>
-                <Link href="/report/found" prefetch={false} className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
-                  Report Found Property
+                <Link
+                  href="/register"
+                  prefetch={false}
+                  className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+                >
+                  Join campus
                 </Link>
               </li>
               <li>
-                <Link href="/help" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
-                  Safe Handover Guide
+                <Link
+                  href="/login"
+                  prefetch={false}
+                  className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+                >
+                  Sign in
                 </Link>
               </li>
             </ul>
           </div>
 
-          {/* Institutions */}
-          <div className="space-y-2.5">
-            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-200">
-              {multiUniversityEnabled ? 'Participating Campuses' : 'Campus Launch'}
-            </h3>
-            {multiUniversityEnabled ? (
-              <>
-                {visibleColleges.length > 0 ? (
-                  <ul className="space-y-2">
-                    {visibleColleges.map((college) => (
-                      <li key={college.id} className="truncate text-slate-600 dark:text-slate-400">
-                        {college.name}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Browse active colleges or apply to onboard your campus security desk.
-                  </p>
-                )}
-                <div className="pt-1 space-y-1.5">
-                  <div>
-                    <Link
-                      href="/colleges"
-                      className="font-semibold text-brandTeal-700 dark:text-brandTeal-400 hover:underline"
-                    >
-                      College directory &amp; onboarding
-                    </Link>
-                  </div>
-                  <div>
-                    <Link
-                      href="/college-admin/login"
-                      className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors"
-                    >
-                      University Administrator Portal
-                    </Link>
-                  </div>
-                </div>
-              </>
+          {/* Campus */}
+          <div className="lg:col-span-3 space-y-3">
+            <h3 className="font-display text-[14px] font-bold text-[var(--ll-ink)]">Campus</h3>
+            {multiUniversityEnabled && visibleColleges.length > 0 ? (
+              <ul className="space-y-2">
+                {visibleColleges.map((college) => (
+                  <li key={college.id} className="truncate">
+                    {college.name}
+                  </li>
+                ))}
+                <li>
+                  <Link
+                    href="/colleges"
+                    className="font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
+                  >
+                    Browse campuses
+                  </Link>
+                </li>
+              </ul>
             ) : (
-              <>
-                {verifiedCollegeName ? (
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    {verifiedCollegeName}
-                    {activeCollege.city &&
-                    !verifiedCollegeName.toLowerCase().includes(activeCollege.city.toLowerCase())
-                      ? ` — ${activeCollege.city}`
-                      : ''}
-                    {activeCollege.country ? `, ${activeCollege.country}` : ''}.
-                  </p>
-                ) : institutionStatus === 'loading' ? (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Loading university configuration...
-                  </p>
-                ) : (
-                  <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
-                    University configuration unavailable. An administrator must complete database setup.
-                  </p>
-                )}
-                <div className="pt-1 space-y-1.5">
-                  <div>
-                    <Link
-                      href="/college-admin/login"
-                      className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors"
-                    >
-                      University Administrator Portal
-                    </Link>
-                  </div>
-                  <div>
-                    <Link
-                      href="/platform-admin/login"
-                      className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors"
-                    >
-                      Platform Administrator Portal
-                    </Link>
-                  </div>
-                </div>
-              </>
+              <p className="text-[14px] text-[var(--ll-ink-muted)] leading-relaxed">
+                {verifiedCollegeName}, Uttar Pradesh, India.
+              </p>
             )}
+            <ul className="space-y-2 pt-1">
+              <li>
+                <Link
+                  href="/college-admin/login"
+                  className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+                >
+                  Campus desk &amp; admin portal
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/platform-admin/login"
+                  className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+                >
+                  Platform administration
+                </Link>
+              </li>
+            </ul>
           </div>
 
-          {/* Governance & Support */}
-          <div className="space-y-2.5">
-            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-200">
-              Privacy &amp; Support
+          {/* Support & Legal */}
+          <div className="lg:col-span-2 space-y-3">
+            <h3 className="font-display text-[14px] font-bold text-[var(--ll-ink)]">
+              Help &amp; Legal
             </h3>
-            <ul className="space-y-2">
+            <ul className="space-y-2.5">
               <li>
-                <Link href="/privacy" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
-                  Privacy Policy
+                <Link
+                  href="/about"
+                  className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+                >
+                  About
                 </Link>
               </li>
               <li>
-                <Link href="/terms" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
-                  Terms of Property Custody
+                <Link
+                  href="/help"
+                  className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+                >
+                  Help &amp; Safety
                 </Link>
               </li>
               <li>
-                <Link href="/about" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
-                  About LostLink
+                <Link
+                  href="/faq"
+                  className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+                >
+                  FAQ
                 </Link>
               </li>
               <li>
-                <Link href="/faq" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
-                  Frequently Asked Questions
+                <Link
+                  href="/privacy"
+                  className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+                >
+                  Privacy
                 </Link>
               </li>
               <li>
-                <Link href="/contact" className="hover:text-brandTeal-700 dark:hover:text-brandTeal-400 transition-colors">
-                  Contact Support
+                <Link
+                  href="/terms"
+                  className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+                >
+                  Terms
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/contact"
+                  className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+                >
+                  Contact
                 </Link>
               </li>
             </ul>
           </div>
         </div>
 
-        <div className="mt-10 pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-          <p>
-            © {new Date().getFullYear()} LostLink (lostlink.cv). Campus lost-and-found service.
-          </p>
-          <p>
-            Handovers should always take place at staffed campus security desks.
-          </p>
+        <div className="mt-10 pt-6 border-t border-[var(--ll-border)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-[13px] text-[var(--ll-ink-subtle)]">
+          <p>© {new Date().getFullYear()} lostlink. (lostlink.cv)</p>
+          <p>Free for students. Meet only at supervised campus desks.</p>
         </div>
       </div>
     </footer>
