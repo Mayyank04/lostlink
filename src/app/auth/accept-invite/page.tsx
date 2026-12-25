@@ -5,9 +5,11 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
+import { AuthSplitShell } from '@/components/auth/AuthSplitShell';
 import { Input } from '@/components/ui/Input';
+import { PasswordInput } from '@/components/ui/PasswordInput';
 import { Button } from '@/components/ui/Button';
-import { ShieldCheck, AlertCircle, Building2, CheckCircle2 } from 'lucide-react';
+import { AlertCircle, Building2, CheckCircle2 } from 'lucide-react';
 
 interface InviteDetails {
   email: string;
@@ -36,7 +38,7 @@ function AcceptInviteContent() {
 
   useEffect(() => {
     if (!token) {
-      setInviteError('No invitation token was provided in this link.');
+      setInviteError('No invitation token was included in this link.');
       setLoadingInvite(false);
       return;
     }
@@ -59,15 +61,15 @@ function AcceptInviteContent() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || name.trim().length < 2) {
-      error('Name Required', 'Please enter your full name.');
+      error('Name required', 'Enter your full name.');
       return;
     }
     if (password.length < 10) {
-      error('Stronger Password Required', 'Administrator passwords must be at least 10 characters.');
+      error('Stronger password required', 'Administrator passwords must be at least 10 characters.');
       return;
     }
     if (password !== confirmPassword) {
-      error('Password Mismatch', 'Both password fields must match.');
+      error('Password mismatch', 'Both password fields must match.');
       return;
     }
 
@@ -84,16 +86,16 @@ function AcceptInviteContent() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        error('Activation Failed', data.error || 'Unable to accept administrator invitation.');
+        error('Activation failed', data.error || 'Unable to accept administrator invitation.');
         return;
       }
 
       await refreshUser();
       setCompleted(true);
-      success('Administrator Account Ready', `Welcome to ${invite?.collegeName || 'LostLink'}.`);
+      success('Administrator account ready', `Welcome to ${invite?.collegeName || 'LostLink'}.`);
       setTimeout(() => router.push('/college-admin'), 1000);
     } catch {
-      error('Network Error', 'Unable to reach the authentication server.');
+      error('Network error', 'Unable to reach the authentication server.');
     } finally {
       setSubmitting(false);
     }
@@ -101,25 +103,25 @@ function AcceptInviteContent() {
 
   if (loadingInvite) {
     return (
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500">
-        Verifying institutional administrator invitation...
+      <div className="py-10 text-center text-[14px] text-[var(--ll-ink-muted)]">
+        Verifying administrator invitation...
       </div>
     );
   }
 
   if (inviteError || !invite) {
     return (
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 text-center">
-        <AlertCircle className="w-8 h-8 text-rose-600 mx-auto" />
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          Invitation Unavailable
-        </h2>
-        <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+      <div className="p-5 rounded-2xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] space-y-4">
+        <div className="flex items-center gap-2.5 text-[#B91C1C] dark:text-[#FCA5A5] font-display font-bold text-[16px]">
+          <AlertCircle className="w-5 h-5 shrink-0" aria-hidden="true" />
+          <span>Invitation unavailable</span>
+        </div>
+        <p className="text-[14px] text-[var(--ll-ink-muted)] leading-relaxed">
           {inviteError || 'This invitation link is no longer valid.'}
         </p>
         <Link href="/college-admin/login">
-          <Button type="button" variant="outline" size="sm">
-            Go to College Admin Sign In
+          <Button type="button" variant="outline" size="md">
+            Go to university admin sign in
           </Button>
         </Link>
       </div>
@@ -128,45 +130,42 @@ function AcceptInviteContent() {
 
   if (completed) {
     return (
-      <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 p-6 text-center space-y-3">
-        <CheckCircle2 className="w-8 h-8 text-emerald-700 dark:text-emerald-400 mx-auto" />
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          Administrator Access Activated
-        </h2>
-        <p className="text-xs text-slate-600 dark:text-slate-300">
-          Opening your College Admin Dashboard...
+      <div className="p-5 rounded-2xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] space-y-2.5">
+        <div className="flex items-center gap-2 text-[#15803D] dark:text-[#4ADE80] font-display font-bold text-[16px]">
+          <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
+          <span>Administrator access activated</span>
+        </div>
+        <p className="text-[14px] text-[var(--ll-ink-muted)]">
+          Opening your university administration workspace...
         </p>
       </div>
     );
   }
 
   return (
-    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
-      <div className="p-3.5 rounded-xl bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 flex items-start gap-3">
-        <Building2 className="w-5 h-5 text-brandTeal-700 dark:text-brandTeal-400 shrink-0 mt-0.5" />
-        <div className="text-xs space-y-0.5">
-          <p className="font-bold text-slate-900 dark:text-white">{invite.collegeName}</p>
-          <p className="text-slate-600 dark:text-slate-300">
-            Role: <span className="font-semibold">{invite.role.replace('_', ' ')}</span>
-          </p>
-          <p className="text-slate-500 font-mono text-[11px]">{invite.email}</p>
+    <div className="space-y-5">
+      <div className="p-4 rounded-xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] flex items-start gap-3">
+        <Building2 className="w-5 h-5 text-[#163D30] dark:text-[#DAF69A] shrink-0 mt-0.5" aria-hidden="true" />
+        <div className="text-[13px] space-y-0.5 min-w-0">
+          <p className="font-semibold text-[var(--ll-ink)]">{invite.collegeName}</p>
+          <p className="text-[var(--ll-ink-muted)]">Role: {invite.role.replace('_', ' ')}</p>
+          <p className="font-mono text-[12px] text-[var(--ll-ink-subtle)] truncate">{invite.email}</p>
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+      <form onSubmit={handleSubmit} className="space-y-4">
         <Input
-          label="Full Name *"
+          label="Full name *"
           type="text"
-          placeholder="Your institutional name"
+          placeholder="Your full name"
           value={name}
           onChange={(e) => setName(e.target.value)}
           required
           autoComplete="name"
         />
 
-        <Input
-          label="Administrator Password *"
-          type="password"
+        <PasswordInput
+          label="Administrator password *"
           placeholder="Minimum 10 characters"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
@@ -175,9 +174,8 @@ function AcceptInviteContent() {
           helperText="Use a unique passphrase of at least 10 characters."
         />
 
-        <Input
-          label="Confirm Password *"
-          type="password"
+        <PasswordInput
+          label="Confirm password *"
           placeholder="Repeat password"
           value={confirmPassword}
           onChange={(e) => setConfirmPassword(e.target.value)}
@@ -188,12 +186,12 @@ function AcceptInviteContent() {
         <Button
           type="submit"
           variant="primary"
-          size="md"
-          className="w-full text-xs font-semibold"
+          size="lg"
+          className="w-full"
           isLoading={submitting}
           disabled={submitting}
         >
-          Activate College Administrator Account
+          Activate administrator account
         </Button>
       </form>
     </div>
@@ -202,28 +200,31 @@ function AcceptInviteContent() {
 
 export default function AcceptInvitePage() {
   return (
-    <div className="container mx-auto px-4 sm:px-6 py-12 max-w-md space-y-6">
-      <div className="text-center space-y-2">
-        <div className="w-12 h-12 rounded-xl bg-brandTeal-700 text-white flex items-center justify-center mx-auto">
-          <ShieldCheck className="w-6 h-6" />
+    <AuthSplitShell
+      portalBadge="University admin"
+      asideHeading="Manage campus recovery cleanly."
+      asideBody="Activate your staff account to verify student memberships, configure campus desk locations, and oversee ownership claims."
+    >
+      <div className="space-y-6">
+        <div className="space-y-2">
+          <h1 className="font-display text-[30px] sm:text-[34px] font-extrabold tracking-[-0.025em] leading-[1.12] text-[var(--ll-ink)]">
+            Accept admin invitation
+          </h1>
+          <p className="text-[15px] text-[var(--ll-ink-muted)] leading-relaxed">
+            Set up your password to access your institution&apos;s administration portal.
+          </p>
         </div>
-        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-          Accept Administrator Invitation
-        </h1>
-        <p className="text-xs text-slate-600 dark:text-slate-400">
-          Complete setup to manage campuses, claims, and student verification for your institution.
-        </p>
-      </div>
 
-      <Suspense
-        fallback={
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500">
-            Loading invitation...
-          </div>
-        }
-      >
-        <AcceptInviteContent />
-      </Suspense>
-    </div>
+        <Suspense
+          fallback={
+            <div className="py-10 text-center text-[14px] text-[var(--ll-ink-muted)]">
+              Loading invitation...
+            </div>
+          }
+        >
+          <AcceptInviteContent />
+        </Suspense>
+      </div>
+    </AuthSplitShell>
   );
 }

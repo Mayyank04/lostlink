@@ -73,11 +73,12 @@ export const MobileBottomNav: React.FC = () => {
       }
     };
 
+    const returnFocusEl = triggerRef.current;
     window.addEventListener('keydown', onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
-      triggerRef.current?.focus();
+      returnFocusEl?.focus();
     };
   }, [reportSheetOpen]);
 

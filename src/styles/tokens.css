@@ -10,8 +10,8 @@
   --ll-surface-hover: #dfe6dc;   /* Subtle interactive hover on sage */
 
   --ll-ink: #171c19;             /* Primary forest-charcoal ink */
-  --ll-ink-muted: #52645a;       /* Secondary readable text (>= 5.3:1 on cream/white) */
-  --ll-ink-subtle: #64776c;      /* Tertiary captions & placeholders */
+  --ll-ink-muted: #4b5d53;       /* Secondary readable text (>= 6.1:1 on cream/white) */
+  --ll-ink-subtle: #53655a;      /* Tertiary captions & placeholders (>= 5.4:1 on cream/white) */
 
   --ll-primary: #163d30;         /* Primary forest green */
   --ll-primary-hover: #102f25;   /* Deep forest hover */
@@ -69,8 +69,8 @@
   --ll-surface-hover: #29382f;
 
   --ll-ink: #eef3ec;
-  --ll-ink-muted: #a3b5aa;
-  --ll-ink-subtle: #82968a;
+  --ll-ink-muted: #aec0b5;
+  --ll-ink-subtle: #93a79a;
 
   --ll-primary: #daf69a;
   --ll-primary-hover: #c8ec79;

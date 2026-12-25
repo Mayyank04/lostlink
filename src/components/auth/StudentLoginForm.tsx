@@ -1,12 +1,15 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { Input } from '@/components/ui/Input';
+import { PasswordInput } from '@/components/ui/PasswordInput';
+import { OtpInput } from '@/components/ui/OtpInput';
 import { Button } from '@/components/ui/Button';
+import { ServiceStatusNotice } from '@/components/feedback/ServiceStatusNotice';
 import { TurnstileWidget } from '@/components/security/TurnstileWidget';
 import {
   CheckCircle2,
@@ -15,8 +18,6 @@ import {
   ArrowLeft,
   KeyRound,
   RefreshCw,
-  Eye,
-  EyeOff,
   ShieldCheck,
 } from 'lucide-react';
 
@@ -43,18 +44,16 @@ function StudentLoginFormContent() {
   const { user, serverAuthenticated, loginWithOtp, sendOtp, login } = useAuth();
   const { success, error } = useToast();
 
-  // Redirect if already authenticated
+  // Redirect already-authenticated users cleanly
   useEffect(() => {
     if (user && serverAuthenticated) {
-      if (user.role === 'platform_admin' || (user.role as any) === 'PLATFORM_ADMIN') {
+      const role = String(user.role).toLowerCase();
+      if (role === 'platform_admin') {
         router.replace('/platform-admin');
       } else if (
-        user.role === 'college_admin' ||
-        user.role === 'college_moderator' ||
-        user.role === 'campus_security' ||
-        (user.role as string) === 'COLLEGE_ADMIN' ||
-        (user.role as string) === 'COLLEGE_MODERATOR' ||
-        (user.role as string) === 'CAMPUS_SECURITY'
+        role === 'college_admin' ||
+        role === 'college_moderator' ||
+        role === 'campus_security'
       ) {
         router.replace('/college-admin');
       } else if (!user.isOnboarded) {
@@ -65,63 +64,85 @@ function StudentLoginFormContent() {
     }
   }, [user, serverAuthenticated, router]);
 
-  // Step state: 'email' | 'otp' | 'password'
   const [step, setStep] = useState<'email' | 'otp' | 'password'>('email');
-
-  // Form inputs
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(searchParams.get('email') || '');
   const [otp, setOtp] = useState('');
+  const [otpError, setOtpError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [mfaPromptVisible, setMfaPromptVisible] = useState(false);
+  const [mfaChallengeToken, setMfaChallengeToken] = useState<string | undefined>(undefined);
   const [turnstileToken, setTurnstileToken] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
   const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(
     process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === 'true'
   );
+  const [serviceUnavailable, setServiceUnavailable] = useState(false);
+  const [serviceRequestId, setServiceRequestId] = useState<string | null>(null);
+  const [serviceMessage, setServiceMessage] = useState<string | null>(null);
+  const [retryingConfig, setRetryingConfig] = useState(false);
+
   const oauthError = searchParams.get('error');
 
-  // Status & loading
   const [isLoading, setIsLoading] = useState(false);
   const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
-  // Live campus detection state
   const [detectedCollege, setDetectedCollege] = useState<DetectedCollege | null>(null);
   const [detectionError, setDetectionError] = useState<string | null>(null);
   const [isDetecting, setIsDetecting] = useState(false);
 
-  // Sandbox status (only ever enabled in local non-production environments)
   const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus>({
     enabled: false,
     sandboxOtp: null,
     label: null,
   });
 
-  // Resend cooldown timer (60s)
   const [cooldown, setCooldown] = useState(0);
 
-  // Fetch server-authoritative sandbox status & public auth config
-  useEffect(() => {
-    fetch('/api/auth/sandbox-status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data) {
-          setSandboxStatus(data);
-        }
-      })
-      .catch(() => {});
+  const fetchPublicStatus = useCallback(async () => {
+    setRetryingConfig(true);
+    try {
+      const [sandboxRes, configRes] = await Promise.all([
+        fetch('/api/auth/sandbox-status', { cache: 'no-store' }).catch(() => null),
+        fetch('/api/config/public', { cache: 'no-store' }).catch(() => null),
+      ]);
 
-    fetch('/api/config/public')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (typeof data?.googleOAuthEnabled === 'boolean') {
-          setGoogleOAuthEnabled(data.googleOAuthEnabled);
+      if (sandboxRes?.ok) {
+        const sData = await sandboxRes.json().catch(() => null);
+        if (sData) setSandboxStatus(sData);
+      }
+
+      if (configRes) {
+        const cData = await configRes.json().catch(() => null);
+        if (typeof cData?.googleOAuthEnabled === 'boolean') {
+          setGoogleOAuthEnabled(cData.googleOAuthEnabled);
         }
-      })
-      .catch(() => {});
+        if (
+          !configRes.ok ||
+          cData?.status === 'database_unavailable' ||
+          cData?.status === 'schema_not_migrated'
+        ) {
+          setServiceUnavailable(true);
+          setServiceRequestId(cData?.requestId || null);
+          setServiceMessage(
+            cData?.userMessage || "We're getting things ready. Please try again shortly."
+          );
+        } else {
+          setServiceUnavailable(false);
+          setServiceRequestId(null);
+          setServiceMessage(null);
+        }
+      }
+    } finally {
+      setRetryingConfig(false);
+    }
   }, []);
 
-  // Cooldown timer interval
+  useEffect(() => {
+    void fetchPublicStatus();
+  }, [fetchPublicStatus]);
+
   useEffect(() => {
     if (cooldown <= 0) return;
     const timer = setInterval(() => {
@@ -130,8 +151,15 @@ function StudentLoginFormContent() {
     return () => clearInterval(timer);
   }, [cooldown]);
 
-  // Real-time college domain resolution
+  // Real-time campus email domain detection
   useEffect(() => {
+    if (serviceUnavailable) {
+      setDetectedCollege(null);
+      setDetectionError(null);
+      setIsDetecting(false);
+      return;
+    }
+
     const trimmed = email.trim();
     if (!trimmed.includes('@') || !trimmed.split('@')[1]?.includes('.')) {
       setDetectedCollege(null);
@@ -144,34 +172,42 @@ function StudentLoginFormContent() {
       setIsDetecting(true);
       setDetectionError(null);
       try {
-        const res = await fetch(`/api/auth/resolve-college?email=${encodeURIComponent(trimmed)}`);
-        const data = await res.json();
-        if (res.ok && data.success && data.college) {
+        const res = await fetch(`/api/auth/resolve-college?email=${encodeURIComponent(trimmed)}`, {
+          cache: 'no-store',
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success && data.college) {
           setDetectedCollege(data.college);
           setDetectionError(null);
+        } else if (res.status >= 500) {
+          setDetectedCollege(null);
+          setServiceUnavailable(true);
         } else {
           setDetectedCollege(null);
-          setDetectionError(data.message || 'Domain not registered on LostLink');
+          setDetectionError(
+            data?.message || 'This domain is not approved for one-time email sign-in.'
+          );
         }
       } catch {
         setDetectedCollege(null);
-        setDetectionError('Unable to check institutional domain');
+        setDetectionError('Unable to check your campus email domain right now.');
       } finally {
         setIsDetecting(false);
       }
-    }, 280);
+    }, 260);
 
     return () => clearTimeout(timer);
-  }, [email]);
+  }, [email, serviceUnavailable]);
 
-  // Step 1: Submit Email and Request OTP
   const handleRequestOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedEmail = email.trim();
     if (!trimmedEmail) return;
+    setFormError(null);
 
     if (!detectedCollege) {
-      error('Institutional Email Required', detectionError || 'Please enter a valid institutional email address.');
+      const msg = detectionError || 'Enter your approved university email address.';
+      setFormError(msg);
       return;
     }
 
@@ -183,32 +219,35 @@ function StudentLoginFormContent() {
           setSandboxStatus({
             enabled: true,
             sandboxOtp: '123456',
-            label: 'SANDBOX MODE — TEST OTP: 123456',
+            label: 'LOCAL SANDBOX MODE: TEST OTP 123456',
           });
-          success('Sandbox Mode Active', 'Test OTP: 123456 ready for local verification.');
+          success('Sandbox code ready', 'Use local test code 123456.');
         } else {
-          success('Verification Code Dispatched', `A 6-digit verification code was sent to ${trimmedEmail}`);
+          success('Code sent', `Check ${trimmedEmail} for your 6-digit code.`);
         }
+        setOtp('');
+        setOtpError(null);
         setStep('otp');
         setCooldown(60);
       } else {
-        error('Verification Request Failed', res.error || 'Failed to dispatch verification code.');
+        setFormError(res.error || 'Could not send a verification code right now.');
+        error('Could not send code', res.error || 'Try again shortly.');
       }
     } catch {
-      error('Network Error', 'Unable to reach the authentication service.');
+      setFormError('Unable to reach the sign-in service. Check your connection and try again.');
     } finally {
       setIsSendingOtp(false);
     }
   };
 
-  // Step 2: Submit and Verify OTP
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedEmail = email.trim();
     const trimmedOtp = otp.trim();
+    setOtpError(null);
 
-    if (!trimmedOtp || trimmedOtp.length < 6) {
-      error('Invalid Code', 'Please enter a 6-digit verification code.');
+    if (trimmedOtp.length !== 6) {
+      setOtpError('Enter all 6 digits from your verification email.');
       return;
     }
 
@@ -216,286 +255,337 @@ function StudentLoginFormContent() {
     try {
       const res = await loginWithOtp(trimmedEmail, trimmedOtp);
       if (res.success) {
-        success('Campus Verification Successful', 'Welcome to LostLink.');
-        const target = res.redirectTo || '/dashboard';
-        router.push(target);
+        success('Signed in', 'Welcome back to LostLink.');
+        router.push(res.redirectTo || '/dashboard');
       } else {
-        error('Verification Failed', res.error || 'Invalid or expired verification code.');
+        const msg = res.error || 'That code is invalid or expired.';
+        setOtpError(msg);
+        error('Verification failed', msg);
       }
     } catch {
-      error('Network Error', 'Could not communicate with authentication server.');
+      setOtpError('Unable to verify right now. Please try again.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  // Alternative: Password Login Handler (with optional TOTP MFA + Turnstile)
   const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) return;
+    setFormError(null);
 
     setIsLoading(true);
     try {
       const res = await login(email.trim(), password, {
         totpCode: mfaPromptVisible ? totpCode.trim() : undefined,
+        mfaChallengeToken: mfaPromptVisible ? mfaChallengeToken : undefined,
         turnstileToken: turnstileToken || undefined,
       });
       if (res.success) {
-        success('Signed In Successfully', 'Welcome back to LostLink.');
-        const target = res.redirectTo || '/dashboard';
-        router.push(target);
+        success('Signed in', 'Welcome back to LostLink.');
+        router.push(res.redirectTo || '/dashboard');
       } else if (res.mfaRequired) {
         setMfaPromptVisible(true);
-        error('Authenticator Code Required', res.error || 'Enter your 6-digit TOTP or recovery code.');
+        if (res.mfaChallengeToken) {
+          setMfaChallengeToken(res.mfaChallengeToken);
+        }
+        setFormError(null);
       } else {
-        error('Sign In Failed', res.error || 'Invalid institutional email or password.');
+        const msg = res.error || 'Invalid email or password.';
+        setFormError(msg);
+        error('Sign-in failed', msg);
+        setTurnstileResetNonce((n) => n + 1);
       }
     } catch {
-      error('Network Error', 'Could not communicate with authentication server.');
+      setFormError('Could not connect to the authentication server.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  // Resend OTP Action
   const handleResend = async () => {
-    if (cooldown > 0) return;
+    if (cooldown > 0 || isSendingOtp) return;
     setIsSendingOtp(true);
+    setOtpError(null);
     try {
       const res = await sendOtp(email.trim());
       if (res.success) {
         setCooldown(60);
-        if (res.sandboxMode) {
-          success('Sandbox Mode', 'Test OTP remains: 123456');
-        } else {
-          success('Code Resent', `A new verification code was dispatched to ${email.trim()}`);
-        }
+        success(
+          res.sandboxMode ? 'Sandbox code ready' : 'Code resent',
+          res.sandboxMode
+            ? 'Use local test code 123456.'
+            : `A new 6-digit code was sent to ${email.trim()}.`
+        );
       } else {
-        error('Resend Failed', res.error || 'Could not resend code.');
+        setOtpError(res.error || 'Could not resend code right now.');
       }
     } catch {
-      error('Network Error', 'Could not communicate with authentication server.');
+      setOtpError('Could not reach the sign-in service.');
     } finally {
       setIsSendingOtp(false);
     }
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
+    <div className="space-y-6">
+      <div className="space-y-2">
+        <h1 className="font-display text-[30px] sm:text-[34px] font-extrabold tracking-[-0.025em] leading-[1.12] text-[var(--ll-ink)]">
+          {step === 'otp' ? 'Check your inbox' : 'Welcome back'}
+        </h1>
+        <p className="text-[15px] text-[var(--ll-ink-muted)] leading-relaxed">
+          {step === 'otp'
+            ? `Enter the 6-digit code we sent to ${email}. Codes expire in 5 minutes.`
+            : 'Sign in with a one-time email code or your account password.'}
+        </p>
+      </div>
+
+      {serviceUnavailable && (
+        <ServiceStatusNotice
+          title="We're getting things ready."
+          message={serviceMessage || 'Please try again shortly.'}
+          requestId={serviceRequestId}
+          onRetry={() => void fetchPublicStatus()}
+          isRetrying={retryingConfig}
+        />
+      )}
+
       {oauthError && (
-        <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
+        <div
+          role="alert"
+          className="rounded-xl border border-[#F59E0B]/40 bg-[#FEF3C7]/60 dark:bg-[#451A03]/35 p-3.5 flex items-start gap-2.5 text-[13px] text-[#92400E] dark:text-[#FDE68A]"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
             {oauthError === 'membership_pending'
-              ? 'Your campus membership is awaiting administrator review before sign-in.'
+              ? 'Your campus membership is still awaiting administrator review.'
               : oauthError === 'account_suspended'
               ? 'This account is currently suspended. Contact your campus administrator.'
-              : 'Google sign-in could not be completed. Use your verified campus email or password.'}
+              : 'Google sign-in could not be completed. Use your campus email or password below.'}
           </span>
         </div>
       )}
 
-      {/* Sandbox Mode Notification Banner */}
       {sandboxStatus.enabled && (
-        <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/80 dark:bg-amber-950/30 p-3.5 flex items-start gap-3 text-xs">
-          <KeyRound className="w-4 h-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
+        <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FEF3C7]/60 dark:bg-[#451A03]/30 p-3.5 flex items-start gap-2.5 text-[13px] text-[#78350F] dark:text-[#FDE68A]">
+          <KeyRound className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <div className="space-y-0.5">
-            <div className="font-black text-amber-900 dark:text-amber-200 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-              <span>SANDBOX MODE — TEST OTP: 123456</span>
-            </div>
-            <p className="text-[11px] text-amber-800 dark:text-amber-300">
-              Local testing enabled. Enter any registered institutional email, then submit fixed OTP{' '}
-              <code className="px-1 py-0.5 rounded bg-amber-200/60 dark:bg-amber-900/60 font-mono font-bold">123456</code>.
-              No real email will be sent.
+            <p className="font-semibold">Local sandbox mode active</p>
+            <p className="opacity-90">
+              Request a code first, then enter test OTP{' '}
+              <code className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-mono font-bold">
+                123456
+              </code>
+              . No external email is sent.
             </p>
           </div>
         </div>
       )}
 
-      {/* STEP 1: Institutional Email Input */}
+      {/* Mode Switcher (Email Code vs Password) when not inside OTP code entry */}
+      {step !== 'otp' && (
+        <div
+          role="tablist"
+          aria-label="Sign-in method"
+          className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={step === 'email'}
+            onClick={() => {
+              setStep('email');
+              setFormError(null);
+            }}
+            className={`min-h-[40px] px-3 rounded-lg text-[14px] font-semibold transition-colors ${
+              step === 'email'
+                ? 'bg-[var(--ll-surface)] text-[var(--ll-ink)] shadow-xs'
+                : 'text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)]'
+            }`}
+          >
+            Email code
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={step === 'password'}
+            onClick={() => {
+              setStep('password');
+              setFormError(null);
+            }}
+            className={`min-h-[40px] px-3 rounded-lg text-[14px] font-semibold transition-colors ${
+              step === 'password'
+                ? 'bg-[var(--ll-surface)] text-[var(--ll-ink)] shadow-xs'
+                : 'text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)]'
+            }`}
+          >
+            Password
+          </button>
+        </div>
+      )}
+
+      {/* STEP 1: University Email for OTP */}
       {step === 'email' && (
-        <form onSubmit={handleRequestOtp} className="space-y-4 text-xs">
-          <div>
-            <Input
-              label="Institutional Student Email *"
-              type="email"
-              placeholder="student@university.edu"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              autoFocus
-              autoComplete="email"
-            />
-          </div>
+        <form onSubmit={handleRequestOtp} className="space-y-4">
+          <Input
+            label="University email"
+            type="email"
+            placeholder="name@iilm.edu"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              setFormError(null);
+            }}
+            required
+            autoFocus
+            autoComplete="email"
+            disabled={serviceUnavailable}
+          />
 
-          {/* Detecting animation */}
           {isDetecting && (
-            <div className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-[11px] text-slate-500">
-              <div className="w-3.5 h-3.5 border-2 border-brandTeal-600 border-t-transparent rounded-full animate-spin" />
-              <span>Verifying campus institutional domain...</span>
+            <div className="flex items-center gap-2 text-[13px] text-[var(--ll-ink-muted)]">
+              <div className="w-3.5 h-3.5 border-2 border-[#163D30] dark:border-[#DAF69A] border-t-transparent rounded-full animate-spin" />
+              <span>Checking campus domain...</span>
             </div>
           )}
 
-          {/* Verified College Badge */}
           {detectedCollege && !isDetecting && (
-            <div className="flex items-center gap-3 p-3 rounded-xl border border-teal-200 dark:border-teal-800/60 bg-teal-50/50 dark:bg-teal-950/20 text-xs animate-in fade-in duration-200">
-              <div
-                className="w-9 h-9 rounded-lg text-white font-bold flex items-center justify-center text-sm shrink-0 shadow-sm"
-                style={{ backgroundColor: detectedCollege.primaryColor || '#0F766E' }}
-              >
-                {detectedCollege.shortName ? detectedCollege.shortName.charAt(0) : detectedCollege.name.charAt(0)}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
-                  <span className="truncate">{detectedCollege.name}</span>
-                  <CheckCircle2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Verified Institutional Domain • @{detectedCollege.domain}
-                </div>
+            <div className="flex items-center gap-3 p-3.5 rounded-xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)]">
+              <CheckCircle2
+                className="w-4 h-4 text-[#15803D] dark:text-[#4ADE80] shrink-0"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <p className="text-[14px] font-semibold text-[var(--ll-ink)] truncate">
+                  {detectedCollege.name}
+                </p>
+                <p className="text-[12px] text-[var(--ll-ink-muted)]">
+                  Approved domain @{detectedCollege.domain}
+                </p>
               </div>
             </div>
           )}
 
-          {/* Error Banner */}
           {detectionError && !isDetecting && email.includes('@') && (
-            <div className="flex items-start gap-2.5 p-3 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/50 dark:bg-rose-950/20 text-[11px] text-rose-800 dark:text-rose-300">
-              <AlertCircle className="w-4 h-4 text-rose-600 mt-0.5 shrink-0" />
-              <div>{detectionError}</div>
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 p-3.5 rounded-xl border border-[#B91C1C]/25 bg-[#FEF2F2] dark:bg-[#450A0A]/40 text-[13px] text-[#991B1B] dark:text-[#FCA5A5]"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1">
+                <p>{detectionError}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('password');
+                    setFormError(null);
+                  }}
+                  className="font-semibold underline"
+                >
+                  Registered with a personal email? Sign in with password
+                </button>
+              </div>
             </div>
           )}
 
-          {/* Eligibility explanation */}
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 space-y-1">
-            <p className="font-semibold text-slate-700 dark:text-slate-300">Institutional Email Requirement:</p>
-            <p>
-              LostLink enforces zero-trust university federation. Only verified student/faculty emails issued by registered campuses can access campus networks.
-            </p>
-          </div>
+          {formError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 p-3.5 rounded-xl border border-[#B91C1C]/25 bg-[#FEF2F2] dark:bg-[#450A0A]/40 text-[13px] text-[#991B1B] dark:text-[#FCA5A5]"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{formError}</span>
+            </div>
+          )}
 
           <Button
             type="submit"
             variant="primary"
-            className="w-full flex items-center justify-center gap-2 py-2.5 font-semibold text-xs mt-2"
-            disabled={isSendingOtp || !detectedCollege}
+            size="lg"
+            className="w-full"
+            isLoading={isSendingOtp}
+            disabled={isSendingOtp || !detectedCollege || serviceUnavailable}
           >
-            {isSendingOtp ? (
-              'Checking Campus Authorization...'
-            ) : (
-              <>
-                Continue with Institutional Email
-                <ArrowRight className="w-3.5 h-3.5" />
-              </>
-            )}
+            Send verification code
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </Button>
 
           {googleOAuthEnabled && (
-            <div className="pt-1">
+            <div className="pt-1 space-y-1.5">
               <a
                 href="/api/auth/google"
-                className="w-full inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 min-h-[46px] px-4 rounded-xl border border-[var(--ll-border-strong)] bg-[var(--ll-surface)] hover:bg-[var(--ll-surface-subtle)] text-[var(--ll-ink)] text-[14px] font-semibold transition-colors"
               >
-                Continue with Google (Campus Email)
+                Continue with Google (Campus email)
               </a>
-              <p className="mt-1.5 text-[11px] text-center text-slate-500">
+              <p className="text-[12px] text-center text-[var(--ll-ink-subtle)]">
                 Personal Gmail accounts require administrator-reviewed Student ID approval.
               </p>
             </div>
           )}
-
-          <div className="pt-2 text-center">
-            <button
-              type="button"
-              onClick={() => setStep('password')}
-              className="text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition underline underline-offset-2"
-            >
-              Sign in with password instead
-            </button>
-          </div>
         </form>
       )}
 
-      {/* STEP 2: OTP Verification Screen */}
+      {/* STEP 2: 6-Slot OTP Verification */}
       {step === 'otp' && (
-        <form onSubmit={handleVerifyOtp} className="space-y-4 text-xs">
-          {/* Target College Badge */}
+        <form onSubmit={handleVerifyOtp} className="space-y-5">
           {detectedCollege && (
-            <div className="flex items-center gap-2.5 p-2.5 rounded-xl border border-teal-200 dark:border-teal-800/60 bg-teal-50/40 dark:bg-teal-950/20 text-xs">
-              <div
-                className="w-7 h-7 rounded-md text-white font-bold flex items-center justify-center text-xs shrink-0"
-                style={{ backgroundColor: detectedCollege.primaryColor || '#0F766E' }}
+            <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] text-[13px]">
+              <span className="font-medium text-[var(--ll-ink)] truncate">{email}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('email');
+                  setOtp('');
+                  setOtpError(null);
+                }}
+                className="inline-flex items-center gap-1 font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline shrink-0"
               >
-                {detectedCollege.shortName?.charAt(0) || 'U'}
-              </div>
-              <div className="min-w-0 flex-1 truncate">
-                <span className="font-semibold text-slate-900 dark:text-white truncate block">
-                  {detectedCollege.name}
-                </span>
-                <span className="text-[10px] text-slate-500">@{detectedCollege.domain}</span>
-              </div>
+                <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                Change
+              </button>
             </div>
           )}
 
-          <div className="space-y-1 text-center py-1">
-            <h3 className="font-bold text-slate-900 dark:text-white text-sm">
-              Enter Verification Code
-            </h3>
-            <p className="text-[11px] text-slate-500">
-              {sandboxStatus.enabled ? (
-                <>
-                  Sandbox Mode active. Use test OTP:{' '}
-                  <span className="font-mono font-black text-amber-700 dark:text-amber-400">123456</span>
-                </>
-              ) : (
-                <>Code dispatched to <span className="font-semibold text-slate-700 dark:text-slate-200">{email}</span></>
-              )}
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5 text-center">
-              6-Digit Verification OTP
+          <div className="space-y-2">
+            <label className="block text-[13px] font-medium text-[var(--ll-ink)]">
+              6-digit verification code
             </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              maxLength={6}
+            <OtpInput
               value={otp}
-              onChange={(e) => setOtp(e.target.value.replace(/[^0-9]/g, ''))}
-              placeholder={sandboxStatus.enabled ? '123456' : '••••••'}
+              onChange={(val) => {
+                setOtp(val);
+                if (otpError) setOtpError(null);
+              }}
+              error={otpError}
+              disabled={isLoading}
               autoFocus
-              required
-              className="w-full text-center tracking-[0.4em] font-mono font-bold text-xl py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brandTeal-500/20 focus:border-brandTeal-600 transition"
             />
           </div>
 
           <Button
             type="submit"
             variant="primary"
-            className="w-full flex items-center justify-center gap-2 py-2.5 font-semibold text-xs mt-2"
-            disabled={isLoading || otp.length < 6}
+            size="lg"
+            className="w-full"
+            isLoading={isLoading}
+            disabled={isLoading || otp.length !== 6}
           >
-            {isLoading ? (
-              'Verifying Campus Access...'
-            ) : (
-              <>
-                Verify & Enter Campus
-                <ArrowRight className="w-3.5 h-3.5" />
-              </>
-            )}
+            Verify and sign in
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </Button>
 
-          <div className="flex items-center justify-between pt-2 text-[11px] text-slate-500">
+          <div className="flex items-center justify-between text-[13px] text-[var(--ll-ink-muted)]">
             <button
               type="button"
               onClick={() => {
                 setStep('email');
                 setOtp('');
+                setOtpError(null);
               }}
-              className="flex items-center gap-1 hover:text-slate-800 dark:hover:text-slate-200 transition"
+              className="inline-flex items-center gap-1 hover:text-[var(--ll-ink)] transition-colors"
             >
-              <ArrowLeft className="w-3 h-3" />
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
               Change email
             </button>
 
@@ -503,139 +593,132 @@ function StudentLoginFormContent() {
               type="button"
               onClick={handleResend}
               disabled={cooldown > 0 || isSendingOtp}
-              className={`flex items-center gap-1 font-semibold ${
+              className={`inline-flex items-center gap-1.5 font-semibold ${
                 cooldown > 0
-                  ? 'text-slate-400 cursor-not-allowed'
-                  : 'text-brandTeal-700 dark:text-brandTeal-400 hover:underline'
+                  ? 'text-[var(--ll-ink-subtle)] cursor-not-allowed'
+                  : 'text-[#163D30] dark:text-[#DAF69A] hover:underline'
               }`}
             >
-              <RefreshCw className={`w-3 h-3 ${isSendingOtp ? 'animate-spin' : ''}`} />
-              {cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend Code'}
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isSendingOtp ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              {cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend code'}
             </button>
           </div>
         </form>
       )}
 
-      {/* STEP 3: Fallback Password Login */}
+      {/* Password Sign-In */}
       {step === 'password' && (
-        <form onSubmit={handlePasswordLogin} className="space-y-4 text-xs">
-          <div>
-            <Input
-              label="Institutional Student Email *"
-              type="email"
-              placeholder="student@university.edu"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              autoComplete="username"
-            />
-          </div>
+        <form onSubmit={handlePasswordLogin} className="space-y-4">
+          <Input
+            label="Email address"
+            type="email"
+            placeholder="name@iilm.edu"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              setFormError(null);
+            }}
+            required
+            autoComplete="username"
+            disabled={serviceUnavailable}
+          />
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Password *
-              </label>
+          <PasswordInput
+            label="Password"
+            placeholder="Enter your password"
+            value={password}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              setFormError(null);
+            }}
+            required
+            autoComplete="current-password"
+            disabled={serviceUnavailable}
+            headerRight={
               <Link
                 href="/auth/forgot-password"
-                className="text-[11px] text-brandTeal-700 dark:text-brandTeal-400 hover:underline"
+                className="text-[13px] font-medium text-[#163D30] dark:text-[#DAF69A] hover:underline"
               >
                 Forgot password?
               </Link>
-            </div>
-            <div className="relative">
-              <input
-                type={showPassword ? 'text' : 'password'}
-                placeholder="••••••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                autoComplete="current-password"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brandTeal-500/20 focus:border-brandTeal-600 transition"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-              >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
+            }
+          />
 
           {mfaPromptVisible && (
-            <div className="p-3.5 rounded-xl bg-brandTeal-50/70 dark:bg-brandTeal-950/30 border border-brandTeal-200 dark:border-brandTeal-900 space-y-2">
-              <div className="flex items-center gap-1.5 text-brandTeal-800 dark:text-brandTeal-300 font-semibold text-xs">
-                <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>Two-Factor Verification</span>
+            <div className="p-4 rounded-xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] space-y-2.5">
+              <div className="flex items-center gap-2 text-[#163D30] dark:text-[#DAF69A] font-semibold text-[13px]">
+                <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Two-factor verification required</span>
               </div>
               <Input
-                label="Authenticator Code or Recovery Code *"
+                label="Authenticator code or recovery code"
                 placeholder="123456 or XXXX-XXXX"
                 value={totpCode}
                 onChange={(e) => setTotpCode(e.target.value)}
                 required
+                autoFocus
                 autoComplete="one-time-code"
               />
             </div>
           )}
 
-          <TurnstileWidget onVerify={setTurnstileToken} />
+          <TurnstileWidget
+            resetNonce={turnstileResetNonce}
+            onVerify={setTurnstileToken}
+          />
+
+          {formError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 p-3.5 rounded-xl border border-[#B91C1C]/25 bg-[#FEF2F2] dark:bg-[#450A0A]/40 text-[13px] text-[#991B1B] dark:text-[#FCA5A5]"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{formError}</span>
+            </div>
+          )}
 
           <Button
             type="submit"
             variant="primary"
-            className="w-full flex items-center justify-center gap-2 py-2.5 font-semibold text-xs mt-2"
-            disabled={isLoading}
+            size="lg"
+            className="w-full"
+            isLoading={isLoading}
+            disabled={isLoading || serviceUnavailable}
           >
-            {isLoading ? (
-              'Verifying Credentials...'
-            ) : (
-              <>
-                Sign In with Password
-                <ArrowRight className="w-3.5 h-3.5" />
-              </>
-            )}
+            Sign in with password
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </Button>
-
-          <div className="pt-2 text-center">
-            <button
-              type="button"
-              onClick={() => setStep('email')}
-              className="text-[11px] text-brandTeal-700 dark:text-brandTeal-400 font-semibold hover:underline"
-            >
-              Sign in with OTP verification code instead
-            </button>
-          </div>
         </form>
       )}
 
-      {/* Footer Navigation */}
-      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-center space-y-2">
-        <p className="text-xs text-slate-500">
-          First time on LostLink?{' '}
+      {/* Footer links */}
+      <div className="pt-5 border-t border-[var(--ll-border)] space-y-3 text-center">
+        <p className="text-[14px] text-[var(--ll-ink-muted)]">
+          New to LostLink?{' '}
           <Link
             href="/register"
-            className="font-semibold text-brandTeal-700 dark:text-brandTeal-400 hover:underline"
+            className="font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
           >
-            Register Student Account
+            Create student account
           </Link>
         </p>
 
-        <div className="pt-2 flex items-center justify-center gap-4 text-[11px] text-slate-400">
+        <div className="flex items-center justify-center gap-4 text-[13px] text-[var(--ll-ink-subtle)]">
           <Link
             href="/college-admin/login"
-            className="hover:text-slate-700 dark:hover:text-slate-200 transition underline underline-offset-2"
+            className="hover:text-[var(--ll-ink)] transition-colors"
           >
-            College Admin Portal
+            University admin
           </Link>
-          <span>•</span>
+          <span aria-hidden="true">·</span>
           <Link
             href="/platform-admin/login"
-            className="hover:text-slate-700 dark:hover:text-slate-200 transition underline underline-offset-2"
+            className="hover:text-[var(--ll-ink)] transition-colors"
           >
-            Platform Super-Admin
+            Platform admin
           </Link>
         </div>
       </div>
@@ -647,8 +730,8 @@ export function StudentLoginForm() {
   return (
     <React.Suspense
       fallback={
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-500 shadow-sm">
-          Loading sign in portal...
+        <div className="py-12 text-center text-[14px] text-[var(--ll-ink-muted)]">
+          Loading sign-in...
         </div>
       }
     >

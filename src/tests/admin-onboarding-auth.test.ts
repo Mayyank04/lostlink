@@ -363,11 +363,35 @@ describe('Admin Authentication & College Onboarding Security Test Suite (Scenari
 
   // Scenario M
   it('Scenario M: Existing lost-and-found matching and claim workflows continue functioning', async () => {
-    // Query existing claim
-    const claim = await prisma.claim.findFirst({
+    // Ensure at least one active claim exists even when run before claims.test.ts on a fresh seed
+    let claim = await prisma.claim.findFirst({
       where: { status: { in: [ClaimStatus.PENDING, ClaimStatus.APPROVED, ClaimStatus.RETURNED] } },
       include: { item: true, claimant: true },
     });
+
+    if (!claim) {
+      const sampleItem = await prisma.item.findFirst({
+        include: { college: true },
+      });
+      const sampleStudent = await prisma.user.findFirst({
+        where: { role: UserRole.STUDENT },
+      });
+      if (sampleItem && sampleStudent) {
+        claim = await prisma.claim.create({
+          data: {
+            referenceNumber: `CLM-SCENM-${Date.now()}`,
+            itemId: sampleItem.id,
+            claimantId: sampleStudent.id,
+            status: ClaimStatus.PENDING,
+            privateEvidenceReference: JSON.stringify({
+              note: 'Deterministic Scenario M verification proof',
+            }),
+          },
+          include: { item: true, claimant: true },
+        });
+      }
+    }
+
     expect(claim).not.toBeNull();
     expect(claim?.claimant).toBeDefined();
     expect(claim?.item).toBeDefined();

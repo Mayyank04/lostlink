@@ -81,10 +81,11 @@ export async function POST(req: NextRequest) {
       targetUser &&
       (targetUser.role === UserRole.PLATFORM_ADMIN ||
         targetUser.role === UserRole.COLLEGE_ADMIN ||
-        targetUser.role === UserRole.COLLEGE_MODERATOR)
+        targetUser.role === UserRole.COLLEGE_MODERATOR ||
+        targetUser.role === UserRole.CAMPUS_SECURITY)
     ) {
       return NextResponse.json(
-        { error: 'Administrative accounts cannot be verified through the student verification endpoint.' },
+        { error: 'Administrative and campus staff accounts cannot be verified through the student verification endpoint.' },
         { status: 403 }
       );
     }
@@ -124,8 +125,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Verify cryptographic OTP FIRST before exposing whether user account exists or is already verified
+    // 4. Verify cryptographic OTP strictly bound to registration/verification purposes (never LOGIN_OTP)
     const otpResult = await verifyEmailVerificationOTP(email, otpCode, resolvedCollegeId, {
+      purpose: ['REGISTRATION', 'EMAIL_VERIFICATION', 'COLLEGE_VERIFY'],
       allowSandbox: true,
     });
     if (!otpResult.success) {

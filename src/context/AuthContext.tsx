@@ -46,11 +46,12 @@ interface AuthContextType {
   login: (
     email: string,
     password: string,
-    options?: { totpCode?: string; turnstileToken?: string }
+    options?: { totpCode?: string; mfaChallengeToken?: string; turnstileToken?: string }
   ) => Promise<{
     success: boolean;
     error?: string;
     mfaRequired?: boolean;
+    mfaChallengeToken?: string;
     user?: any;
     redirectTo?: string;
   }>;
@@ -381,7 +382,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (
     email: string,
     password: string,
-    options?: { totpCode?: string; turnstileToken?: string }
+    options?: { totpCode?: string; mfaChallengeToken?: string; turnstileToken?: string }
   ) => {
     try {
       const res = await fetch('/api/auth/login', {
@@ -391,6 +392,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           email: email.trim().toLowerCase(),
           password,
           ...(options?.totpCode ? { totpCode: options.totpCode.trim() } : {}),
+          ...(options?.mfaChallengeToken ? { mfaChallengeToken: options.mfaChallengeToken } : {}),
           ...(options?.turnstileToken ? { turnstileToken: options.turnstileToken } : {}),
         }),
       });
@@ -400,6 +402,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return {
           success: false,
           mfaRequired: Boolean(data.mfaRequired),
+          mfaChallengeToken: data.mfaChallengeToken,
           error: data.error || data.message || 'Sign-in failed',
         };
       }

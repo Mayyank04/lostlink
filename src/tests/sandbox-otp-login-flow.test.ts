@@ -30,9 +30,9 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
       update: { status: CollegeStatus.ACTIVE, domainVerificationStatus: 'VERIFIED' },
       create: {
         id: 'college-ncu-sandbox',
-        name: 'The NorthCap University',
+        name: 'The NorthCap University Sandbox',
         slug: 'ncu-sandbox-univ',
-        emailDomains: ['ncuindia.edu'],
+        emailDomains: ['ncu-sandbox.edu'],
         city: 'Gurugram',
         state: 'Haryana',
         country: 'India',
@@ -42,11 +42,11 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
     });
 
     await prisma.collegeEmailDomain.upsert({
-      where: { domain: 'ncuindia.edu' },
-      update: { verificationStatus: DomainStatus.VERIFIED },
+      where: { domain: 'ncu-sandbox.edu' },
+      update: { collegeId: testCollege.id, verificationStatus: DomainStatus.VERIFIED },
       create: {
         collegeId: testCollege.id,
-        domain: 'ncuindia.edu',
+        domain: 'ncu-sandbox.edu',
         verificationStatus: DomainStatus.VERIFIED,
         isPrimary: true,
       },
@@ -70,7 +70,7 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
 
     await prisma.collegeEmailDomain.upsert({
       where: { domain: 'other.edu.in' },
-      update: { verificationStatus: DomainStatus.VERIFIED },
+      update: { collegeId: otherCollege.id, verificationStatus: DomainStatus.VERIFIED },
       create: {
         collegeId: otherCollege.id,
         domain: 'other.edu.in',
@@ -81,10 +81,10 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
 
     // 2. Create onboarded student
     onboardedStudent = await prisma.user.upsert({
-      where: { email: 'onboarded.sandbox@ncuindia.edu' },
+      where: { email: 'onboarded.sandbox@ncu-sandbox.edu' },
       update: { isOnboarded: true, emailVerified: new Date() },
       create: {
-        email: 'onboarded.sandbox@ncuindia.edu',
+        email: 'onboarded.sandbox@ncu-sandbox.edu',
         name: 'Onboarded Student',
         role: UserRole.STUDENT,
         status: 'ACTIVE',
@@ -126,10 +126,10 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
 
     // 3. Create non-onboarded student
     nonOnboardedStudent = await prisma.user.upsert({
-      where: { email: 'fresh.sandbox@ncuindia.edu' },
+      where: { email: 'fresh.sandbox@ncu-sandbox.edu' },
       update: { isOnboarded: false, emailVerified: new Date() },
       create: {
-        email: 'fresh.sandbox@ncuindia.edu',
+        email: 'fresh.sandbox@ncu-sandbox.edu',
         name: 'Fresh Student',
         role: UserRole.STUDENT,
         status: 'ACTIVE',
@@ -160,10 +160,10 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
 
     // 4. Create admin user
     adminUser = await prisma.user.upsert({
-      where: { email: 'admin.protected@ncuindia.edu' },
+      where: { email: 'admin.protected@ncu-sandbox.edu' },
       update: {},
       create: {
-        email: 'admin.protected@ncuindia.edu',
+        email: 'admin.protected@ncu-sandbox.edu',
         name: 'Protected College Admin',
         role: UserRole.COLLEGE_ADMIN,
         status: 'ACTIVE',
@@ -204,21 +204,42 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
   });
 
   // =========================================================================
-  // REQUIREMENT 2: Sandbox OTP 123456 succeeds in permitted sandbox mode
+  // REQUIREMENT 2: Sandbox OTP 123456 requires an active challenge & succeeds in dev sandbox
   // =========================================================================
-  it('2. Confirms sandbox OTP 123456 succeeds in permitted development sandbox mode', async () => {
+  it('2. Confirms sandbox OTP 123456 requires an active challenge and succeeds in permitted development sandbox mode', async () => {
     (process.env as any).NODE_ENV = 'development';
     process.env.AUTH_SANDBOX_MODE = 'true';
 
     expect(isSandboxModeEnabled()).toBe(true);
     expect(isSandboxOtpValid(SANDBOX_OTP)).toBe(true);
 
+    // Without issuing an active challenge first, sandbox OTP MUST be rejected (M-2)
+    await prisma.verificationToken.deleteMany({
+      where: { identifier: 'onboarded.sandbox@ncu-sandbox.edu' },
+    });
+    const noChallengeRes = await loginOtpRoute(
+      new Request('http://localhost:3000/api/auth/login-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'onboarded.sandbox@ncu-sandbox.edu',
+          otp: '123456',
+        }),
+      })
+    );
+    expect(noChallengeRes.status).toBe(400);
+
+    // Issue an active LOGIN_OTP challenge, then verify with sandbox OTP 123456
+    await createEmailVerificationOTP('onboarded.sandbox@ncu-sandbox.edu', testCollege.id, onboardedStudent.id, {
+      purpose: 'LOGIN_OTP',
+    });
+
     const res = await loginOtpRoute(
       new Request('http://localhost:3000/api/auth/login-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: 'onboarded.sandbox@ncuindia.edu',
+          email: 'onboarded.sandbox@ncu-sandbox.edu',
           otp: '123456',
         }),
       })
@@ -227,7 +248,7 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.success).toBe(true);
-    expect(data.user.email).toBe('onboarded.sandbox@ncuindia.edu');
+    expect(data.user.email).toBe('onboarded.sandbox@ncu-sandbox.edu');
     expect(data.redirectTo).toMatch(/^(\/campus\/[a-z0-9-]+)?\/dashboard$/);
   });
 
@@ -243,7 +264,7 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: 'onboarded.sandbox@ncuindia.edu',
+          email: 'onboarded.sandbox@ncu-sandbox.edu',
           otp: '999999', // Incorrect OTP
         }),
       })
@@ -266,7 +287,7 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
     expect(isSandboxOtpValid(SANDBOX_OTP)).toBe(false);
 
     // Attempting sandbox OTP in production fails
-    const prodRes = await verifyEmailVerificationOTP('onboarded.sandbox@ncuindia.edu', '123456', testCollege.id);
+    const prodRes = await verifyEmailVerificationOTP('onboarded.sandbox@ncu-sandbox.edu', '123456', testCollege.id);
     expect(prodRes.success).toBe(false);
 
     // Restore development
@@ -283,7 +304,7 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
 
     expect(isSandboxModeEnabled()).toBe(false);
 
-    const testEmail = `real.flow.${Date.now()}@ncuindia.edu`;
+    const testEmail = `real.flow.${Date.now()}@ncu-sandbox.edu`;
     const realOtp = await createEmailVerificationOTP(testEmail, testCollege.id);
     expect(realOtp).toHaveLength(6);
     expect(realOtp).not.toBe('123456');
@@ -304,12 +325,15 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
   // REQUIREMENT 6: Successful login creates a valid session cookie
   // =========================================================================
   it('6. Confirms successful login creates a valid session and sets cookie', async () => {
+    await createEmailVerificationOTP('onboarded.sandbox@ncu-sandbox.edu', testCollege.id, onboardedStudent.id, {
+      purpose: 'LOGIN_OTP',
+    });
     const res = await loginOtpRoute(
       new Request('http://localhost:3000/api/auth/login-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: 'onboarded.sandbox@ncuindia.edu',
+          email: 'onboarded.sandbox@ncu-sandbox.edu',
           otp: '123456',
         }),
       })
@@ -326,12 +350,15 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
   // =========================================================================
   it('7. Confirms onboarded students are redirected to /dashboard', async () => {
     await prisma.rateLimitBucket.deleteMany({});
+    await createEmailVerificationOTP('onboarded.sandbox@ncu-sandbox.edu', testCollege.id, onboardedStudent.id, {
+      purpose: 'LOGIN_OTP',
+    });
     const res = await loginOtpRoute(
       new Request('http://localhost:3000/api/auth/login-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: 'onboarded.sandbox@ncuindia.edu',
+          email: 'onboarded.sandbox@ncu-sandbox.edu',
           otp: '123456',
         }),
       })
@@ -346,12 +373,15 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
   // REQUIREMENT 8: Students with incomplete profiles redirected to onboarding
   // =========================================================================
   it('8. Confirms students with incomplete profiles are redirected to /onboarding/student', async () => {
+    await createEmailVerificationOTP('fresh.sandbox@ncu-sandbox.edu', testCollege.id, nonOnboardedStudent.id, {
+      purpose: 'LOGIN_OTP',
+    });
     const res = await loginOtpRoute(
       new Request('http://localhost:3000/api/auth/login-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: 'fresh.sandbox@ncuindia.edu',
+          email: 'fresh.sandbox@ncu-sandbox.edu',
           otp: '123456',
         }),
       })
@@ -416,7 +446,7 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: 'onboarded.sandbox@ncuindia.edu',
+          email: 'onboarded.sandbox@ncu-sandbox.edu',
           otp: '123456',
           collegeId: otherCollege.id, // Client spoofing foreign college
         }),
@@ -437,7 +467,7 @@ describe('LOSTLINK 2.0 — SANDBOX OTP LOGIN & LOGIN-FIRST FLOW', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: 'admin.protected@ncuindia.edu',
+          email: 'admin.protected@ncu-sandbox.edu',
           otp: '123456',
         }),
       })

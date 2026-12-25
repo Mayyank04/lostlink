@@ -83,20 +83,22 @@ export async function POST(req: Request) {
       preLookupUser &&
       (preLookupUser.role === UserRole.PLATFORM_ADMIN ||
         preLookupUser.role === UserRole.COLLEGE_ADMIN ||
-        preLookupUser.role === UserRole.COLLEGE_MODERATOR);
+        preLookupUser.role === UserRole.COLLEGE_MODERATOR ||
+        preLookupUser.role === UserRole.CAMPUS_SECURITY);
 
     if (isAdminRole) {
       return NextResponse.json(
         {
           error:
-            'Administrative accounts must sign in with password credentials through the dedicated administrator login portal.',
+            'Administrative and campus staff accounts must sign in with password credentials through the dedicated administrator login portal.',
         },
         { status: 403 }
       );
     }
 
-    // 3. Validate cryptographic OTP bound to email and college
+    // 3. Validate cryptographic OTP strictly bound to LOGIN_OTP purpose, email, and college (H-1)
     const otpResult = await verifyEmailVerificationOTP(email, otp, targetCollegeId, {
+      purpose: 'LOGIN_OTP',
       allowSandbox: true,
     });
     if (!otpResult.success) {

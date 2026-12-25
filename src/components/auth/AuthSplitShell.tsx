@@ -29,8 +29,8 @@ export const AuthSplitShell: React.FC<AuthSplitShellProps> = ({
 }) => {
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-[var(--ll-bg)]">
-      {/* Desktop Left Editorial Panel */}
-      <aside className="hidden lg:flex lg:col-span-5 xl:col-span-5 relative flex-col justify-between p-10 xl:p-12 bg-[#163D30] text-[#EEF3EC] overflow-hidden">
+      {/* Desktop Left Editorial Panel (pinned cleanly to viewport height) */}
+      <aside className="hidden lg:flex lg:col-span-5 xl:col-span-5 lg:sticky lg:top-0 lg:h-screen flex-col justify-between p-10 xl:p-12 bg-[#163D30] text-[#EEF3EC] overflow-hidden">
         <div className="relative z-10 flex items-center justify-between">
           <Link href="/" className="inline-flex items-center">
             <LostLinkLogo variant="wordmark" tone="light" size="md" />
