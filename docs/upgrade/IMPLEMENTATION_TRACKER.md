@@ -4,6 +4,31 @@ Tracks sequential phase execution from verified baseline commit `79a20e1bf2a8ebf
 
 ---
 
+## Launch Readiness Scoreboard (16 Milestones)
+
+**Current Progress:** **1 / 16 (6%)** verified honestly — zero items are checked off until both code remediation AND live/external verification are complete.
+
+| # | Milestone | Status | Owner | Current Verified State / Blocker |
+| --- | --- | --- | --- | --- |
+| 1 | GitHub repository authenticated and verified | `[x]` **DONE** | Engineering | `origin` (`Mayyank04/lostlink.git`) verified via `git fetch` & `git push`; `origin/main` matches `79a20e1` (`gh` CLI optional; web PR link active) |
+| 2 | IILM student email domains confirmed | `[ ]` **BLOCKED (External)** | IILM IT / Operator | `iilm.edu` held as `PENDING_VERIFICATION` candidate until confirmed by authorized IILM University representative |
+| 3 | University launch permission obtained | `[ ]` **BLOCKED (External)** | IILM Leadership / Operator | Written institutional approval required before onboarding real students |
+| 4 | Resend sending domain verified | `[ ]` **BLOCKED (External)** | Operator (`hola.cv` DNS) | `TXT mail.lostlink.cv` currently returns empty/ENOTFOUND; requires Resend SPF/DKIM/DMARC DNS records |
+| 5 | Real OTP delivery tested | `[ ]` **BLOCKED (Phase 03 + External)** | Engineering + Operator | Phase 03 fixes **H-1**/**H-2**/**M-2**/**M-3** + 5m TTL first; then live delivery test to an authorized mailbox via verified Resend |
+| 6 | Production sandbox authentication disabled | `[ ]` **IN PROGRESS (Code done; Vercel env pending)** | Engineering + Operator | Code forces sandbox `false` when `NODE_ENV=production` or `VERCEL_ENV=production/preview`; must also add explicit `AUTH_SANDBOX_MODE=false` & `NEXT_PUBLIC_AUTH_SANDBOX_MODE=false` on Vercel Production + enforce active-challenge rule in Phase 03 (**M-2**) |
+| 7 | Student membership verification working | `[ ]` **PENDING (Phase 03–04 + Live DB)** | Engineering + Operator | Requires Phase 03 OTP fixes, Phase 04 IILM onboarding/membership CRUD, and live Supabase DB migrations + `db:repair-iilm` |
+| 8 | Premium UI redesign completed | `[ ]` **PENDING (Phases 02, 05–12)** | Engineering | LostLink 3.0 `#4F46E5` design system, Radix/shadcn primitives, public pages, student dashboard, forms, admin portals, and WCAG 2.2 AA polish |
+| 9 | Lost and found reporting tested | `[ ]` **PENDING (Phase 07 & 14)** | Engineering | Fix stripped optional fields (**A-10**), `CampusLocation` picker, user-scoped drafts, owner Edit/Custody/Resolve UI, and **C-1** `objectKey` validation |
+| 10 | Claims and handover tested | `[ ]` **PENDING (Phase 09 & 14)** | Engineering | Fix `initiateHandover` UI bug (**A-3**), `GET /api/college-admin/claims/[id]` 500 (**A-2**), **H-5** races/lockout, `EVIDENCE_REQUESTED` enum, and full lifecycle UI |
+| 11 | Administrator MFA enabled | `[ ]` **PENDING (Phase 03, 11 & Live)** | Engineering + Operator | Fix **H-3** (`mfa/setup` bypass), enforce mandatory admin MFA (**H-4**), fix **M-10** TOTP replay, then enroll real TOTP MFA on live admin accounts |
+| 12 | Mobile and tablet testing completed | `[ ]` **PENDING (Phase 12 & 14)** | Engineering + Operator | Fix `/offline` styles (**A-11**), mobile footer overlap (**A-17**), modal/bottom-sheet focus traps (**A-12**), Playwright `320–1440px`, plus physical iOS/Android verification |
+| 13 | Security and tenant isolation tests passed | `[ ]` **PENDING (Phases 03–13)** | Engineering | Must remediate and regression-test all **3 Critical** (`C-1..C-3`) and **7 High** (`H-1..H-7`) findings in [`SECURITY_FINDINGS.md`](./SECURITY_FINDINGS.md) |
+| 14 | Database backups and recovery verified | `[ ]` **PENDING (Phase 15)** | Operator + Engineering | Run live `pg_dump` backup + staging `pg_restore` drill against Supabase `DIRECT_URL` |
+| 15 | Campus pilot successfully completed | `[ ]` **BLOCKED (External)** | Operator + IILM | Controlled 30–50 student pilot cohort after Milestones 1–14 pass |
+| 16 | Production release approved | `[ ]` **BLOCKED (External)** | Operator + IILM | Final go/no-go approval after pilot review and zero unresolved Critical/High findings |
+
+---
+
 ## Phase Roadmap & Status
 
 | Phase | Name | Branch | Findings Addressed | Status |
