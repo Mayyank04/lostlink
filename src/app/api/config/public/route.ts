@@ -9,16 +9,16 @@ import {
 import { getTurnstileConfigState } from '@/lib/security/turnstile';
 import { DEFAULT_TIMEZONE } from '@/lib/utils/datetime';
 import { logger } from '@/lib/logger';
+import {
+  generateRequestId,
+  getStudentFriendlyStatusMessage,
+  type PublicServiceStatus,
+} from '@/lib/api/serviceStatus';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export type PublicConfigStatus =
-  | 'ready'
-  | 'institution_not_initialized'
-  | 'database_unavailable'
-  | 'schema_not_migrated'
-  | 'registration_closed';
+export type PublicConfigStatus = PublicServiceStatus;
 
 /**
  * Safe public bootstrap configuration for university-first launch.
@@ -26,6 +26,7 @@ export type PublicConfigStatus =
  * records, and paused registrations without ever exposing secrets or student PII.
  */
 export async function GET() {
+  const requestId = generateRequestId();
   const multiUniversityEnabled = isMultiUniversityEnabled();
   const configuredInstitutionSlug = getDefaultInstitutionSlug();
   const turnstileState = getTurnstileConfigState();
@@ -36,6 +37,7 @@ export async function GET() {
 
   const headers = {
     'Cache-Control': 'no-store, no-cache, must-revalidate',
+    'X-Request-Id': requestId,
   };
 
   try {
@@ -51,17 +53,21 @@ export async function GET() {
       }
     } catch (err) {
       const classified = classifyDatabaseError(err);
+      const status = classified.status as PublicConfigStatus;
       logger.error('[PublicConfig] Database check failed while reading PlatformSetting', {
-        status: classified.status,
+        requestId,
+        status,
         code: classified.code,
       });
       return NextResponse.json(
         {
-          status: classified.status as PublicConfigStatus,
+          requestId,
+          status,
+          userMessage: getStudentFriendlyStatusMessage(status),
           statusMessage:
-            classified.status === 'schema_not_migrated'
-              ? 'LostLink database migrations have not finished applying yet. An administrator needs to run database migrations.'
-              : 'LostLink cannot reach the campus database right now. Please try again in a moment.',
+            status === 'schema_not_migrated'
+              ? 'Database migrations pending deployment.'
+              : 'Database temporarily unreachable.',
           multiUniversityEnabled,
           configuredInstitutionSlug,
           registrationOpen: false,
@@ -83,17 +89,21 @@ export async function GET() {
       instResolution.status === 'database_unavailable' ||
       instResolution.status === 'schema_not_migrated'
     ) {
+      const status = instResolution.status as PublicConfigStatus;
       logger.error('[PublicConfig] Failed to resolve launch institution', {
-        status: instResolution.status,
+        requestId,
+        status,
         code: instResolution.errorCode,
       });
       return NextResponse.json(
         {
-          status: instResolution.status as PublicConfigStatus,
+          requestId,
+          status,
+          userMessage: getStudentFriendlyStatusMessage(status),
           statusMessage:
-            instResolution.status === 'schema_not_migrated'
-              ? 'LostLink database schema setup is incomplete. An administrator needs to deploy pending migrations.'
-              : 'LostLink cannot connect to the university database right now. Please retry shortly.',
+            status === 'schema_not_migrated'
+              ? 'Database schema migrations pending deployment.'
+              : 'Database temporarily unreachable.',
           multiUniversityEnabled,
           configuredInstitutionSlug,
           registrationOpen: false,
@@ -109,11 +119,13 @@ export async function GET() {
     }
 
     if (!multiUniversityEnabled && !instResolution.institution) {
+      const status: PublicConfigStatus = 'institution_not_initialized';
       return NextResponse.json(
         {
-          status: 'institution_not_initialized' as PublicConfigStatus,
-          statusMessage:
-            'University configuration is not initialized yet. An administrator must complete IILM University setup before student registration opens.',
+          requestId,
+          status,
+          userMessage: getStudentFriendlyStatusMessage(status),
+          statusMessage: 'Launch institution record has not been initialized yet.',
           multiUniversityEnabled,
           configuredInstitutionSlug,
           registrationOpen: false,
@@ -132,15 +144,15 @@ export async function GET() {
       ? 'registration_closed'
       : 'ready';
 
-    const statusMessage = !registrationOpen
-      ? 'New student registrations are temporarily paused by the platform administrator.'
-      : null;
+    const statusMessage = getStudentFriendlyStatusMessage(overallStatus);
 
     const inst = instResolution.institution;
 
     return NextResponse.json(
       {
+        requestId,
         status: overallStatus,
+        userMessage: statusMessage,
         statusMessage,
         multiUniversityEnabled,
         configuredInstitutionSlug,
