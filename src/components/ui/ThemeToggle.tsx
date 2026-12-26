@@ -70,7 +70,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({ variant = 'compact' })
           ? 'Theme: Dark'
           : 'Theme: Light'
       }
-      className="h-10 w-10 rounded-xl flex items-center justify-center text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors"
+      className="h-11 w-11 sm:h-10 sm:w-10 rounded-xl flex items-center justify-center text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors"
     >
       {preference === 'system' ? (
         <Monitor className="w-4 h-4" />

@@ -116,6 +116,8 @@ export async function GET(req: Request) {
           emailClaims: true,
           emailMessages: true,
           emailHandovers: true,
+          emailMembership: true,
+          pushEnabled: true,
         },
       }),
     ]);

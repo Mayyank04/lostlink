@@ -72,7 +72,7 @@ export async function POST(req: Request) {
       filename: file.name,
       contentType: file.type,
       isPrivate,
-      prefix: isPrivate ? 'evidence' : prefix,
+      prefix: isPrivate ? (prefix === 'messages' ? 'messages' : 'evidence') : prefix,
       uploaderId: user.id,
       collegeId: scopedCollegeId,
     });

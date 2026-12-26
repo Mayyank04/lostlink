@@ -58,8 +58,7 @@ const ILLUSTRATIVE_REPORTS = [
   {
     title: 'Matte white wireless earbuds',
     type: 'Found',
-    typeTone:
-      'bg-[#E8EDE5] text-[#163D30] dark:bg-[#1E3A2F] dark:text-[#DAF69A]',
+    typeTone: 'bg-[var(--ll-success-bg)] text-[var(--ll-success)] border border-[var(--ll-success)]/20',
     location: 'Library reading room',
     custody: 'Deposited at campus security desk',
     time: 'Example · 2h ago',
@@ -67,8 +66,7 @@ const ILLUSTRATIVE_REPORTS = [
   {
     title: 'Forest green insulated water bottle',
     type: 'Lost',
-    typeTone:
-      'bg-[#FEF3C7] text-[#92400E] dark:bg-[#451A03]/60 dark:text-[#FCD34D]',
+    typeTone: 'bg-[var(--ll-warning-bg)] text-[var(--ll-warning)] border border-[var(--ll-warning)]/20',
     location: 'Academic block courtyard',
     custody: 'Looking for return',
     time: 'Example · Yesterday',
@@ -76,8 +74,7 @@ const ILLUSTRATIVE_REPORTS = [
   {
     title: 'Black canvas backpack with notebook',
     type: 'Found',
-    typeTone:
-      'bg-[#E8EDE5] text-[#163D30] dark:bg-[#1E3A2F] dark:text-[#DAF69A]',
+    typeTone: 'bg-[var(--ll-success-bg)] text-[var(--ll-success)] border border-[var(--ll-success)]/20',
     location: 'Cafeteria seating area',
     custody: 'With finder · Ready for desk drop-off',
     time: 'Example · 2d ago',
@@ -215,17 +212,17 @@ export default async function HomePage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
 
-      {/* Hero: Warm Cream Editorial Split */}
-      <section className="border-b border-[var(--ll-border)]">
-        <div className="container mx-auto px-4 sm:px-6 pt-10 pb-14 sm:pt-16 sm:pb-20 lg:pt-20 lg:pb-24">
+      {/* Hero: Full First-Screen Warm Cream Editorial Split */}
+      <section className="border-b border-[var(--ll-border)] lg:min-h-[calc(100vh-4rem)] lg:flex lg:items-center">
+        <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-20">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
             <div className="lg:col-span-6 space-y-6">
-              <h1 className="font-display text-[36px] sm:text-[52px] lg:text-[62px] font-extrabold tracking-[-0.032em] leading-[1.04] text-[#163D30] dark:text-[#EEF3EC] text-balance">
+              <h1 className="font-display text-[36px] sm:text-[52px] lg:text-[64px] font-extrabold tracking-[-0.032em] leading-[1.04] text-[#163D30] dark:text-[#EEF3EC] text-balance">
                 Lost doesn&apos;t mean gone.
               </h1>
 
               <p className="text-[16px] sm:text-[18px] text-[var(--ll-ink-muted)] leading-[1.6] max-w-[48ch]">
-                Your campus has your back. Find lost belongings and help others get theirs back across{' '}
+                Your campus has your back. Report missing belongings, log what you find, and coordinate verified returns across{' '}
                 <span className="text-[var(--ll-ink)] font-medium">{institutionName}</span>.
               </p>
 
@@ -233,7 +230,7 @@ export default async function HomePage() {
                 <Link
                   href={lostHref}
                   prefetch={false}
-                  className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-xl bg-[#163D30] hover:bg-[#102F25] text-white dark:bg-[#DAF69A] dark:hover:bg-[#E7FCA8] dark:text-[#102F25] text-[15px] font-semibold transition-colors"
+                  className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-xl bg-[#163D30] hover:bg-[#102F25] text-white dark:bg-[#DAF69A] dark:hover:bg-[#E7FCA8] dark:text-[#102F25] text-[15px] font-semibold transition-colors active:translate-y-px"
                 >
                   I lost something
                   <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -242,7 +239,7 @@ export default async function HomePage() {
                 <Link
                   href={foundHref}
                   prefetch={false}
-                  className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-xl border border-[var(--ll-border-strong)] bg-[var(--ll-surface)] hover:bg-[var(--ll-surface-subtle)] text-[var(--ll-ink)] text-[15px] font-semibold transition-colors"
+                  className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-xl border border-[var(--ll-border-strong)] bg-[var(--ll-surface)] hover:bg-[var(--ll-surface-subtle)] text-[var(--ll-ink)] text-[15px] font-semibold transition-colors active:translate-y-px"
                 >
                   I found something
                 </Link>
@@ -301,7 +298,7 @@ export default async function HomePage() {
         id="how-it-works"
         className="border-b border-[var(--ll-border)] bg-[var(--ll-surface-subtle)]"
       >
-        <div className="container mx-auto px-4 sm:px-6 py-16 sm:py-20 lg:py-24">
+        <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20 lg:py-24">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
             <div className="lg:col-span-4 space-y-4">
               <h2 className="font-display text-[28px] sm:text-[36px] font-extrabold tracking-[-0.025em] leading-[1.12] text-[var(--ll-ink)] text-balance">
@@ -310,13 +307,19 @@ export default async function HomePage() {
               <p className="text-[15px] text-[var(--ll-ink-muted)] leading-relaxed max-w-[38ch]">
                 One campus-only place to log what went missing and return what you find, replacing buried chat threads and paper notebooks.
               </p>
-              <div className="pt-1">
+              <div className="pt-1 flex flex-col items-start gap-2.5">
                 <Link
-                  href="/help#matching"
+                  href="/how-it-works"
                   className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
                 >
-                  Read how matching and handovers work
+                  Read the full recovery walkthrough
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </Link>
+                <Link
+                  href="/help#matching"
+                  className="text-[13px] font-medium text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] transition-colors"
+                >
+                  See how matching works
                 </Link>
               </div>
             </div>
@@ -351,13 +354,13 @@ export default async function HomePage() {
 
       {/* Product Preview: Clearly Labeled Illustrative Campus Experience */}
       <section className="border-b border-[var(--ll-border)]">
-        <div className="container mx-auto px-4 sm:px-6 py-16 sm:py-20 lg:py-24 space-y-10">
+        <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20 lg:py-24 space-y-10">
           <div className="max-w-[58ch] space-y-3">
             <h2 className="font-display text-[28px] sm:text-[36px] font-extrabold tracking-[-0.025em] leading-[1.12] text-[var(--ll-ink)] text-balance">
               See how a campus match comes together
             </h2>
             <p className="text-[15px] text-[var(--ll-ink-muted)] leading-relaxed">
-              This is an illustrative preview of how campus discovery, plain-language match hints, and private verification work inside LostLink. Actual student reports are shown only after sign-in.
+              This is an illustrative preview of campus discovery, plain-language match alerts, and private verification inside LostLink. Actual student reports appear only after sign-in.
             </p>
           </div>
 
@@ -376,7 +379,10 @@ export default async function HomePage() {
 
               <ul className="divide-y divide-[var(--ll-border)] flex-1">
                 {ILLUSTRATIVE_REPORTS.map((item) => (
-                  <li key={item.title} className="px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <li
+                    key={item.title}
+                    className="px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
@@ -448,7 +454,7 @@ export default async function HomePage() {
       {/* Multi-University Directory (only when feature flag is explicitly enabled) */}
       {multiUniversity && (
         <section className="border-b border-[var(--ll-border)] bg-[var(--ll-surface)]">
-          <div className="container mx-auto px-4 sm:px-6 py-16 sm:py-20 space-y-8">
+          <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20 space-y-8">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div className="space-y-2 max-w-2xl">
                 <h2 className="font-display text-[28px] sm:text-[34px] font-extrabold tracking-[-0.025em] text-[var(--ll-ink)]">
@@ -518,7 +524,7 @@ export default async function HomePage() {
 
       {/* Trust & Safety Section (Clean Hairline Grid — Zero Nested Card Clutter) */}
       <section className="bg-[var(--ll-surface)] border-b border-[var(--ll-border)]">
-        <div className="container mx-auto px-4 sm:px-6 py-16 sm:py-20 lg:py-24">
+        <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20 lg:py-24">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
             <div className="lg:col-span-4 space-y-4">
               <h2 className="font-display text-[28px] sm:text-[34px] font-extrabold tracking-[-0.025em] leading-[1.14] text-[var(--ll-ink)] text-balance">
@@ -573,14 +579,14 @@ export default async function HomePage() {
       </section>
 
       {/* Bottom Action Band */}
-      <section className="container mx-auto px-4 sm:px-6 py-14 sm:py-20">
+      <section className="container mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20">
         <div className="rounded-2xl bg-[#163D30] text-[#EEF3EC] px-6 py-9 sm:px-10 sm:py-12 flex flex-col lg:flex-row lg:items-center justify-between gap-7">
           <div className="space-y-2.5 max-w-xl">
             <h2 className="font-display text-[26px] sm:text-[32px] font-extrabold tracking-[-0.025em] leading-[1.14] text-white">
               Found something? Make someone&apos;s day.
             </h2>
             <p className="text-[15px] text-[#EEF3EC]/80 leading-relaxed">
-              Use LostLink in any browser on Android, iPhone, iPad, Mac, or Windows with no app store download. Install it to your home screen for fast reporting on campus.
+              Use LostLink in any browser on Android, iPhone, iPad, Mac, or Windows with no app store download. Install it to your home screen for quick reporting on campus.
             </p>
           </div>
 

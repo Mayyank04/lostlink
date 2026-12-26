@@ -13,12 +13,14 @@ interface AuthSplitShellProps {
   asideBody?: string;
   campusLabel?: string;
   portalBadge?: string;
+  contentMaxWidthClass?: string;
+  topBarAction?: React.ReactNode;
 }
 
 /**
- * Editorial split-screen authentication shell (Section 13):
- * - Desktop: Warm forest/editorial photography panel left + clean un-nested form column right.
- * - Mobile: Focused single-column experience with keyboard-friendly spacing and zero nested card clutter.
+ * Editorial split-screen authentication and student onboarding shell:
+ * - Desktop: Warm forest editorial photography panel left + focused form column right.
+ * - Mobile: Distraction-free single-column layout with keyboard-safe spacing.
  */
 export const AuthSplitShell: React.FC<AuthSplitShellProps> = ({
   children,
@@ -26,12 +28,14 @@ export const AuthSplitShell: React.FC<AuthSplitShellProps> = ({
   asideBody = 'Your campus has your back. Verify your student email once to report missing belongings, spot matches, and arrange safe handovers at campus desks.',
   campusLabel = 'IILM University, Greater Noida',
   portalBadge,
+  contentMaxWidthClass = 'max-w-[440px]',
+  topBarAction,
 }) => {
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-[var(--ll-bg)]">
       {/* Desktop Left Editorial Panel (pinned cleanly to viewport height) */}
       <aside className="hidden lg:flex lg:col-span-5 xl:col-span-5 lg:sticky lg:top-0 lg:h-screen flex-col justify-between p-10 xl:p-12 bg-[#163D30] text-[#EEF3EC] overflow-hidden">
-        <div className="relative z-10 flex items-center justify-between">
+        <div className="relative z-10 flex items-center justify-between gap-3">
           <Link href="/" className="inline-flex items-center">
             <LostLinkLogo variant="wordmark" tone="light" size="md" />
           </Link>
@@ -64,7 +68,7 @@ export const AuthSplitShell: React.FC<AuthSplitShellProps> = ({
 
         <div className="relative z-10 pt-6 border-t border-white/15 flex items-center justify-between gap-4 text-[13px] text-[#EEF3EC]/75">
           <span className="inline-flex items-center gap-2 font-medium text-[#EEF3EC]">
-            <ShieldCheck className="w-4 h-4 text-[#DAF69A] shrink-0" />
+            <ShieldCheck className="w-4 h-4 text-[#DAF69A] shrink-0" aria-hidden="true" />
             {campusLabel}
           </span>
           <span>Free for students</span>
@@ -74,7 +78,7 @@ export const AuthSplitShell: React.FC<AuthSplitShellProps> = ({
       {/* Right Focused Form Column (Full-width single column on mobile) */}
       <div className="lg:col-span-7 xl:col-span-7 flex flex-col min-h-screen">
         {/* Compact Top Bar */}
-        <div className="flex items-center justify-between px-5 sm:px-8 py-4 border-b border-[var(--ll-border)] lg:border-b-0">
+        <div className="flex items-center justify-between px-5 sm:px-8 py-4 border-b border-[var(--ll-border)] lg:border-b-0 gap-3">
           <div className="flex items-center gap-3">
             <Link href="/" className="lg:hidden inline-flex items-center">
               <LostLinkLogo variant="wordmark" size="sm" />
@@ -83,18 +87,19 @@ export const AuthSplitShell: React.FC<AuthSplitShellProps> = ({
               href="/"
               className="hidden lg:inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] transition-colors"
             >
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               Back to lostlink.
             </Link>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
+            {topBarAction}
             <ThemeToggle />
           </div>
         </div>
 
         {/* Centered Focused Content */}
         <div className="flex-1 flex flex-col justify-center px-5 sm:px-8 py-8 sm:py-12">
-          <div className="w-full max-w-[440px] mx-auto">{children}</div>
+          <div className={`w-full ${contentMaxWidthClass} mx-auto`}>{children}</div>
         </div>
 
         {/* Minimal Legal Footer */}

@@ -114,7 +114,7 @@ export const Drawer: React.FC<DrawerProps> = ({
         ref={drawerRef}
         tabIndex={-1}
         className={cn(
-          'relative z-10 h-full w-full bg-[var(--ll-surface)] shadow-hover flex flex-col focus:outline-none',
+          'relative z-10 h-[100dvh] w-full bg-[var(--ll-surface)] shadow-hover flex flex-col pt-safe pb-safe focus:outline-none',
           side === 'right'
             ? 'border-l border-[var(--ll-border)] ll-drawer-right-enter'
             : 'border-r border-[var(--ll-border)] ll-drawer-left-enter',
@@ -137,7 +137,7 @@ export const Drawer: React.FC<DrawerProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close drawer"
-            className="h-10 w-10 rounded-xl flex items-center justify-center text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors shrink-0"
+            className="h-11 w-11 rounded-xl flex items-center justify-center text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>

@@ -1,14 +1,15 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ClaimRequest } from '@/types/claim';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { InlineNotice } from '@/components/feedback/InlineNotice';
 import { ClaimService } from '@/lib/services/api';
 import { useToast } from '@/context/ToastContext';
 import { useAuth } from '@/context/AuthContext';
-import { ShieldCheck, KeyRound, MapPin, Clock } from 'lucide-react';
+import { ShieldCheck, KeyRound, MapPin, Clock, RefreshCw, Copy, Check } from 'lucide-react';
 
 interface HandoverModalProps {
   claim: ClaimRequest;
@@ -25,15 +26,31 @@ export const HandoverModal: React.FC<HandoverModalProps> = ({
 }) => {
   const { user } = useAuth();
   const { success, error } = useToast();
+
   const [code, setCode] = useState('');
   const [issuedCode, setIssuedCode] = useState<string | null>(
-    claim.handover?.secretVerificationCode && claim.handover.secretVerificationCode !== '******'
+    claim.handover?.secretVerificationCode && /^\d{6}$/.test(claim.handover.secretVerificationCode)
       ? claim.handover.secretVerificationCode
       : null
   );
-  const [expiresAt, setExpiresAt] = useState<string | null>(null);
+  const [expiresAt, setExpiresAt] = useState<string | null>(claim.handover?.expiresAt || null);
+  const [moderatorOverride, setModeratorOverride] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [inlineError, setInlineError] = useState('');
+
+  useEffect(() => {
+    setIssuedCode(
+      claim.handover?.secretVerificationCode && /^\d{6}$/.test(claim.handover.secretVerificationCode)
+        ? claim.handover.secretVerificationCode
+        : null
+    );
+    setExpiresAt(claim.handover?.expiresAt || null);
+    setInlineError('');
+    setCode('');
+    setModeratorOverride(false);
+  }, [claim.id, claim.handover?.secretVerificationCode, claim.handover?.expiresAt, isOpen]);
 
   const isClaimant = user?.id === claim.claimantId;
   const isFinder = user?.id === claim.finderId;
@@ -42,45 +59,85 @@ export const HandoverModal: React.FC<HandoverModalProps> = ({
     user?.role === 'college_moderator' ||
     user?.role === 'platform_admin';
 
-  const canConfirmAsFinderOrAdmin = isFinder || isAdmin;
+  // Claimants can NEVER confirm their own physical handover
+  const canConfirmAsFinderOrAdmin = (isFinder || isAdmin) && !isClaimant;
 
-  const handleGenerateCode = async () => {
+  const attemptsUsed = claim.handover?.attempts ?? 0;
+  const maxAttempts = claim.handover?.maxAttempts ?? 5;
+  const challengeExpiredOrLocked = Boolean(
+    claim.handover?.status === 'EXPIRED' ||
+      (expiresAt && new Date(expiresAt).getTime() <= Date.now()) ||
+      attemptsUsed >= maxAttempts
+  );
+
+  const handleGenerateOrRegenerate = async () => {
     setIsGenerating(true);
+    setInlineError('');
     try {
-      const res = await ClaimService.initiateHandover(
-        claim.id,
-        claim.handover?.handoverLocation || 'Campus Lost & Found Desk'
-      );
+      const res = claim.handover?.challengeId
+        ? await ClaimService.regenerateHandoverCode(claim.id)
+        : await ClaimService.initiateHandover(
+            claim.id,
+            claim.handover?.handoverLocation || 'Campus Lost & Found Desk'
+          );
+
       if (res.success && res.code) {
         setIssuedCode(res.code);
         setExpiresAt(res.expiresAt || null);
         success(
-          'Handover Code Generated',
-          'Present this single-use 6-digit code in person at pickup.'
+          'Pickup code ready',
+          'Present this single-use 6-digit code in person after inspecting your item.'
         );
+        onHandoverCompleted?.();
       } else {
-        error('Unable to Generate Code', res.error || 'Ensure the claim has been approved first.');
+        const msg = res.error || 'Ensure the claim has been approved before generating a pickup code.';
+        setInlineError(msg);
+        error('Unable to generate code', msg);
       }
     } finally {
       setIsGenerating(false);
     }
   };
 
+  const handleCopy = async () => {
+    if (!issuedCode || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(issuedCode);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
   const handleConfirm = async () => {
-    if (!canConfirmAsFinderOrAdmin) return;
+    if (!canConfirmAsFinderOrAdmin || isSubmitting) return;
     setIsSubmitting(true);
+    setInlineError('');
     try {
       const role = isAdmin ? 'admin' : 'finder';
-      const res = await ClaimService.confirmHandover(claim.id, role, code);
+      const res = await ClaimService.confirmHandover(
+        claim.id,
+        role,
+        moderatorOverride ? undefined : code,
+        { moderatorOverride }
+      );
       if (res.success) {
-        success('Return Finalized', 'The handover is verified and the item has been marked returned.');
+        success(
+          'Handover confirmed',
+          'The return is verified and the item has been marked as returned.'
+        );
         onHandoverCompleted?.();
         onClose();
       } else {
-        error('Verification Failed', res.message);
+        setInlineError(res.message);
+        error('Verification failed', res.message);
+        onHandoverCompleted?.();
       }
     } catch {
-      error('Error', 'Unable to complete handover confirmation.');
+      const msg = 'Unable to complete handover confirmation right now.';
+      setInlineError(msg);
+      error('Verification error', msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -90,94 +147,147 @@ export const HandoverModal: React.FC<HandoverModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Verified Campus Handover"
-      description={`Reference: ${claim.referenceNumber} · ${claim.report.title}`}
+      title="Verified campus handover"
+      description={`${claim.referenceNumber} · ${claim.report.title}`}
       maxWidth="md"
     >
       <div className="space-y-4">
-        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
-          <div className="flex items-start gap-2 text-xs">
-            <MapPin className="w-4 h-4 text-brandTeal-600 shrink-0 mt-0.5" />
+        <div className="p-4 rounded-xl bg-[var(--ll-bg)] border border-[var(--ll-border)] space-y-2.5 text-[13px]">
+          <div className="flex items-start gap-2.5">
+            <MapPin className="w-4 h-4 text-[#163D30] dark:text-[#DAF69A] shrink-0 mt-0.5" aria-hidden="true" />
             <div>
-              <p className="font-semibold text-slate-900 dark:text-slate-100">
-                Recommended Pickup Location
-              </p>
-              <p className="text-slate-600 dark:text-slate-400">
-                {claim.handover?.handoverLocation || 'Campus Security / Lost & Found Desk'}
+              <p className="font-semibold text-[var(--ll-ink)]">Campus pickup desk</p>
+              <p className="text-[var(--ll-ink-muted)]">
+                {claim.handover?.handoverLocation || 'Main Campus Security / Custody Desk'}
               </p>
             </div>
           </div>
-          <div className="flex items-start gap-2 text-xs">
-            <Clock className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-2.5">
+            <Clock className="w-4 h-4 text-[var(--ll-ink-subtle)] shrink-0 mt-0.5" aria-hidden="true" />
             <div>
-              <p className="font-semibold text-slate-900 dark:text-slate-100">
-                Safe Exchange Guidance
-              </p>
-              <p className="text-slate-600 dark:text-slate-400">
-                Complete handovers during campus operating hours at a supervised desk or public lobby.
+              <p className="font-semibold text-[var(--ll-ink)]">Safe handover practice</p>
+              <p className="text-[var(--ll-ink-muted)]">
+                Meet during campus operating hours at a staffed reception or security desk. Inspect the belonging before sharing your code.
               </p>
             </div>
           </div>
         </div>
 
+        {inlineError && (
+          <InlineNotice tone="danger" title="Handover check failed">
+            {inlineError}
+          </InlineNotice>
+        )}
+
         {isClaimant && !canConfirmAsFinderOrAdmin ? (
-          <div className="p-4 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 space-y-3 text-center">
-            <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-teal-900 dark:text-teal-200">
-              <KeyRound className="w-4 h-4" />
-              <span>Single-Use 6-Digit Handover Code</span>
+          <div className="p-5 rounded-xl bg-[var(--ll-info-bg)] border border-[var(--ll-info-border)] space-y-3.5 text-center">
+            <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#163D30] dark:text-[#DAF69A]">
+              <KeyRound className="w-4 h-4" aria-hidden="true" />
+              <span>Single-use 6-digit pickup code</span>
             </div>
 
-            {issuedCode ? (
+            {issuedCode && !challengeExpiredOrLocked ? (
               <>
-                <div className="font-mono text-3xl font-extrabold tracking-[0.2em] text-brandTeal-700 dark:text-brandTeal-300 tabular-nums">
-                  {issuedCode}
+                <div className="flex items-center justify-center gap-2.5">
+                  <div className="ll-mono text-[32px] font-extrabold tracking-[0.22em] text-[#163D30] dark:text-[#DAF69A] tabular-nums">
+                    {issuedCode}
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleCopy}
+                    aria-label="Copy 6-digit pickup code"
+                  >
+                    {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                  </Button>
                 </div>
-                <p className="text-xs text-teal-800 dark:text-teal-300 leading-relaxed max-w-sm mx-auto">
-                  Inspect your item first, then read this code to the finder or campus desk officer so they can finalize the return.
+
+                <p className="text-[13px] text-[var(--ll-ink-muted)] leading-relaxed max-w-sm mx-auto">
+                  Read this code aloud to the finder or campus desk officer only after confirming the item in person.
                 </p>
+
                 {expiresAt && (
-                  <p className="text-[11px] font-mono text-teal-700 dark:text-teal-400">
-                    Expires: {new Date(expiresAt).toLocaleString()}
+                  <p className="text-[12px] text-[var(--ll-ink-subtle)] tabular-nums">
+                    Valid until {new Date(expiresAt).toLocaleString()} · {Math.max(0, maxAttempts - attemptsUsed)} of {maxAttempts} tries remaining
                   </p>
                 )}
+
+                <div className="pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleGenerateOrRegenerate}
+                    isLoading={isGenerating}
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Regenerate pickup code
+                  </Button>
+                </div>
               </>
             ) : (
               <div className="space-y-3 py-1">
-                <p className="text-xs text-teal-800 dark:text-teal-300 leading-relaxed">
-                  Generate your single-use verification code when you are ready to pick up your belonging.
+                <p className="text-[13px] text-[var(--ll-ink-muted)] leading-relaxed">
+                  {challengeExpiredOrLocked
+                    ? 'Your previous pickup code expired or reached its verification attempt limit. Generate a fresh 6-digit code to continue.'
+                    : 'Generate a single-use 6-digit pickup code when you are ready to collect your item.'}
                 </p>
                 <Button
                   type="button"
                   variant="primary"
                   size="sm"
-                  onClick={handleGenerateCode}
+                  onClick={handleGenerateOrRegenerate}
                   isLoading={isGenerating}
                 >
-                  Generate Handover Code
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  {claim.handover?.challengeId ? 'Generate fresh pickup code' : 'Generate pickup code'}
                 </Button>
               </div>
             )}
           </div>
         ) : (
-          <div className="space-y-3">
-            <Input
-              label="Claimant's 6-Digit Handover Code"
-              placeholder="Enter 6-digit code"
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
-              helperText="Ask the verified claimant to show their single-use handover code in person before releasing the item."
-            />
+          <div className="space-y-3.5">
+            {!moderatorOverride && (
+              <Input
+                label="Claimant's 6-digit pickup code"
+                placeholder="Enter 6-digit code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                helperText={`Ask the claimant to show their single-use code in person (${Math.max(
+                  0,
+                  maxAttempts - attemptsUsed
+                )} of ${maxAttempts} verification tries remaining).`}
+              />
+            )}
+
+            {isAdmin && (
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--ll-bg)] border border-[var(--ll-border)] cursor-pointer text-[12.5px]">
+                <input
+                  type="checkbox"
+                  checked={moderatorOverride}
+                  onChange={(e) => setModeratorOverride(e.target.checked)}
+                  className="mt-0.5 rounded border-[var(--ll-border-strong)]"
+                />
+                <span className="text-[var(--ll-ink-muted)] leading-snug">
+                  <strong className="text-[var(--ll-ink)]">Campus desk ID override:</strong>{' '}
+                  Confirm in-person release after physically verifying the claimant&apos;s university ID card at the desk without OTP.
+                </span>
+              </label>
+            )}
           </div>
         )}
 
-        <div className="p-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs text-slate-600 dark:text-slate-400 leading-relaxed flex items-start gap-2">
-          <ShieldCheck className="w-4 h-4 text-brandTeal-700 shrink-0 mt-0.5" />
+        <div className="p-3.5 rounded-xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] text-[12.5px] text-[var(--ll-ink-muted)] leading-relaxed flex items-start gap-2.5">
+          <ShieldCheck className="w-4 h-4 text-[#163D30] dark:text-[#DAF69A] shrink-0 mt-0.5" aria-hidden="true" />
           <span>
-            Confirming handover records an immutable custody audit entry and marks the report as returned.
+            Confirming handover logs an immutable custody record, marks the found item as returned, and resolves matching lost reports.
           </span>
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+        <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[var(--ll-border)]">
           <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isSubmitting}>
             Close
           </Button>
@@ -188,9 +298,9 @@ export const HandoverModal: React.FC<HandoverModalProps> = ({
               size="sm"
               onClick={handleConfirm}
               isLoading={isSubmitting}
-              disabled={!isAdmin && code.trim().length !== 6}
+              disabled={!moderatorOverride && code.trim().length !== 6}
             >
-              Confirm Handover Complete
+              Confirm handover complete
             </Button>
           )}
         </div>

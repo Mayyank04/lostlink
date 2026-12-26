@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
 import { destroySession, revokeAllUserSessions, SESSION_COOKIE_NAME } from '@/lib/auth/session';
+import { verifyPassword } from '@/lib/auth/password';
+import { deleteStoredObject } from '@/lib/storage/objectStorage';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 
 export const runtime = 'nodejs';
@@ -13,23 +15,46 @@ const updateProfileSchema = z.object({
   phone: z.string().trim().max(24).optional().nullable(),
   department: z.string().trim().max(120).optional().nullable(),
   course: z.string().trim().max(120).optional().nullable(),
+  batch: z.string().trim().max(32).optional().nullable(),
+  admissionYear: z.coerce.number().int().min(2000).max(2040).optional().nullable(),
+  currentYear: z.coerce.number().int().min(1).max(8).optional().nullable(),
   section: z.string().trim().max(32).optional().nullable(),
+  studentIdNumber: z.string().trim().max(64).optional().nullable(),
+});
+
+const deleteAccountSchema = z.object({
+  confirm: z.literal('DELETE', {
+    message: 'Type DELETE to confirm permanent account deletion.',
+  }),
+  currentPassword: z.string().max(128).optional(),
+  confirmEmail: z.string().trim().max(254).optional(),
 });
 
 /**
- * GET /api/users/me - Fetch current user's profile and privacy settings
+ * GET /api/users/me - Fetch current user's profile and password capability metadata
  */
 export async function GET(req: Request) {
   try {
     const user = await requireAuth(req);
-    return NextResponse.json({ user });
+    const dbFlags = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { passwordHash: true, mustChangePassword: true },
+    });
+
+    return NextResponse.json({
+      user: {
+        ...user,
+        hasPassword: Boolean(dbFlags?.passwordHash),
+        mustChangePassword: Boolean(dbFlags?.mustChangePassword),
+      },
+    });
   } catch (error) {
     return errorResponse(error);
   }
 }
 
 /**
- * PATCH /api/users/me - Update authenticated user's profile fields
+ * PATCH /api/users/me - Update authenticated user's profile & StudentProfile fields
  */
 export async function PATCH(req: Request) {
   try {
@@ -52,7 +77,28 @@ export async function PATCH(req: Request) {
       );
     }
 
-    const { name, phone, department, course, section } = parsed.data;
+    const {
+      name,
+      phone,
+      department,
+      course,
+      batch,
+      admissionYear,
+      currentYear,
+      section,
+      studentIdNumber,
+    } = parsed.data;
+
+    const hasAcademicInput =
+      department !== undefined ||
+      course !== undefined ||
+      batch !== undefined ||
+      admissionYear !== undefined ||
+      currentYear !== undefined ||
+      section !== undefined ||
+      studentIdNumber !== undefined;
+
+    const nowYear = new Date().getFullYear();
 
     const updated = await prisma.$transaction(async (tx) => {
       const updatedUser = await tx.user.update({
@@ -73,17 +119,42 @@ export async function PATCH(req: Request) {
         },
       });
 
-      if (user.studentProfile && (department !== undefined || course !== undefined || section !== undefined || phone !== undefined)) {
+      if (user.studentProfile && (hasAcademicInput || phone !== undefined)) {
         await tx.studentProfile.update({
           where: { userId: user.id },
           data: {
             ...(department ? { department } : {}),
             ...(course ? { course } : {}),
-            ...(section !== undefined ? { section } : {}),
+            ...(batch ? { batch } : {}),
+            ...(admissionYear ? { admissionYear } : {}),
+            ...(currentYear ? { currentYear } : {}),
+            ...(section !== undefined ? { section: section || null } : {}),
+            ...(studentIdNumber !== undefined ? { studentIdNumber: studentIdNumber || null } : {}),
             ...(phone !== undefined ? { phoneNumber: phone } : {}),
           },
         });
+      } else if (!user.studentProfile && hasAcademicInput) {
+        const resolvedAdmission = admissionYear || nowYear;
+        await tx.studentProfile.create({
+          data: {
+            userId: user.id,
+            course: course?.trim() || 'Undergraduate Program',
+            department: department?.trim() || 'General',
+            batch: batch?.trim() || `${resolvedAdmission}-${resolvedAdmission + 4}`,
+            admissionYear: resolvedAdmission,
+            currentYear: currentYear || 1,
+            section: section || null,
+            studentIdNumber: studentIdNumber || null,
+            phoneNumber: phone || null,
+            isOnboardingDone: Boolean(course?.trim() && department?.trim()),
+            completedAt: course?.trim() && department?.trim() ? new Date() : null,
+          },
+        });
       }
+
+      const freshProfile = await tx.studentProfile.findUnique({
+        where: { userId: user.id },
+      });
 
       await tx.auditLog.create({
         data: {
@@ -95,7 +166,7 @@ export async function PATCH(req: Request) {
         },
       });
 
-      return updatedUser;
+      return { ...updatedUser, studentProfile: freshProfile };
     });
 
     return NextResponse.json({
@@ -109,15 +180,68 @@ export async function PATCH(req: Request) {
 }
 
 /**
- * DELETE /api/users/me - Privacy-compliant self-service account deletion
- * Deletes user account, active sessions, notifications, and private evidence references.
+ * DELETE /api/users/me - Re-authenticated, privacy-compliant self-service account deletion (M-12)
+ * Verifies current password (or email confirmation for passwordless accounts), deletes uploaded
+ * StoredFile objects, revokes all active sessions, and removes the account.
  */
 export async function DELETE(req: Request) {
   try {
     const user = await requireAuth(req);
     const ip = getClientIp(req);
 
-    if (user.role === 'PLATFORM_ADMIN') {
+    const rate = await checkDistributedRateLimit(`account-delete:${user.id}:${ip}`, 5, 15 * 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: 'Too many deletion attempts. Please wait before trying again.' },
+        { status: rate.unavailable ? 503 : 429 }
+      );
+    }
+
+    const body = await req.json().catch(() => null);
+    const parsed = deleteAccountSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Explicit deletion confirmation is required.' },
+        { status: 400 }
+      );
+    }
+
+    const dbUser = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { id: true, email: true, passwordHash: true, role: true },
+    });
+
+    if (!dbUser) {
+      return NextResponse.json({ error: 'Account not found.' }, { status: 404 });
+    }
+
+    // Re-authentication check (closes M-12)
+    if (dbUser.passwordHash) {
+      const providedPassword = parsed.data.currentPassword || '';
+      if (!providedPassword) {
+        return NextResponse.json(
+          { error: 'Enter your current password to confirm account deletion.' },
+          { status: 403 }
+        );
+      }
+      const validPassword = await verifyPassword(dbUser.passwordHash, providedPassword);
+      if (!validPassword) {
+        return NextResponse.json(
+          { error: 'Current password is incorrect.' },
+          { status: 403 }
+        );
+      }
+    } else {
+      const providedEmail = (parsed.data.confirmEmail || '').trim().toLowerCase();
+      if (providedEmail !== dbUser.email.toLowerCase()) {
+        return NextResponse.json(
+          { error: 'Enter your registered email address to confirm account deletion.' },
+          { status: 403 }
+        );
+      }
+    }
+
+    if (dbUser.role === 'PLATFORM_ADMIN') {
       const adminCount = await prisma.user.count({
         where: { role: 'PLATFORM_ADMIN', status: 'ACTIVE' },
       });
@@ -129,6 +253,16 @@ export async function DELETE(req: Request) {
       }
     }
 
+    // Collect user-uploaded StoredFile objects for storage cleanup (closes M-12 orphan leak)
+    const userStoredFiles = await prisma.storedFile.findMany({
+      where: { uploaderId: user.id, status: { not: 'DELETED' } },
+      select: { id: true, objectKey: true, visibility: true },
+    });
+
+    for (const file of userStoredFiles) {
+      await deleteStoredObject(file.objectKey, file.visibility === 'PRIVATE_EVIDENCE').catch(() => {});
+    }
+
     await prisma.$transaction(async (tx) => {
       await tx.auditLog.create({
         data: {
@@ -137,10 +271,15 @@ export async function DELETE(req: Request) {
           resourceType: 'USER',
           resourceId: user.id,
           ipAddress: ip,
-          metadata: JSON.stringify({ role: user.role, timestamp: new Date().toISOString() }),
+          metadata: JSON.stringify({
+            role: user.role,
+            deletedFilesCount: userStoredFiles.length,
+            timestamp: new Date().toISOString(),
+          }),
         },
       });
 
+      await tx.storedFile.deleteMany({ where: { uploaderId: user.id } });
       await tx.session.deleteMany({ where: { userId: user.id } });
       await tx.verificationToken.deleteMany({ where: { identifier: user.email } });
       await tx.passwordResetToken.deleteMany({ where: { email: user.email } });

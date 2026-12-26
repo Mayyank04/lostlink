@@ -7,6 +7,7 @@ import {
   destroyRequestSessionRecord,
   getSessionCookieOptions,
   SESSION_COOKIE_NAME,
+  syncUserHighestStaffRole,
 } from '@/lib/auth/session';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { hashInvitationToken } from '@/lib/auth/invitation';
@@ -78,6 +79,8 @@ export async function GET(req: Request) {
       invitation: {
         email: invitation.email,
         role: invitation.role,
+        collegeName: invitation.college.name,
+        collegeSlug: invitation.college.slug,
         expiresAt: invitation.expiresAt.toISOString(),
         college: {
           id: invitation.college.id,
@@ -212,6 +215,7 @@ export async function POST(req: Request) {
           },
         },
         update: {
+          role: invitation.role,
           status: MembershipStatus.VERIFIED,
           verifiedAt: new Date(),
           verifiedBy: invitation.invitedBy,
@@ -220,12 +224,15 @@ export async function POST(req: Request) {
         create: {
           userId: userRecord.id,
           collegeId: invitation.collegeId,
+          role: invitation.role,
           status: MembershipStatus.VERIFIED,
           verifiedAt: new Date(),
           verifiedBy: invitation.invitedBy,
           verificationMethod: 'ADMIN_INVITATION',
         },
       });
+
+      await syncUserHighestStaffRole(tx, userRecord.id);
 
       await tx.auditLog.create({
         data: {

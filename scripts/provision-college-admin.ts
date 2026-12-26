@@ -229,6 +229,7 @@ async function provisionCollegeAdmin() {
         data: {
           userId: user.id,
           collegeId: college.id,
+          role: targetRole,
           status: MembershipStatus.VERIFIED,
           verifiedAt: new Date(),
           verifiedBy: 'CLI_AUTHORIZED_PROVISION',
@@ -270,6 +271,7 @@ async function provisionCollegeAdmin() {
         userId_collegeId: { userId: existingUser.id, collegeId: college.id },
       },
       update: {
+        role: targetRole,
         status: MembershipStatus.VERIFIED,
         verifiedAt: new Date(),
         verifiedBy: 'CLI_AUTHORIZED_PROVISION',
@@ -277,6 +279,7 @@ async function provisionCollegeAdmin() {
       create: {
         userId: existingUser.id,
         collegeId: college.id,
+        role: targetRole,
         status: MembershipStatus.VERIFIED,
         verifiedAt: new Date(),
         verifiedBy: 'CLI_AUTHORIZED_PROVISION',

@@ -11,6 +11,7 @@ import { OtpInput } from '@/components/ui/OtpInput';
 import { Button } from '@/components/ui/Button';
 import { ServiceStatusNotice } from '@/components/feedback/ServiceStatusNotice';
 import { TurnstileWidget } from '@/components/security/TurnstileWidget';
+import { appendFlowParams, resolveStudentDestination } from '@/lib/navigation/safeRedirect';
 import {
   CheckCircle2,
   AlertCircle,
@@ -44,6 +45,35 @@ function StudentLoginFormContent() {
   const { user, serverAuthenticated, loginWithOtp, sendOtp, login } = useAuth();
   const { success, error } = useToast();
 
+  const intentParam = searchParams.get('intent');
+  const nextParam = searchParams.get('next');
+  const fromParam = searchParams.get('from');
+
+  const resolvePostAuthTarget = useCallback(
+    (apiRedirectTo?: string) => {
+      const target = apiRedirectTo || '/dashboard';
+      // Always honor required security, verification, onboarding, and admin routes first
+      if (
+        target.startsWith('/platform-admin') ||
+        target.startsWith('/college-admin') ||
+        target.startsWith('/profile')
+      ) {
+        return target;
+      }
+      if (target.startsWith('/auth/verify-college') || target.startsWith('/onboarding/student')) {
+        return appendFlowParams(target, { intent: intentParam, next: nextParam, from: fromParam });
+      }
+      const resolved = resolveStudentDestination({
+        intent: intentParam,
+        next: nextParam,
+        from: fromParam,
+        fallback: target,
+      });
+      return resolved.href;
+    },
+    [intentParam, nextParam, fromParam]
+  );
+
   // Redirect already-authenticated users cleanly
   useEffect(() => {
     if (user && serverAuthenticated) {
@@ -56,13 +86,19 @@ function StudentLoginFormContent() {
         role === 'campus_security'
       ) {
         router.replace('/college-admin');
-      } else if (!user.isOnboarded) {
-        router.replace('/onboarding/student');
+      } else if (!user.isOnboarded || (user.membershipStatus && user.membershipStatus !== 'VERIFIED')) {
+        router.replace(
+          appendFlowParams('/onboarding/student', {
+            intent: intentParam,
+            next: nextParam,
+            from: fromParam,
+          })
+        );
       } else {
-        router.replace('/dashboard');
+        router.replace(resolvePostAuthTarget('/dashboard'));
       }
     }
-  }, [user, serverAuthenticated, router]);
+  }, [user, serverAuthenticated, router, intentParam, nextParam, fromParam, resolvePostAuthTarget]);
 
   const [step, setStep] = useState<'email' | 'otp' | 'password'>('email');
   const [email, setEmail] = useState(searchParams.get('email') || '');
@@ -256,7 +292,7 @@ function StudentLoginFormContent() {
       const res = await loginWithOtp(trimmedEmail, trimmedOtp);
       if (res.success) {
         success('Signed in', 'Welcome back to LostLink.');
-        router.push(res.redirectTo || '/dashboard');
+        router.push(resolvePostAuthTarget(res.redirectTo));
       } else {
         const msg = res.error || 'That code is invalid or expired.';
         setOtpError(msg);
@@ -283,7 +319,7 @@ function StudentLoginFormContent() {
       });
       if (res.success) {
         success('Signed in', 'Welcome back to LostLink.');
-        router.push(res.redirectTo || '/dashboard');
+        router.push(resolvePostAuthTarget(res.redirectTo));
       } else if (res.mfaRequired) {
         setMfaPromptVisible(true);
         if (res.mfaChallengeToken) {
@@ -705,7 +741,11 @@ function StudentLoginFormContent() {
         <p className="text-[14px] text-[var(--ll-ink-muted)]">
           New to LostLink?{' '}
           <Link
-            href="/register"
+            href={appendFlowParams('/register', {
+              intent: intentParam,
+              next: nextParam,
+              from: fromParam,
+            })}
             className="font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
           >
             Create student account

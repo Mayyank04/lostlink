@@ -14,8 +14,13 @@ import { AlertCircle, Building2, CheckCircle2 } from 'lucide-react';
 interface InviteDetails {
   email: string;
   role: string;
-  collegeName: string;
-  collegeSlug: string;
+  collegeName?: string;
+  collegeSlug?: string;
+  college?: {
+    id: string;
+    name: string;
+    slug: string;
+  };
   expiresAt: string;
 }
 
@@ -92,7 +97,10 @@ function AcceptInviteContent() {
 
       await refreshUser();
       setCompleted(true);
-      success('Administrator account ready', `Welcome to ${invite?.collegeName || 'LostLink'}.`);
+      success(
+        'Administrator account ready',
+        `Welcome to ${invite?.college?.name || invite?.collegeName || 'LostLink'}.`
+      );
       setTimeout(() => router.push('/college-admin'), 1000);
     } catch {
       error('Network error', 'Unable to reach the authentication server.');
@@ -147,7 +155,9 @@ function AcceptInviteContent() {
       <div className="p-4 rounded-xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] flex items-start gap-3">
         <Building2 className="w-5 h-5 text-[#163D30] dark:text-[#DAF69A] shrink-0 mt-0.5" aria-hidden="true" />
         <div className="text-[13px] space-y-0.5 min-w-0">
-          <p className="font-semibold text-[var(--ll-ink)]">{invite.collegeName}</p>
+          <p className="font-semibold text-[var(--ll-ink)]">
+            {invite.college?.name || invite.collegeName}
+          </p>
           <p className="text-[var(--ll-ink-muted)]">Role: {invite.role.replace('_', ' ')}</p>
           <p className="font-mono text-[12px] text-[var(--ll-ink-subtle)] truncate">{invite.email}</p>
         </div>

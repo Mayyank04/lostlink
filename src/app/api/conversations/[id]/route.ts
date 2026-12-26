@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
+import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import { authorizeConversationAccess } from '@/server/services/messaging.service';
+import { broadcastConversationPing } from '@/lib/realtime/supabaseRealtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,6 +41,7 @@ export async function GET(
                 reportNumber: true,
                 collegeId: true,
                 status: true,
+                category: true,
                 images: { where: { visibility: 'PUBLIC' }, take: 1, select: { url: true } },
               },
             },
@@ -51,6 +54,7 @@ export async function GET(
             reportNumber: true,
             collegeId: true,
             status: true,
+            category: true,
             images: { where: { visibility: 'PUBLIC' }, take: 1, select: { url: true } },
           },
         },
@@ -61,34 +65,33 @@ export async function GET(
       return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
     }
 
-    const isParticipant = conversation.participants.some((p) => p.userId === user.id);
-    const collegeId =
-      conversation.collegeId || conversation.claim?.item.collegeId || conversation.item?.collegeId;
-    const isAdmin = Boolean(collegeId) && isCollegeAdminFor(user, collegeId!);
-
-    if (!isParticipant && !isAdmin) {
-      return NextResponse.json(
-        { error: 'You are not authorized to access this conversation.' },
-        { status: 403 }
-      );
-    }
+    authorizeConversationAccess(user, conversation, { allowAdminRead: true });
 
     const me = conversation.participants.find((p) => p.userId === user.id);
+    const blockedByMe = Boolean(me?.isBlocked);
+    const blockedByOther = conversation.participants.some(
+      (p) => p.userId !== user.id && p.isBlocked
+    );
+
+    const linkedItem = conversation.item || conversation.claim?.item || null;
 
     // Return sanitized view (NEVER exposes privateEvidenceReference, handoverCode, or participant emails!)
     return NextResponse.json({
       conversation: {
         id: conversation.id,
-        title: conversation.title,
+        title: conversation.title || (linkedItem ? linkedItem.name : 'Campus Conversation'),
         claimId: conversation.claimId,
-        itemId: conversation.itemId,
-        isBlocked: conversation.participants.some((p) => p.isBlocked),
-        blockedByMe: Boolean(me?.isBlocked),
-        participants: conversation.participants.map((p) => ({
-          id: p.user.id,
-          name: p.user.name,
-          role: p.user.role,
-        })),
+        itemId: conversation.itemId || linkedItem?.id || null,
+        isBlocked: blockedByMe || blockedByOther,
+        blockedByMe,
+        blockedByOther,
+        participants: conversation.participants
+          .filter((p) => p.userId !== user.id)
+          .map((p) => ({
+            id: p.user.id,
+            name: p.user.name,
+            role: p.user.role,
+          })),
         claim: conversation.claim
           ? {
               id: conversation.claim.id,
@@ -96,13 +99,14 @@ export async function GET(
               status: conversation.claim.status,
             }
           : null,
-        item: conversation.item
+        item: linkedItem
           ? {
-              id: conversation.item.id,
-              name: conversation.item.name,
-              reportNumber: conversation.item.reportNumber,
-              status: conversation.item.status,
-              imageUrl: conversation.item.images[0]?.url || null,
+              id: linkedItem.id,
+              name: linkedItem.name,
+              reportNumber: linkedItem.reportNumber,
+              status: linkedItem.status,
+              category: linkedItem.category,
+              imageUrl: linkedItem.images[0]?.url || null,
             }
           : null,
         createdAt: conversation.createdAt.toISOString(),
@@ -115,7 +119,7 @@ export async function GET(
 }
 
 /**
- * PATCH /api/conversations/[id] - Block or unblock a conversation
+ * PATCH /api/conversations/[id] - Block or unblock a conversation (own participant record only)
  */
 export async function PATCH(
   req: Request,
@@ -131,15 +135,24 @@ export async function PATCH(
       return NextResponse.json({ error: 'isBlocked boolean is required' }, { status: 400 });
     }
 
-    const participant = await prisma.conversationParticipant.findUnique({
-      where: {
-        conversationId_userId: {
-          conversationId: id,
-          userId: user.id,
-        },
+    const conversation = await prisma.conversation.findUnique({
+      where: { id },
+      include: {
+        participants: true,
+        claim: { include: { item: { select: { collegeId: true } } } },
+        item: { select: { collegeId: true } },
       },
     });
 
+    if (!conversation) {
+      return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
+    }
+
+    const { collegeId } = authorizeConversationAccess(user, conversation, {
+      allowAdminRead: false,
+    });
+
+    const participant = conversation.participants.find((p) => p.userId === user.id);
     if (!participant) {
       return NextResponse.json(
         { error: 'Only conversation participants can update block settings.' },
@@ -152,10 +165,22 @@ export async function PATCH(
       data: { isBlocked: parsed.data.isBlocked },
     });
 
+    const refreshedParticipants = await prisma.conversationParticipant.findMany({
+      where: { conversationId: id },
+      select: { userId: true, isBlocked: true },
+    });
+
+    const blockedByMe = parsed.data.isBlocked;
+    const blockedByOther = refreshedParticipants.some(
+      (p) => p.userId !== user.id && p.isBlocked
+    );
+    const isBlocked = blockedByMe || blockedByOther;
+
     await prisma.auditLog
       .create({
         data: {
           actorId: user.id,
+          collegeId: collegeId || null,
           action: parsed.data.isBlocked ? 'CONVERSATION_BLOCKED' : 'CONVERSATION_UNBLOCKED',
           resourceType: 'CONVERSATION',
           resourceId: id,
@@ -163,11 +188,17 @@ export async function PATCH(
       })
       .catch(() => {});
 
+    await broadcastConversationPing(id);
+
     return NextResponse.json({
       success: true,
-      isBlocked: parsed.data.isBlocked,
+      isBlocked,
+      blockedByMe,
+      blockedByOther,
       message: parsed.data.isBlocked
         ? 'Conversation blocked. No further messages can be sent.'
+        : blockedByOther
+        ? 'Your block was removed, but the other participant still has messaging disabled.'
         : 'Conversation unblocked.',
     });
   } catch (error) {

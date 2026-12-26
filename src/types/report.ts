@@ -43,17 +43,20 @@ export interface ItemReport {
   color: string;
   secondaryColor?: string;
   publicDescription: string;
-  
+
   // Location and Time
   collegeId: string;
   campusId: string;
+  locationId?: string;
+  locationName?: string;
   locationBuilding: string;
   locationRoomOrSpecifics?: string;
   dateOccurred: string; // YYYY-MM-DD
-  timeOccurred?: string; // HH:mm or "Morning", "Afternoon", etc.
+  timeOccurred?: string; // HH:mm
 
   // Media
   images: string[];
+  imageKeys?: Record<string, string>;
 
   // Safe Public & Office Flags
   custodyStatus?: CustodyStatusType;
@@ -83,6 +86,8 @@ export interface ItemReport {
   matchedReportId?: string;
   claimedByUserId?: string;
   claimId?: string;
+  claimsCount?: number;
+  matchesCount?: number;
 
   viewsCount: number;
   createdAt: string;
@@ -94,6 +99,7 @@ export interface ReportFilterOptions {
   type?: 'all' | ReportType;
   collegeId?: string;
   campusId?: string;
+  locationId?: string;
   category?: 'all' | ItemCategory;
   color?: string;
   status?: 'all' | 'recently_resolved' | ItemStatus;
@@ -101,7 +107,7 @@ export interface ReportFilterOptions {
   dateTo?: string;
   depositedAtOfficeOnly?: boolean;
   sortBy?: 'newest' | 'oldest' | 'date_occurred' | 'relevance';
+  page?: number;
   cursor?: string;
   limit?: number;
 }
-

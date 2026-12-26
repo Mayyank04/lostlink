@@ -11,6 +11,8 @@ const updatePrefSchema = z.object({
   emailClaims: z.boolean().optional(),
   emailMessages: z.boolean().optional(),
   emailHandovers: z.boolean().optional(),
+  emailMembership: z.boolean().optional(),
+  pushEnabled: z.boolean().optional(),
 });
 
 export async function GET(req: Request) {

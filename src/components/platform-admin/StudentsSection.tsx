@@ -1,72 +1,94 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import {
-  Users,
-  Search,
-  ShieldAlert,
-  UserCheck,
-  UserX,
-  RefreshCw,
-  Mail,
-  Building,
-} from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Users, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
+import { SearchInput } from '@/components/ui/SearchInput';
+import { DataTable, type DataTableColumn } from '@/components/ui/DataTable';
+import { Pagination } from '@/components/common/Pagination';
+import { AdminReauthModal } from '@/components/admin/AdminReauthModal';
 import { useToast } from '@/context/ToastContext';
 import { useAuth } from '@/context/AuthContext';
 
-export function StudentsSection() {
+interface UserRow {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  status: string;
+  createdAt: string;
+  memberships?: Array<{
+    id: string;
+    role?: string | null;
+    status: string;
+    college?: { id: string; name: string } | null;
+  }>;
+  _count?: {
+    reportedItems?: number;
+    claimsSubmitted?: number;
+  };
+}
+
+export function StudentsSection({ mfaEnabled = false }: { mfaEnabled?: boolean }) {
   const { user: currentUser } = useAuth();
   const { success, error } = useToast();
-  const [users, setUsers] = useState<any[]>([]);
+  const [users, setUsers] = useState<UserRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [totalItems, setTotalItems] = useState(0);
 
   // Status Modal
   const [statusModalOpen, setStatusModalOpen] = useState(false);
-  const [selectedUser, setSelectedUser] = useState<any>(null);
-  const [newStatus, setNewStatus] = useState('ACTIVE');
+  const [selectedUser, setSelectedUser] = useState<UserRow | null>(null);
+  const [newStatus, setNewStatus] = useState<'ACTIVE' | 'SUSPENDED'>('ACTIVE');
   const [reason, setReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const loadUsers = async () => {
+  const [reauthState, setReauthState] = useState<{
+    open: boolean;
+    description: string;
+    retry: () => Promise<void>;
+  }>({ open: false, description: '', retry: async () => {} });
+
+  const loadUsers = useCallback(async () => {
     setIsLoading(true);
     try {
       const params = new URLSearchParams();
-      if (search) params.set('search', search);
+      if (search.trim()) params.set('search', search.trim());
       if (roleFilter) params.set('role', roleFilter);
       if (statusFilter) params.set('status', statusFilter);
       params.set('page', page.toString());
       params.set('limit', '15');
 
-      const res = await fetch(`/api/platform-admin/users?${params.toString()}`);
+      const res = await fetch(`/api/platform-admin/users?${params.toString()}`, {
+        cache: 'no-store',
+      });
       const data = await res.json();
-      if (data.success || Array.isArray(data.users)) {
+      if (res.ok && (data.success || Array.isArray(data.users))) {
         setUsers(data.users || []);
-        setTotalPages(data.pagination.totalPages || 1);
+        setTotalPages(data.pagination?.totalPages || 1);
+        setTotalItems(data.pagination?.total || (data.users || []).length);
       } else {
-        error('Error', data.error);
+        error('Error loading users', data.error || 'Request failed');
       }
-    } catch (err: any) {
-      error('Network Error', err.message);
+    } catch (err: unknown) {
+      error('Network error', err instanceof Error ? err.message : 'Request failed');
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [search, roleFilter, statusFilter, page, error]);
 
   useEffect(() => {
-    loadUsers();
-  }, [search, roleFilter, statusFilter, page]);
+    void loadUsers();
+  }, [loadUsers]);
 
-  const handleStatusChangeSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeStatusChange = async () => {
     if (!selectedUser) return;
-
     setIsSubmitting(true);
     try {
       const res = await fetch(`/api/platform-admin/users/${selectedUser.id}/status`, {
@@ -78,231 +100,292 @@ export function StudentsSection() {
         }),
       });
 
-      const data = await res.json();
-      if (data.success) {
-        success('User Updated', data.message);
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 403 && data.code === 'REAUTH_REQUIRED') {
+        setReauthState({
+          open: true,
+          description: `update account status for ${selectedUser.email}`,
+          retry: executeStatusChange,
+        });
+        return;
+      }
+
+      if (res.ok && data.success) {
+        success('Account updated', data.message);
         setStatusModalOpen(false);
         setReason('');
-        loadUsers();
+        await loadUsers();
       } else {
-        error('Update Failed', data.error);
+        error('Update failed', data.error || 'Could not update account status.');
       }
-    } catch (err: any) {
-      error('Error', err.message);
+    } catch (err: unknown) {
+      error('Network error', err instanceof Error ? err.message : 'Request failed');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-card">
+  const columns: DataTableColumn<UserRow>[] = [
+    {
+      key: 'name',
+      header: 'Student / user',
+      sortable: true,
+      sortValue: (row) => row.name,
+      render: (u) => (
         <div>
-          <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-            <Users className="w-5 h-5 text-purple-600" />
-            Federated Student & User Directory
-          </h2>
-          <p className="text-xs text-slate-500 mt-1">
-            Global view of registered students, institutional memberships, and account governance.
+          <p className="font-semibold text-[var(--ll-ink)] flex items-center gap-1.5">
+            <span>{u.name}</span>
+            {currentUser?.id === u.id && (
+              <span className="px-1.5 py-0.5 rounded-md text-[11px] font-semibold bg-[#163D30]/10 text-[#163D30] dark:bg-[#DAF69A]/15 dark:text-[#DAF69A]">
+                You
+              </span>
+            )}
+          </p>
+          <p className="text-[12px] font-mono text-[var(--ll-ink-muted)]">{u.email}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'affiliations',
+      header: 'Institutional membership',
+      render: (u) => (
+        <div className="flex flex-wrap gap-1">
+          {u.memberships && u.memberships.length > 0 ? (
+            u.memberships.map((m) => (
+              <span
+                key={m.id}
+                className="px-2 py-0.5 rounded-md text-[12px] bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] text-[var(--ll-ink)]"
+              >
+                {m.college?.name}
+                {m.role && m.role !== 'STUDENT' ? ` (${m.role})` : ''}
+              </span>
+            ))
+          ) : (
+            <span className="text-[12.5px] text-[var(--ll-ink-subtle)]">No campus affiliation</span>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'role',
+      header: 'Role',
+      render: (u) => (
+        <span className="font-mono text-[12px] font-semibold text-[var(--ll-ink)]">
+          {u.role}
+        </span>
+      ),
+    },
+    {
+      key: 'reportedItems',
+      header: 'Reports',
+      sortable: true,
+      sortValue: (row) => row._count?.reportedItems ?? 0,
+      render: (u) => (
+        <span className="font-semibold tabular-nums text-[var(--ll-ink)]">
+          {u._count?.reportedItems ?? 0}
+        </span>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      sortable: true,
+      sortValue: (row) => row.status,
+      render: (u) => (
+        <span
+          className={`px-2 py-0.5 rounded-md text-[12px] font-semibold ${
+            u.status === 'ACTIVE'
+              ? 'bg-[var(--ll-success-bg)] text-[var(--ll-success)]'
+              : u.status === 'SUSPENDED'
+              ? 'bg-[var(--ll-danger-bg)] text-[var(--ll-danger)]'
+              : 'bg-[var(--ll-warning-bg)] text-[var(--ll-warning)]'
+          }`}
+        >
+          {u.status}
+        </span>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Action',
+      align: 'right',
+      render: (u) =>
+        currentUser?.id !== u.id ? (
+          <Button
+            type="button"
+            size="sm"
+            variant={u.status === 'ACTIVE' ? 'outline' : 'primary'}
+            onClick={() => {
+              setSelectedUser(u);
+              setNewStatus(u.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE');
+              setStatusModalOpen(true);
+            }}
+            className={
+              u.status === 'ACTIVE'
+                ? 'text-[var(--ll-danger)] border-[var(--ll-danger)]/35 hover:bg-[var(--ll-danger-bg)]'
+                : undefined
+            }
+          >
+            {u.status === 'ACTIVE' ? 'Suspend' : 'Reinstate'}
+          </Button>
+        ) : (
+          <span className="text-[12px] text-[var(--ll-ink-subtle)]">—</span>
+        ),
+    },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-[22px] font-extrabold text-[var(--ll-ink)] tracking-[-0.02em] flex items-center gap-2">
+            <Users className="w-5 h-5 text-[#163D30] dark:text-[#DAF69A]" aria-hidden="true" />
+            Users &amp; student directory
+          </h1>
+          <p className="text-[13.5px] text-[var(--ll-ink-muted)] mt-0.5">
+            Inspect verified memberships, report counts, and account governance across all institutions.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button size="sm" variant="outline" onClick={loadUsers} className="text-xs">
-            <RefreshCw className="w-3.5 h-3.5 mr-1" />
-            Refresh
-          </Button>
-        </div>
+        <Button type="button" size="sm" variant="outline" onClick={() => void loadUsers()}>
+          <RefreshCw className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
+          Refresh
+        </Button>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search students by name or email..."
+      {/* Filters (A-8 fixed: strictly valid UserStatus enum values ACTIVE | SUSPENDED | PENDING) */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+        <div className="md:col-span-6">
+          <SearchInput
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+            onChange={(val) => {
+              setSearch(val);
+              setPage(1);
+            }}
+            placeholder="Search users by name or email..."
           />
         </div>
         <select
+          aria-label="Filter users by role"
           value={roleFilter}
-          onChange={(e) => setRoleFilter(e.target.value)}
-          className="py-2 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+          onChange={(e) => {
+            setRoleFilter(e.target.value);
+            setPage(1);
+          }}
+          className="md:col-span-3 h-11 px-3 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[13.5px] text-[var(--ll-ink)]"
         >
-          <option value="">All Roles</option>
+          <option value="">All roles</option>
           <option value="STUDENT">Student</option>
-          <option value="COLLEGE_ADMIN">College Admin</option>
+          <option value="CAMPUS_SECURITY">Campus Security</option>
           <option value="COLLEGE_MODERATOR">College Moderator</option>
+          <option value="COLLEGE_ADMIN">College Admin</option>
           <option value="PLATFORM_ADMIN">Platform Admin</option>
         </select>
         <select
+          aria-label="Filter users by status"
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="py-2 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
+          className="md:col-span-3 h-11 px-3 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[13.5px] text-[var(--ll-ink)]"
         >
-          <option value="">All Statuses</option>
+          <option value="">All statuses</option>
           <option value="ACTIVE">Active</option>
+          <option value="PENDING">Pending verification</option>
           <option value="SUSPENDED">Suspended</option>
-          <option value="PENDING_VERIFICATION">Pending Verification</option>
         </select>
       </div>
 
-      {/* Table */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-card">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase text-[10px] tracking-wider">
-              <tr>
-                <th className="p-3.5">Student / User</th>
-                <th className="p-3.5">College Affiliation</th>
-                <th className="p-3.5">Role</th>
-                <th className="p-3.5">Items Reported</th>
-                <th className="p-3.5">Status</th>
-                <th className="p-3.5">Registered</th>
-                <th className="p-3.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={7} className="p-8 text-center text-slate-400">
-                    Loading student directory...
-                  </td>
-                </tr>
-              ) : users.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="p-8 text-center text-slate-400">
-                    No users found matching query.
-                  </td>
-                </tr>
-              ) : (
-                users.map((u) => {
-                  const isCurrent = currentUser?.id === u.id;
-                  return (
-                    <tr key={u.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
-                      <td className="p-3.5">
-                        <p className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                          {u.name}
-                          {isCurrent && (
-                            <span className="px-1.5 py-0.2 rounded text-[9px] bg-purple-100 text-purple-800 font-bold">
-                              You
-                            </span>
-                          )}
-                        </p>
-                        <p className="text-[10px] text-slate-400 font-mono">{u.email}</p>
-                      </td>
-                      <td className="p-3.5">
-                        {u.memberships?.length > 0 ? (
-                          u.memberships.map((m: any) => (
-                            <span
-                              key={m.id}
-                              className="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 mr-1"
-                            >
-                              {m.college?.name}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="text-slate-400 text-[10px] italic">No active college</span>
-                        )}
-                      </td>
-                      <td className="p-3.5 font-semibold text-slate-700 dark:text-slate-300">
-                        {u.role}
-                      </td>
-                      <td className="p-3.5 font-semibold text-slate-700 dark:text-slate-300">
-                        {u._count?.items || 0}
-                      </td>
-                      <td className="p-3.5">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            u.status === 'ACTIVE'
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                              : u.status === 'SUSPENDED'
-                              ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
-                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                          }`}
-                        >
-                          {u.status}
-                        </span>
-                      </td>
-                      <td className="p-3.5 text-slate-500">
-                        {new Date(u.createdAt).toLocaleDateString()}
-                      </td>
-                      <td className="p-3.5 text-right">
-                        {!isCurrent && (
-                          <button
-                            onClick={() => {
-                              setSelectedUser(u);
-                              setNewStatus(u.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE');
-                              setStatusModalOpen(true);
-                            }}
-                            className={`px-2 py-1 rounded text-[11px] font-semibold ${
-                              u.status === 'ACTIVE'
-                                ? 'bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300'
-                                : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300'
-                            }`}
-                          >
-                            {u.status === 'ACTIVE' ? 'Suspend' : 'Reinstate'}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <DataTable
+        columns={columns}
+        data={users}
+        keyExtractor={(row) => row.id}
+        caption="Federated user directory"
+        isLoading={isLoading}
+        emptyTitle="No users match your query"
+        emptyDescription="Try clearing the search query or role filter."
+      />
 
-      {/* Status Modal */}
+      <Pagination
+        currentPage={page}
+        totalPages={totalPages}
+        totalItems={totalItems}
+        itemsPerPage={15}
+        onPageChange={setPage}
+      />
+
       <Modal
         isOpen={statusModalOpen}
         onClose={() => setStatusModalOpen(false)}
-        title={`${newStatus === 'SUSPENDED' ? 'Suspend' : 'Reinstate'} User Account`}
-        description={`Modify account status for ${selectedUser?.name} (${selectedUser?.email}).`}
+        title={`${newStatus === 'SUSPENDED' ? 'Suspend' : 'Reinstate'} account`}
+        description={selectedUser ? `${selectedUser.name} (${selectedUser.email})` : undefined}
         maxWidth="md"
       >
-        <form onSubmit={handleStatusChangeSubmit} className="space-y-4 text-xs">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void executeStatusChange();
+          }}
+          className="space-y-4"
+        >
           <div>
-            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Select Account Status
+            <label
+              htmlFor="user-status-select"
+              className="block text-[13px] font-medium text-[var(--ll-ink)] mb-1.5"
+            >
+              Account status
             </label>
             <select
+              id="user-status-select"
               value={newStatus}
-              onChange={(e) => setNewStatus(e.target.value)}
-              className="w-full py-2 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              onChange={(e) => setNewStatus(e.target.value as 'ACTIVE' | 'SUSPENDED')}
+              className="w-full h-11 px-3 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[14px] text-[var(--ll-ink)]"
             >
-              <option value="ACTIVE">ACTIVE (Authorized Access)</option>
-              <option value="SUSPENDED">SUSPENDED (Revoke Active Sessions & Access)</option>
+              <option value="ACTIVE">ACTIVE (Restore platform access)</option>
+              <option value="SUSPENDED">SUSPENDED (Revoke sessions immediately)</option>
             </select>
           </div>
 
           <div>
-            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Reason / Administrative Notes
+            <label
+              htmlFor="user-status-reason"
+              className="block text-[13px] font-medium text-[var(--ll-ink)] mb-1.5"
+            >
+              Administrative note
             </label>
             <textarea
+              id="user-status-reason"
               rows={3}
-              placeholder="e.g. Terms violation, account compromise, or identity verification resolved."
+              placeholder="Document reason for audit ledger..."
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              className="w-full p-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              className="w-full p-3 text-[13.5px] rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[var(--ll-ink)]"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--ll-border)]">
             <Button size="sm" variant="outline" type="button" onClick={() => setStatusModalOpen(false)}>
               Cancel
             </Button>
-            <Button size="sm" variant="primary" type="submit" disabled={isSubmitting}>
-              {isSubmitting ? 'Updating...' : 'Confirm Status Change'}
+            <Button
+              size="sm"
+              variant={newStatus === 'SUSPENDED' ? 'destructive' : 'primary'}
+              type="submit"
+              isLoading={isSubmitting}
+            >
+              Confirm status change
             </Button>
           </div>
         </form>
       </Modal>
+
+      <AdminReauthModal
+        isOpen={reauthState.open}
+        onClose={() => setReauthState((prev) => ({ ...prev, open: false }))}
+        onVerified={reauthState.retry}
+        mfaEnabled={mfaEnabled}
+        actionDescription={reauthState.description}
+      />
     </div>
   );
 }
-

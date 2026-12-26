@@ -27,19 +27,6 @@ export function isAdminMfaRequired(): boolean {
   return process.env.NODE_ENV === 'production';
 }
 
-function assertAdminMfaIfRequired(user: AuthenticatedUser): void {
-  if (
-    isAdminMfaRequired() &&
-    (user.role === UserRole.PLATFORM_ADMIN || user.role === UserRole.COLLEGE_ADMIN) &&
-    !user.mfaEnabled
-  ) {
-    throw new AuthError(
-      'Multi-factor authentication (MFA) must be enabled on administrator accounts before accessing administrative controls. Complete MFA setup in Account Settings (/profile).',
-      403
-    );
-  }
-}
-
 /**
  * True if a membership is VERIFIED and its parent institution is ACTIVE and not archived.
  */
@@ -50,6 +37,82 @@ export function isActiveVerifiedMembership(
   if (membership.college.status !== CollegeStatus.ACTIVE) return false;
   if (membership.college.isArchived) return false;
   return true;
+}
+
+/**
+ * Resolves the authoritative per-institution role for a single verified membership (C-2).
+ *
+ * - Whenever `membership.role` is explicitly stored (all app routes, seeds, and migrations),
+ *   it is strictly authoritative and NEVER escalated by global `user.role`.
+ * - For legacy single-membership fixtures where `membership.role` is null/omitted, falls back
+ *   to `user.role` ONLY if the user holds exactly one membership and no explicit staff role
+ *   on any membership. Multi-membership users with null `membership.role` fail closed to STUDENT.
+ */
+export function getEffectiveMembershipRole(
+  user: AuthenticatedUser,
+  membership: AuthenticatedUser['memberships'][number]
+): UserRole | null {
+  if (!isActiveVerifiedMembership(membership)) return null;
+
+  if (membership.role != null) {
+    return membership.role === UserRole.PLATFORM_ADMIN
+      ? UserRole.COLLEGE_ADMIN
+      : membership.role;
+  }
+
+  const hasMultipleMemberships = user.memberships.length > 1;
+  const hasExplicitStaffRoleElsewhere = user.memberships.some(
+    (m) => m.role != null && m.role !== UserRole.STUDENT
+  );
+  if (hasMultipleMemberships || hasExplicitStaffRoleElsewhere) {
+    return UserRole.STUDENT;
+  }
+
+  return user.role === UserRole.PLATFORM_ADMIN ? UserRole.COLLEGE_ADMIN : user.role;
+}
+
+/**
+ * Returns the highest effective institutional role for `user` inside `collegeId`.
+ */
+export function getHighestInstitutionalRoleFor(
+  user: AuthenticatedUser,
+  collegeId: string
+): UserRole | null {
+  if (user.status !== UserStatus.ACTIVE) return null;
+  if (user.role === UserRole.PLATFORM_ADMIN) return UserRole.PLATFORM_ADMIN;
+
+  const membership = user.memberships.find((m) => m.collegeId === collegeId);
+  if (!membership) return null;
+  return getEffectiveMembershipRole(user, membership);
+}
+
+/**
+ * Checks whether a user holds PLATFORM_ADMIN or an active verified COLLEGE_ADMIN role
+ * (for `collegeId` if provided, or across any institution otherwise).
+ */
+export function userHasExecutiveAdminRole(
+  user: AuthenticatedUser,
+  collegeId?: string
+): boolean {
+  if (user.role === UserRole.PLATFORM_ADMIN) return true;
+  if (collegeId) {
+    return getHighestInstitutionalRoleFor(user, collegeId) === UserRole.COLLEGE_ADMIN;
+  }
+  if (user.role === UserRole.COLLEGE_ADMIN && user.memberships.length === 0) {
+    return true;
+  }
+  return user.memberships.some(
+    (m) => getEffectiveMembershipRole(user, m) === UserRole.COLLEGE_ADMIN
+  );
+}
+
+function assertAdminMfaIfRequired(user: AuthenticatedUser, collegeId?: string): void {
+  if (isAdminMfaRequired() && userHasExecutiveAdminRole(user, collegeId) && !user.mfaEnabled) {
+    throw new AuthError(
+      'Multi-factor authentication (MFA) must be enabled on administrator accounts before accessing administrative controls. Complete MFA setup in Account Settings (/profile).',
+      403
+    );
+  }
 }
 
 /**
@@ -104,6 +167,7 @@ export function requireCollegeMembership(
     return {
       id: 'platform-admin-membership',
       collegeId,
+      role: UserRole.COLLEGE_ADMIN,
       status: MembershipStatus.VERIFIED,
       verifiedAt: new Date(),
       studentIdentifier: null,
@@ -131,22 +195,33 @@ export function requireCollegeMembership(
   return membership;
 }
 
-/**
- * Returns true if the user is verified Campus Security / Lost-and-Found staff (or Admin/Moderator) for `collegeId`.
- */
+// ------------------------------------------------------------------------------
+// TIER 1: CAMPUS CUSTODY / SECURITY STAFF (CAMPUS_SECURITY | MODERATOR | ADMIN)
+// ------------------------------------------------------------------------------
+
 export function isCampusCustodyStaffFor(user: AuthenticatedUser, collegeId: string): boolean {
   if (user.status !== UserStatus.ACTIVE) return false;
   if (user.role === UserRole.PLATFORM_ADMIN) return true;
-  if (
-    user.role !== UserRole.CAMPUS_SECURITY &&
-    user.role !== UserRole.COLLEGE_MODERATOR &&
-    user.role !== UserRole.COLLEGE_ADMIN
-  ) {
-    return false;
-  }
-  return user.memberships.some(
-    (m) => m.collegeId === collegeId && isActiveVerifiedMembership(m)
+  const eff = getHighestInstitutionalRoleFor(user, collegeId);
+  return (
+    eff === UserRole.CAMPUS_SECURITY ||
+    eff === UserRole.COLLEGE_MODERATOR ||
+    eff === UserRole.COLLEGE_ADMIN
   );
+}
+
+export function getCustodyCollegeIds(user: AuthenticatedUser): string[] {
+  if (user.status !== UserStatus.ACTIVE) return [];
+  return user.memberships
+    .filter((m) => {
+      const eff = getEffectiveMembershipRole(user, m);
+      return (
+        eff === UserRole.CAMPUS_SECURITY ||
+        eff === UserRole.COLLEGE_MODERATOR ||
+        eff === UserRole.COLLEGE_ADMIN
+      );
+    })
+    .map((m) => m.collegeId);
 }
 
 /**
@@ -160,46 +235,74 @@ export function requireCampusCustodyStaff(
   if (user.status !== UserStatus.ACTIVE) {
     throw new AuthError('Account is suspended or inactive. Access denied.', 403);
   }
+  assertAdminMfaIfRequired(user, collegeId);
   if (user.role === UserRole.PLATFORM_ADMIN) return true;
 
-  if (
-    user.role === UserRole.CAMPUS_SECURITY ||
-    user.role === UserRole.COLLEGE_MODERATOR ||
-    user.role === UserRole.COLLEGE_ADMIN
-  ) {
-    if (collegeId) {
-      if (isCampusCustodyStaffFor(user, collegeId)) return true;
-      throw new AuthError('Campus security or administrative privileges for this institution are required.', 403);
-    }
-    if (getVerifiedCollegeIds(user).length > 0) return true;
+  if (collegeId) {
+    if (isCampusCustodyStaffFor(user, collegeId)) return true;
+    throw new AuthError(
+      'Campus security or administrative privileges required for this institution.',
+      403
+    );
   }
+
+  if (getCustodyCollegeIds(user).length > 0) return true;
 
   throw new AuthError('Campus security or administrative privileges required.', 403);
 }
 
+export function resolveAuthorizedCustodyCollegeId(
+  user: AuthenticatedUser,
+  requestedCollegeId?: string | null
+): string | null {
+  requireCampusCustodyStaff(user, requestedCollegeId && requestedCollegeId !== 'all' ? requestedCollegeId : undefined);
+
+  if (user.role === UserRole.PLATFORM_ADMIN) {
+    if (!requestedCollegeId || requestedCollegeId === 'all') return null;
+    return requestedCollegeId;
+  }
+
+  const custodyCollegeIds = getCustodyCollegeIds(user);
+  if (custodyCollegeIds.length === 0) {
+    throw new AuthError('No active verified campus desk or administrative membership found.', 403);
+  }
+
+  if (requestedCollegeId && requestedCollegeId !== 'all') {
+    if (!custodyCollegeIds.includes(requestedCollegeId)) {
+      throw new AuthError('Cross-institution administrative access is prohibited.', 403);
+    }
+    return requestedCollegeId;
+  }
+
+  return custodyCollegeIds[0];
+}
+
+// ------------------------------------------------------------------------------
+// TIER 2: MODERATION & ADJUDICATION (COLLEGE_MODERATOR | COLLEGE_ADMIN | PLATFORM_ADMIN)
+// ------------------------------------------------------------------------------
+
 /**
- * Returns true if the user is a Platform Admin OR a verified College Admin / Moderator for `collegeId`.
+ * Returns true if the user is a Platform Admin OR holds a verified College Admin / Moderator
+ * membership role specifically for `collegeId` (C-2).
  */
 export function isCollegeAdminFor(user: AuthenticatedUser, collegeId: string): boolean {
   if (user.status !== UserStatus.ACTIVE) return false;
   if (user.role === UserRole.PLATFORM_ADMIN) return true;
-  if (user.role !== UserRole.COLLEGE_ADMIN && user.role !== UserRole.COLLEGE_MODERATOR) {
-    return false;
-  }
-  return user.memberships.some(
-    (m) => m.collegeId === collegeId && isActiveVerifiedMembership(m)
-  );
+  const eff = getHighestInstitutionalRoleFor(user, collegeId);
+  return eff === UserRole.COLLEGE_ADMIN || eff === UserRole.COLLEGE_MODERATOR;
 }
 
 /**
- * Returns the verified active college IDs that a College Admin / Moderator may administer.
+ * Returns the verified active college IDs where `user` holds COLLEGE_ADMIN or COLLEGE_MODERATOR.
  */
 export function getAdminCollegeIds(user: AuthenticatedUser): string[] {
   if (user.status !== UserStatus.ACTIVE) return [];
-  if (user.role !== UserRole.COLLEGE_ADMIN && user.role !== UserRole.COLLEGE_MODERATOR) {
-    return [];
-  }
-  return getVerifiedCollegeIds(user);
+  return user.memberships
+    .filter((m) => {
+      const eff = getEffectiveMembershipRole(user, m);
+      return eff === UserRole.COLLEGE_ADMIN || eff === UserRole.COLLEGE_MODERATOR;
+    })
+    .map((m) => m.collegeId);
 }
 
 /**
@@ -212,18 +315,15 @@ export function requireCollegeAdmin(
   if (user.status !== UserStatus.ACTIVE) {
     throw new AuthError('Account is suspended or inactive. Access denied.', 403);
   }
-  assertAdminMfaIfRequired(user);
+  assertAdminMfaIfRequired(user, collegeId);
   if (user.role === UserRole.PLATFORM_ADMIN) return true;
 
-  if (user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR) {
-    if (collegeId) {
-      if (isCollegeAdminFor(user, collegeId)) return true;
-      throw new AuthError('College administrative privileges for this institution are required.', 403);
-    }
-
-    const adminIds = getAdminCollegeIds(user);
-    if (adminIds.length > 0) return true;
+  if (collegeId) {
+    if (isCollegeAdminFor(user, collegeId)) return true;
+    throw new AuthError('College administrative privileges required for this institution.', 403);
   }
+
+  if (getAdminCollegeIds(user).length > 0) return true;
 
   throw new AuthError('College administrative privileges required.', 403);
 }
@@ -235,7 +335,10 @@ export function resolveAuthorizedAdminCollegeId(
   user: AuthenticatedUser,
   requestedCollegeId?: string | null
 ): string | null {
-  requireCollegeAdmin(user);
+  requireCollegeAdmin(
+    user,
+    requestedCollegeId && requestedCollegeId !== 'all' ? requestedCollegeId : undefined
+  );
 
   if (user.role === UserRole.PLATFORM_ADMIN) {
     if (!requestedCollegeId || requestedCollegeId === 'all') return null;
@@ -255,6 +358,82 @@ export function resolveAuthorizedAdminCollegeId(
   }
 
   return adminCollegeIds[0];
+}
+
+// ------------------------------------------------------------------------------
+// TIER 3: STRICT EXECUTIVE UNIVERSITY ADMIN (COLLEGE_ADMIN | PLATFORM_ADMIN ONLY — M-1)
+// ------------------------------------------------------------------------------
+
+/**
+ * Strictly authorizes COLLEGE_ADMIN (or PLATFORM_ADMIN) for `collegeId`.
+ * Explicitly excludes COLLEGE_MODERATOR and CAMPUS_SECURITY (M-1).
+ */
+export function isStrictCollegeAdminFor(user: AuthenticatedUser, collegeId: string): boolean {
+  if (user.status !== UserStatus.ACTIVE) return false;
+  if (user.role === UserRole.PLATFORM_ADMIN) return true;
+  return getHighestInstitutionalRoleFor(user, collegeId) === UserRole.COLLEGE_ADMIN;
+}
+
+export function getStrictAdminCollegeIds(user: AuthenticatedUser): string[] {
+  if (user.status !== UserStatus.ACTIVE) return [];
+  return user.memberships
+    .filter((m) => getEffectiveMembershipRole(user, m) === UserRole.COLLEGE_ADMIN)
+    .map((m) => m.collegeId);
+}
+
+export function requireStrictCollegeAdmin(
+  user: AuthenticatedUser,
+  collegeId?: string
+): boolean {
+  if (user.status !== UserStatus.ACTIVE) {
+    throw new AuthError('Account is suspended or inactive. Access denied.', 403);
+  }
+  assertAdminMfaIfRequired(user, collegeId);
+  if (user.role === UserRole.PLATFORM_ADMIN) return true;
+
+  if (collegeId) {
+    if (isStrictCollegeAdminFor(user, collegeId)) return true;
+    throw new AuthError(
+      'University Administrator (COLLEGE_ADMIN) privileges for this institution are required for this action.',
+      403
+    );
+  }
+
+  if (getStrictAdminCollegeIds(user).length > 0) return true;
+
+  throw new AuthError(
+    'University Administrator (COLLEGE_ADMIN) privileges are required for this action.',
+    403
+  );
+}
+
+export function resolveAuthorizedStrictCollegeId(
+  user: AuthenticatedUser,
+  requestedCollegeId?: string | null
+): string | null {
+  requireStrictCollegeAdmin(
+    user,
+    requestedCollegeId && requestedCollegeId !== 'all' ? requestedCollegeId : undefined
+  );
+
+  if (user.role === UserRole.PLATFORM_ADMIN) {
+    if (!requestedCollegeId || requestedCollegeId === 'all') return null;
+    return requestedCollegeId;
+  }
+
+  const strictIds = getStrictAdminCollegeIds(user);
+  if (strictIds.length === 0) {
+    throw new AuthError('No active verified University Administrator membership found.', 403);
+  }
+
+  if (requestedCollegeId && requestedCollegeId !== 'all') {
+    if (!strictIds.includes(requestedCollegeId)) {
+      throw new AuthError('Cross-institution administrative access is prohibited.', 403);
+    }
+    return requestedCollegeId;
+  }
+
+  return strictIds[0];
 }
 
 /**
@@ -299,25 +478,31 @@ export function errorResponse(error: unknown) {
       { error: error.message, retryAfterSeconds: error.retryAfterSeconds },
       {
         status: 429,
-        headers: { 'Retry-After': String(error.retryAfterSeconds) },
+        headers: {
+          'Retry-After': String(error.retryAfterSeconds),
+        },
       }
     );
   }
 
   if (error instanceof ZodError) {
     return NextResponse.json(
-      { error: error.issues[0]?.message || 'Validation failed' },
+      {
+        error: error.issues[0]?.message || 'Invalid request input.',
+        details: error.flatten(),
+      },
       { status: 400 }
     );
   }
 
-  logger.error('Unhandled server error', error);
-  const message =
-    process.env.NODE_ENV === 'production'
-      ? 'An internal server error occurred. Please try again.'
-      : error instanceof Error
-      ? error.message
-      : 'Internal server error';
+  logger.error('[API Error]', {
+    message: error instanceof Error ? error.message : String(error),
+  });
 
-  return NextResponse.json({ error: message }, { status: 500 });
+  return NextResponse.json(
+    {
+      error: 'An unexpected server error occurred. Please try again later.',
+    },
+    { status: 500 }
+  );
 }

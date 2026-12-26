@@ -7,6 +7,7 @@ import {
   errorResponse,
 } from '@/lib/auth/tenant';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { assertNotInMaintenanceMode } from '@/lib/config/platformSettings';
 import { claimService } from '@/server/services/claim.service';
 import { ClaimStatus, UserRole } from '@prisma/client';
 
@@ -33,18 +34,14 @@ export async function GET(req: Request) {
     const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 50;
 
     const isPlatformAdmin = user.role === UserRole.PLATFORM_ADMIN;
-    const isCollegeAdmin =
-      user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR;
+    const adminCollegeIds = getAdminCollegeIds(user);
+    const isCollegeAdmin = adminCollegeIds.length > 0;
 
     const whereClause: Record<string, unknown> = {};
 
     if (isPlatformAdmin) {
       if (collegeId && collegeId !== 'all') whereClause.item = { collegeId };
     } else if (isCollegeAdmin) {
-      const adminCollegeIds = getAdminCollegeIds(user);
-      if (adminCollegeIds.length === 0) {
-        return NextResponse.json({ claims: [] });
-      }
       if (collegeId && collegeId !== 'all') {
         if (!adminCollegeIds.includes(collegeId)) {
           return NextResponse.json(
@@ -54,7 +51,11 @@ export async function GET(req: Request) {
         }
         whereClause.item = { collegeId };
       } else {
-        whereClause.item = { collegeId: { in: adminCollegeIds } };
+        whereClause.OR = [
+          { item: { collegeId: { in: adminCollegeIds } } },
+          { claimantId: user.id },
+          { item: { reporterId: user.id } },
+        ];
       }
     } else {
       whereClause.OR = [
@@ -98,6 +99,7 @@ export async function GET(req: Request) {
       collegeId: c.item.collegeId,
       collegeName: c.item.college.name,
       campusName: c.item.campus?.name || null,
+      locationBuilding: c.item.locationBuilding || null,
       claimantId: c.claimantId,
       claimantName: c.claimant.name,
       claimantEmail: isAdminViewer || c.claimantId === user.id ? c.claimant.email : null,
@@ -120,6 +122,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const user = await requireAuth(req);
+    await assertNotInMaintenanceMode(user);
     const ip = getClientIp(req);
 
     const rate = await checkDistributedRateLimit(`create-claim:${user.id}:${ip}`, 10, 10 * 60 * 1000);

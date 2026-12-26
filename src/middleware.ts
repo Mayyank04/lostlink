@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { jwtVerify } from 'jose';
 import { validateCsrfOrigin } from '@/lib/auth/csrf';
+import { appendFlowParams, resolveStudentDestination } from '@/lib/navigation/safeRedirect';
 
 const SESSION_COOKIE_NAME = 'lostlink_session';
 
@@ -57,10 +58,18 @@ function getAuthenticatedRedirectUrl(
   ) {
     return new URL('/college-admin', req.url);
   }
+
+  const intent = req.nextUrl.searchParams.get('intent');
+  const next = req.nextUrl.searchParams.get('next');
+  const from = req.nextUrl.searchParams.get('from');
+
   if (user.isOnboarded === false) {
-    return new URL('/onboarding/student', req.url);
+    const onboardingTarget = appendFlowParams('/onboarding/student', { intent, next, from });
+    return new URL(onboardingTarget, req.url);
   }
-  return new URL('/dashboard', req.url);
+
+  const resolved = resolveStudentDestination({ intent, next, from, fallback: '/dashboard' });
+  return new URL(resolved.href, req.url);
 }
 
 export async function middleware(req: NextRequest) {

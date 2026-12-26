@@ -19,6 +19,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
 
   const publicPaths = [
     { path: '/', priority: 1.0, changeFrequency: 'weekly' as const },
+    { path: '/how-it-works', priority: 0.9, changeFrequency: 'monthly' as const },
     ...(multiUniversity
       ? [{ path: '/colleges', priority: 0.9, changeFrequency: 'weekly' as const }]
       : []),

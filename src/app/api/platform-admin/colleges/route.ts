@@ -6,6 +6,8 @@ import { PUBLIC_EMAIL_PROVIDERS } from '@/lib/college/resolve-college';
 import { getAppBaseUrl } from '@/lib/config/env';
 import { sendAdminInvitationEmail } from '@/lib/email/provider';
 import { hashInvitationToken } from '@/lib/auth/invitation';
+import { syncUserHighestStaffRole } from '@/lib/auth/session';
+import { safeOptionalHttpUrlSchema, safeOptionalLogoUrlSchema } from '@/lib/validation/url';
 import { logger } from '@/lib/logger';
 import { CollegeStatus, UserRole, MembershipStatus, DomainStatus } from '@prisma/client';
 import { z } from 'zod';
@@ -28,7 +30,7 @@ const createCollegeSchema = z.object({
       'Slug must only contain lowercase alphanumeric characters and single hyphens'
     ),
   institutionType: z.string().default('University'),
-  website: z.string().url('Valid website URL required').optional().or(z.literal('')),
+  website: safeOptionalHttpUrlSchema,
   emailDomains: z
     .array(
       z
@@ -50,7 +52,7 @@ const createCollegeSchema = z.object({
   state: z.string().trim().min(2, 'State/Province is required'),
   country: z.string().default('United States'),
   address: z.string().optional().nullable(),
-  logoUrl: z.string().optional().nullable(),
+  logoUrl: safeOptionalLogoUrlSchema,
   primaryColor: z
     .string()
     .regex(/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/, 'Must be a valid hex color')
@@ -94,12 +96,15 @@ export async function GET(req: NextRequest) {
     const city = searchParams.get('city');
     const institutionType = searchParams.get('institutionType');
     const domainVerificationStatus = searchParams.get('domainVerificationStatus');
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
-    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '20', 10)));
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '20', 10) || 20));
     const skip = (page - 1) * limit;
 
     const where: Record<string, unknown> = { isArchived: false };
     if (status && status !== 'ALL') {
+      if (!Object.values(CollegeStatus).includes(status as CollegeStatus)) {
+        return NextResponse.json({ error: `Invalid college status filter: ${status}` }, { status: 400 });
+      }
       where.status = status as CollegeStatus;
     }
     if (domainVerificationStatus && domainVerificationStatus !== 'ALL') {
@@ -148,8 +153,13 @@ export async function GET(req: NextRequest) {
             select: { id: true, name: true, code: true },
           },
           memberships: {
-            where: { user: { role: { in: [UserRole.COLLEGE_ADMIN, UserRole.COLLEGE_MODERATOR] } } },
-            take: 5,
+            where: {
+              OR: [
+                { role: { in: [UserRole.COLLEGE_ADMIN, UserRole.COLLEGE_MODERATOR, UserRole.CAMPUS_SECURITY] } },
+                { user: { role: { in: [UserRole.COLLEGE_ADMIN, UserRole.COLLEGE_MODERATOR] } } },
+              ],
+            },
+            take: 8,
             include: {
               user: {
                 select: { id: true, name: true, email: true, role: true, status: true },
@@ -298,25 +308,27 @@ export async function POST(req: NextRequest) {
         let targetUser = await tx.user.findUnique({ where: { email: adminEmail } });
 
         if (targetUser) {
-          if (targetUser.role === UserRole.STUDENT) {
-            targetUser = await tx.user.update({
-              where: { id: targetUser.id },
-              data: { role: UserRole.COLLEGE_ADMIN },
-            });
-          }
-
           await tx.collegeMembership.upsert({
             where: { userId_collegeId: { userId: targetUser.id, collegeId: college.id } },
-            update: { status: MembershipStatus.VERIFIED, verifiedBy: user.email, verifiedAt: new Date() },
+            update: {
+              role: UserRole.COLLEGE_ADMIN,
+              status: MembershipStatus.VERIFIED,
+              verifiedBy: user.email,
+              verifiedAt: new Date(),
+            },
             create: {
               userId: targetUser.id,
               collegeId: college.id,
+              role: UserRole.COLLEGE_ADMIN,
               status: MembershipStatus.VERIFIED,
               verifiedBy: user.email,
               verifiedAt: new Date(),
               verificationMethod: 'SUPER_ADMIN_ASSIGNMENT',
             },
           });
+
+          await syncUserHighestStaffRole(tx, targetUser.id);
+          await tx.session.deleteMany({ where: { userId: targetUser.id } });
 
           assignedAdmin = { id: targetUser.id, email: targetUser.email, name: targetUser.name };
         } else {

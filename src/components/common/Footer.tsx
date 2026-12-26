@@ -11,9 +11,20 @@ function isSplitAuthRoute(pathname: string): boolean {
     pathname === '/login' ||
     pathname === '/register' ||
     pathname.startsWith('/auth/') ||
+    pathname.startsWith('/onboarding') ||
     pathname === '/college-admin/login' ||
     pathname === '/platform-admin/login'
   );
+}
+
+function isDedicatedAdminConsoleRoute(pathname: string): boolean {
+  const isCollegeConsole =
+    pathname === '/college-admin' ||
+    (pathname.startsWith('/college-admin/') && pathname !== '/college-admin/login');
+  const isPlatformConsole =
+    pathname === '/platform-admin' ||
+    (pathname.startsWith('/platform-admin/') && pathname !== '/platform-admin/login');
+  return isCollegeConsole || isPlatformConsole;
 }
 
 export const Footer: React.FC = () => {
@@ -22,7 +33,7 @@ export const Footer: React.FC = () => {
   const multiUniversityEnabled = process.env.NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY === 'true';
   const isSignedIn = Boolean(user && (serverAuthenticated || isDemoMode));
 
-  if (isSplitAuthRoute(pathname)) {
+  if (isSplitAuthRoute(pathname) || isDedicatedAdminConsoleRoute(pathname)) {
     return null;
   }
 
@@ -58,7 +69,7 @@ export const Footer: React.FC = () => {
             <ul className="space-y-2.5">
               <li>
                 <Link
-                  href="/#how-it-works"
+                  href="/how-it-works"
                   className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
                 >
                   How it works

@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
+import { requireRecentAdminReauth } from '@/lib/auth/reauth';
+import {
+  PLATFORM_SETTING_DEFAULTS,
+  invalidatePlatformSettingsCache,
+  normalizeMatchThresholdValue,
+} from '@/lib/config/platformSettings';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
@@ -10,16 +16,7 @@ const updateSettingsSchema = z.object({
   settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
 });
 
-const DEFAULT_SETTINGS: Record<string, { value: string; description: string; isPublic: boolean }> = {
-  maintenanceMode: { value: 'false', description: 'Enable system maintenance mode (blocks non-admin access)', isPublic: true },
-  openRegistration: { value: 'true', description: 'Allow new students to register across colleges', isPublic: true },
-  defaultMatchThreshold: { value: '0.65', description: 'Minimum confidence score for automatic match recommendations', isPublic: false },
-  maxClaimsPerStudent: { value: '5', description: 'Maximum active pending claims a student can have at one time', isPublic: false },
-  notificationRetentionDays: { value: '90', description: 'Days to retain delivered in-app notifications before pruning', isPublic: false },
-  requireEmailDomainMatch: { value: 'true', description: 'Enforce student email domain matching college allowed domains', isPublic: true },
-  supportEmail: { value: 'support@lostlink.org', description: 'Official support and contact email for LostLink', isPublic: true },
-  platformAnnouncement: { value: '', description: 'System-wide banner message broadcast to all users', isPublic: true },
-};
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function GET(req: NextRequest) {
   try {
@@ -29,20 +26,23 @@ export async function GET(req: NextRequest) {
     const dbSettings = await prisma.platformSetting.findMany();
     const settingsMap: Record<string, string> = {};
 
-    // Initialize with defaults
-    for (const [key, def] of Object.entries(DEFAULT_SETTINGS)) {
+    for (const [key, def] of Object.entries(PLATFORM_SETTING_DEFAULTS)) {
       settingsMap[key] = def.value;
     }
 
-    // Overlay database values
     for (const s of dbSettings) {
       settingsMap[s.key] = s.value;
     }
 
+    // Normalize legacy 0.65 float scale (A-9) into 25-95 integer percentage scale
+    settingsMap.defaultMatchThreshold = String(
+      normalizeMatchThresholdValue(settingsMap.defaultMatchThreshold, 55)
+    );
+
     return NextResponse.json({
       success: true,
       settings: settingsMap,
-      metadata: DEFAULT_SETTINGS,
+      metadata: PLATFORM_SETTING_DEFAULTS,
     });
   } catch (error) {
     return errorResponse(error);
@@ -54,18 +54,90 @@ export async function PATCH(req: NextRequest) {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
 
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const parsed = updateSettingsSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: 'Invalid settings payload', details: parsed.error.flatten() }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Invalid settings payload', details: parsed.error.flatten() },
+        { status: 400 }
+      );
     }
 
     const { settings } = parsed.data;
+    const normalizedEntries: Array<[string, string]> = [];
+
+    for (const [key, rawVal] of Object.entries(settings)) {
+      const strVal = String(rawVal).trim();
+
+      if (
+        key === 'maintenanceMode' ||
+        key === 'openRegistration' ||
+        key === 'requireEmailDomainMatch'
+      ) {
+        if (strVal !== 'true' && strVal !== 'false') {
+          return NextResponse.json(
+            { error: `Setting "${key}" must be "true" or "false".` },
+            { status: 400 }
+          );
+        }
+        if (key === 'maintenanceMode' && strVal === 'true') {
+          requireRecentAdminReauth(req, user);
+        }
+        normalizedEntries.push([key, strVal]);
+      } else if (key === 'defaultMatchThreshold') {
+        const num = Number(strVal);
+        if (!Number.isFinite(num) || num < 25 || num > 95) {
+          return NextResponse.json(
+            { error: 'Default match threshold must be an integer percentage between 25 and 95.' },
+            { status: 400 }
+          );
+        }
+        normalizedEntries.push([key, String(Math.round(num))]);
+      } else if (key === 'maxClaimsPerStudent') {
+        const num = Number(strVal);
+        if (!Number.isFinite(num) || num < 1 || num > 25) {
+          return NextResponse.json(
+            { error: 'Max active claims per student must be between 1 and 25.' },
+            { status: 400 }
+          );
+        }
+        normalizedEntries.push([key, String(Math.round(num))]);
+      } else if (key === 'notificationRetentionDays') {
+        const num = Number(strVal);
+        if (!Number.isFinite(num) || num < 7 || num > 365) {
+          return NextResponse.json(
+            { error: 'Notification retention days must be between 7 and 365.' },
+            { status: 400 }
+          );
+        }
+        normalizedEntries.push([key, String(Math.round(num))]);
+      } else if (key === 'supportEmail') {
+        if (strVal && !EMAIL_REGEX.test(strVal)) {
+          return NextResponse.json(
+            { error: 'Support email must be a valid email address.' },
+            { status: 400 }
+          );
+        }
+        normalizedEntries.push([key, strVal]);
+      } else if (key === 'platformAnnouncement') {
+        if (strVal.length > 500) {
+          return NextResponse.json(
+            { error: 'Platform announcement cannot exceed 500 characters.' },
+            { status: 400 }
+          );
+        }
+        normalizedEntries.push([key, strVal]);
+      } else {
+        normalizedEntries.push([key, strVal.slice(0, 500)]);
+      }
+    }
+
     const updatedKeys: string[] = [];
 
     await prisma.$transaction(async (tx) => {
-      for (const [key, val] of Object.entries(settings)) {
-        const stringVal = String(val);
+      for (const [key, stringVal] of normalizedEntries) {
+        const meta =
+          PLATFORM_SETTING_DEFAULTS[key as keyof typeof PLATFORM_SETTING_DEFAULTS];
         await tx.platformSetting.upsert({
           where: { key },
           update: {
@@ -75,8 +147,8 @@ export async function PATCH(req: NextRequest) {
           create: {
             key,
             value: stringVal,
-            description: DEFAULT_SETTINGS[key]?.description || 'Custom configuration key',
-            isPublic: DEFAULT_SETTINGS[key]?.isPublic ?? false,
+            description: meta?.description || 'Custom configuration key',
+            isPublic: meta?.isPublic ?? false,
             updatedBy: user.id,
           },
         });
@@ -92,6 +164,8 @@ export async function PATCH(req: NextRequest) {
         },
       });
     });
+
+    invalidatePlatformSettingsCache();
 
     return NextResponse.json({
       success: true,

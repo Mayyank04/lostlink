@@ -1,13 +1,51 @@
 import React from 'react';
 import { cn } from '@/lib/utils';
-import { Target, ShieldCheck, AlertCircle } from 'lucide-react';
+import { MatchConfidenceTier, normalizeMatchConfidenceTier } from '@/types/match';
+import { Target, CheckCircle2, AlertCircle } from 'lucide-react';
 
 interface MatchScoreProps {
   score: number;
-  confidenceTier: 'high' | 'medium' | 'low';
-  size?: 'sm' | 'md' | 'lg';
+  confidenceTier?: MatchConfidenceTier | 'high' | 'medium' | string | null;
+  size?: 'sm' | 'md';
   showExplanationHint?: boolean;
 }
+
+const TIER_STYLES: Record<
+  MatchConfidenceTier,
+  {
+    text: string;
+    bg: string;
+    border: string;
+    bar: string;
+    label: string;
+    icon: typeof Target;
+  }
+> = {
+  strong: {
+    text: 'text-[var(--ll-success)]',
+    bg: 'bg-[var(--ll-success-bg)]',
+    border: 'border-[var(--ll-success-border)]',
+    bar: 'bg-[var(--ll-success)]',
+    label: 'Strong match',
+    icon: Target,
+  },
+  possible: {
+    text: 'text-[#163D30] dark:text-[#DAF69A]',
+    bg: 'bg-[var(--ll-info-bg)]',
+    border: 'border-[var(--ll-info-border)]',
+    bar: 'bg-[#163D30] dark:bg-[#DAF69A]',
+    label: 'Possible match',
+    icon: CheckCircle2,
+  },
+  low: {
+    text: 'text-[var(--ll-ink-muted)]',
+    bg: 'bg-[var(--ll-surface-subtle)]',
+    border: 'border-[var(--ll-border)]',
+    bar: 'bg-[var(--ll-ink-subtle)]',
+    label: 'Low overlap',
+    icon: AlertCircle,
+  },
+};
 
 export const MatchScore: React.FC<MatchScoreProps> = ({
   score,
@@ -15,90 +53,61 @@ export const MatchScore: React.FC<MatchScoreProps> = ({
   size = 'md',
   showExplanationHint = false,
 }) => {
-  const tierConfig = {
-    high: {
-      color: 'text-emerald-600 dark:text-emerald-400',
-      bg: 'bg-emerald-50 dark:bg-emerald-950/40',
-      border: 'border-emerald-200 dark:border-emerald-800',
-      ringColor: 'stroke-emerald-600',
-      label: 'High Match Probability',
-      icon: Target,
-    },
-    medium: {
-      color: 'text-amber-600 dark:text-amber-400',
-      bg: 'bg-amber-50 dark:bg-amber-950/40',
-      border: 'border-amber-200 dark:border-amber-800',
-      ringColor: 'stroke-amber-600',
-      label: 'Moderate Alignment',
-      icon: ShieldCheck,
-    },
-    low: {
-      color: 'text-slate-600 dark:text-slate-400',
-      bg: 'bg-slate-100 dark:bg-slate-800',
-      border: 'border-slate-200 dark:border-slate-700',
-      ringColor: 'stroke-slate-400',
-      label: 'Low Match Alignment',
-      icon: AlertCircle,
-    },
-  }[confidenceTier];
-
-  const Icon = tierConfig.icon;
+  const safeScore = Number.isFinite(score) ? Math.min(100, Math.max(0, Math.round(score))) : 0;
+  const normalizedTier = normalizeMatchConfidenceTier(confidenceTier, safeScore);
+  const config = TIER_STYLES[normalizedTier];
+  const Icon = config.icon;
 
   if (size === 'sm') {
     return (
-      <div
+      <span
         className={cn(
-          'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-bold border',
-          tierConfig.bg,
-          tierConfig.color,
-          tierConfig.border
+          'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-semibold border tabular-nums',
+          config.bg,
+          config.text,
+          config.border
         )}
       >
-        <Icon className="w-3.5 h-3.5" />
-        <span>{score}% Match</span>
-      </div>
+        <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span className="ll-mono">{safeScore}%</span>
+        <span>{config.label}</span>
+      </span>
     );
   }
 
   return (
-    <div className="flex items-center gap-3">
-      {/* Circular score gauge */}
-      <div className="relative w-14 h-14 shrink-0 flex items-center justify-center">
-        <svg className="w-full h-full -rotate-90" viewBox="0 0 36 36">
-          <path
-            className="text-slate-200 dark:text-slate-700 stroke-current"
-            strokeWidth="3.5"
-            fill="none"
-            d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-          />
-          <path
-            className={cn('stroke-current transition-all duration-700', tierConfig.color)}
-            strokeDasharray={`${score}, 100`}
-            strokeWidth="3.5"
-            strokeLinecap="round"
-            fill="none"
-            d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-          />
-        </svg>
-        <span className="absolute font-black text-sm text-slate-900 dark:text-white">
-          {score}%
+    <div className="flex items-center gap-3.5">
+      <div
+        className={cn(
+          'flex flex-col items-center justify-center min-w-[68px] px-3 py-2 rounded-xl border',
+          config.bg,
+          config.border
+        )}
+      >
+        <span className={cn('ll-mono text-[20px] font-extrabold leading-none tabular-nums', config.text)}>
+          {safeScore}%
         </span>
+        <div className="w-full h-1.5 rounded-full bg-[var(--ll-border)]/70 mt-1.5 overflow-hidden">
+          <div
+            className={cn('h-full rounded-full transition-all duration-300', config.bar)}
+            style={{ width: `${safeScore}%` }}
+          />
+        </div>
       </div>
 
-      <div>
+      <div className="min-w-0">
         <div className="flex items-center gap-1.5">
-          <Icon className={cn('w-4 h-4', tierConfig.color)} />
-          <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-            {tierConfig.label}
-          </h4>
+          <Icon className={cn('w-4 h-4 shrink-0', config.text)} aria-hidden="true" />
+          <h3 className="font-display text-[15px] font-bold text-[var(--ll-ink)]">
+            {config.label}
+          </h3>
         </div>
         {showExplanationHint && (
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Rule-based similarity score. Not legal proof of ownership.
+          <p className="text-[12.5px] text-[var(--ll-ink-muted)] mt-0.5 leading-snug">
+            Rule-based public similarity — private ownership proof is still required.
           </p>
         )}
       </div>
     </div>
   );
 };
-

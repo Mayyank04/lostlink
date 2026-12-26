@@ -90,7 +90,12 @@ export async function POST(req: NextRequest) {
       if (body?.retryFailed === true) {
         await prisma.matchingJob.updateMany({
           where: { status: JobStatus.FAILED },
-          data: { status: JobStatus.QUEUED, errorMessage: null },
+          data: {
+            status: JobStatus.QUEUED,
+            error: null,
+            leaseExpiresAt: null,
+            assignedWorkerId: null,
+          },
         });
       }
     } catch {

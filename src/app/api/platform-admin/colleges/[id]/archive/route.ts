@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
+import { requireRecentAdminReauth } from '@/lib/auth/reauth';
 import { CollegeStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
@@ -13,6 +14,7 @@ export async function POST(
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
+    requireRecentAdminReauth(req, user);
     const { id } = await params;
 
     const college = await prisma.college.findUnique({

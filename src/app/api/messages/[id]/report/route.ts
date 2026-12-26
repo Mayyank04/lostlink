@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
 import { checkDistributedRateLimit } from '@/lib/auth/rateLimit';
+import { authorizeConversationAccess } from '@/server/services/messaging.service';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,7 +32,11 @@ export async function POST(
       where: { id },
       include: {
         conversation: {
-          include: { participants: true, item: { select: { collegeId: true } } },
+          include: {
+            participants: true,
+            item: { select: { collegeId: true } },
+            claim: { include: { item: { select: { collegeId: true } } } },
+          },
         },
       },
     });
@@ -40,13 +45,9 @@ export async function POST(
       return NextResponse.json({ error: 'Message not found' }, { status: 404 });
     }
 
-    const isParticipant = message.conversation.participants.some((p) => p.userId === user.id);
-    if (!isParticipant) {
-      return NextResponse.json(
-        { error: 'You are not authorized to report messages outside your conversations.' },
-        { status: 403 }
-      );
-    }
+    const { collegeId } = authorizeConversationAccess(user, message.conversation, {
+      allowAdminRead: false,
+    });
 
     if (message.senderId === user.id) {
       return NextResponse.json(
@@ -88,8 +89,7 @@ export async function POST(
       await tx.auditLog.create({
         data: {
           actorId: user.id,
-          collegeId:
-            message.conversation.collegeId || message.conversation.item?.collegeId || null,
+          collegeId: collegeId || null,
           action: 'MESSAGE_REPORTED',
           resourceType: 'MESSAGE',
           resourceId: id,

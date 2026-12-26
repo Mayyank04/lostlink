@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
+import { MessageService } from '@/lib/services/api';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import {
   Home,
@@ -23,16 +24,59 @@ export const MobileBottomNav: React.FC = () => {
   const pathname = usePathname();
   const { user, serverAuthenticated } = useAuth();
   const [reportSheetOpen, setReportSheetOpen] = useState(false);
+  const [unreadMessages, setUnreadMessages] = useState(0);
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
 
   const isSignedIn = Boolean(user && serverAuthenticated);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncChatMode = () => {
+      setMobileChatOpen(document.documentElement.dataset.mobileChatOpen === 'true');
+    };
+    syncChatMode();
+    window.addEventListener('ll:mobile-chat-mode', syncChatMode);
+    return () => {
+      window.removeEventListener('ll:mobile-chat-mode', syncChatMode);
+    };
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!isSignedIn || !user) {
+      setUnreadMessages(0);
+      return;
+    }
+    let cancelled = false;
+    const refresh = () => {
+      MessageService.getConversationsPage({ limit: 1 })
+        .then((page) => {
+          if (!cancelled) setUnreadMessages(page.totalUnread);
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const onCountsUpdated = () => refresh();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    window.addEventListener('ll:counts-updated', onCountsUpdated);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('ll:counts-updated', onCountsUpdated);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isSignedIn, user, pathname]);
+
   const isAuthPage =
     pathname.startsWith('/login') ||
     pathname.startsWith('/register') ||
     pathname.startsWith('/auth/') ||
-    pathname.startsWith('/college-admin/login') ||
-    pathname.startsWith('/platform-admin/login');
+    pathname.startsWith('/onboarding') ||
+    pathname.startsWith('/college-admin') ||
+    pathname.startsWith('/platform-admin');
 
-  if (!isSignedIn || isAuthPage) {
+  if (!isSignedIn || isAuthPage || mobileChatOpen) {
     return null;
   }
 
@@ -135,13 +179,23 @@ export const MobileBottomNav: React.FC = () => {
           <Link
             href="/messages"
             aria-current={isActive('/messages') ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center gap-1 min-h-[44px] text-[12px] font-medium transition-colors ${
+            className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] text-[12px] font-medium transition-colors ${
               isActive('/messages')
                 ? 'text-[#163D30] dark:text-[#DAF69A] font-semibold'
                 : 'text-[var(--ll-ink-muted)]'
             }`}
           >
-            <MessageSquare className="w-5 h-5" />
+            <span className="relative">
+              <MessageSquare className="w-5 h-5" />
+              {unreadMessages > 0 && (
+                <span
+                  className="absolute -top-1.5 -right-2.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#163D30] text-white dark:bg-[#DAF69A] dark:text-[#102F25] text-[11px] font-bold tabular-nums"
+                  aria-label={`${unreadMessages} unread messages`}
+                >
+                  {unreadMessages > 99 ? '99+' : unreadMessages}
+                </span>
+              )}
+            </span>
             <span>Inbox</span>
           </Link>
 

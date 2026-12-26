@@ -1,6 +1,11 @@
 import { prisma } from '@/lib/db';
 import { ItemStatus, ItemReportType, JobStatus, WorkerType } from '@prisma/client';
 import { evaluateItemMatch, MATCH_CONFIG } from '@/lib/matching/matchEngine';
+import {
+  recordInAppNotification,
+  dispatchExternalAlerts,
+  QueuedExternalAlert,
+} from '@/server/services/notification.service';
 
 const LEASE_DURATION_MS = 30 * 1000;
 
@@ -27,6 +32,7 @@ export interface MatchEvaluationResult {
   totalScore: number;
   confidenceTier: string;
   matchingAttributes: string[];
+  differingAttributes?: string[];
   safeExplanation: string;
   breakdown: Record<string, any>;
 }
@@ -261,6 +267,7 @@ export async function completeMatchingJob(
 
   const boundedMatches = (results.matches || []).slice(0, 100);
   let matchesRecorded = 0;
+  const queuedAlerts: QueuedExternalAlert[] = [];
 
   await prisma.$transaction(async (tx) => {
     const finalized = await tx.matchingJob.updateMany({
@@ -317,6 +324,12 @@ export async function completeMatchingJob(
       if (lostItem.id !== job.reportId && foundItem.id !== job.reportId) continue;
       if (lostItem.reporterId === foundItem.reporterId) continue;
 
+      // Server-authoritative deterministic verification prevents invalid category/date or inflated scores
+      const verified = evaluateItemMatch(lostItem, foundItem);
+      if (!verified.eligible || verified.totalScore < MATCH_CONFIG.THRESHOLDS.MINIMUM_PERSISTENCE) {
+        continue;
+      }
+
       const existing = await tx.match.findUnique({
         where: {
           lostItemId_foundItemId: {
@@ -327,15 +340,21 @@ export async function completeMatchingJob(
         select: { id: true, status: true },
       });
 
-      if (existing && (existing.status === 'DISMISSED' || existing.status === 'RESOLVED')) {
+      if (
+        existing &&
+        (existing.status === 'DISMISSED' ||
+          existing.status === 'RESOLVED' ||
+          existing.status === 'CLAIMED')
+      ) {
         continue;
       }
 
       const explanation = JSON.stringify({
-        confidenceTier: match.confidenceTier,
-        breakdown: match.breakdown,
-        matchingAttributes: match.matchingAttributes,
-        safeExplanation: match.safeExplanation,
+        confidenceTier: verified.confidenceTier,
+        breakdown: verified.breakdown,
+        matchingAttributes: verified.matchingAttributes,
+        differingAttributes: verified.differingAttributes,
+        safeExplanation: verified.safeExplanation,
         computedBy: workerId,
         computedAt: new Date().toISOString(),
       });
@@ -348,14 +367,16 @@ export async function completeMatchingJob(
           },
         },
         update: {
-          score: match.totalScore,
+          score: verified.totalScore,
+          ruleVersion: MATCH_CONFIG.RULE_VERSION,
           explanation,
         },
         create: {
           collegeId: job.collegeId,
           lostItemId: lostItem.id,
           foundItemId: foundItem.id,
-          score: match.totalScore,
+          score: verified.totalScore,
+          ruleVersion: MATCH_CONFIG.RULE_VERSION,
           status: 'ACTIVE',
           explanation,
         },
@@ -376,24 +397,50 @@ export async function completeMatchingJob(
         });
       }
 
-      const existingNotif = await tx.notification.findFirst({
-        where: { userId: lostItem.reporterId, resourceId: record.id },
-        select: { id: true },
-      });
-      if (!existingNotif) {
-        await tx.notification.create({
-          data: {
-            userId: lostItem.reporterId,
-            type: match.totalScore >= MATCH_CONFIG.THRESHOLDS.STRONG_MATCH ? 'strong_match' : 'match_found',
-            title: 'Potential Match Discovered',
-            message: `A found item "${foundItem.name}" scored ${match.totalScore}% match with your lost report.`,
+      const notifType =
+        match.totalScore >= MATCH_CONFIG.THRESHOLDS.STRONG_MATCH ? 'strong_match' : 'match_found';
+
+      const targets = [
+        {
+          userId: lostItem.reporterId,
+          title:
+            match.totalScore >= MATCH_CONFIG.THRESHOLDS.STRONG_MATCH
+              ? 'Strong match found'
+              : 'Potential match found',
+          message: `Your lost "${lostItem.name}" matched a campus found report (${match.totalScore}% compatibility). Review the comparison in LostLink.`,
+        },
+        {
+          userId: foundItem.reporterId,
+          title: 'Potential owner match found',
+          message: `Your found "${foundItem.name}" matched a student's lost report (${match.totalScore}% compatibility). Review the match details in LostLink.`,
+        },
+      ];
+
+      for (const target of targets) {
+        const existingNotif = await tx.notification.findFirst({
+          where: { userId: target.userId, resourceId: record.id },
+          select: { id: true },
+        });
+        if (!existingNotif) {
+          const recorded = await recordInAppNotification(tx, {
+            userId: target.userId,
+            collegeId: lostItem.collegeId,
+            type: notifType,
+            title: target.title,
+            message: target.message,
             linkUrl: `/matches`,
             resourceId: record.id,
-          },
-        });
+            ctaLabel: 'Review match',
+          });
+          if (recorded.externalAlert) queuedAlerts.push(recorded.externalAlert);
+        }
       }
     }
   });
+
+  if (queuedAlerts.length > 0) {
+    await dispatchExternalAlerts(queuedAlerts).catch(() => {});
+  }
 
   return { success: true, matchesRecorded };
 }
@@ -461,6 +508,7 @@ export async function processQueuedMatchingJobsServerless(maxJobs = 5): Promise<
           totalScore: evaluation.totalScore,
           confidenceTier: evaluation.confidenceTier,
           matchingAttributes: evaluation.matchingAttributes,
+          differingAttributes: evaluation.differingAttributes,
           safeExplanation: evaluation.safeExplanation,
           breakdown: evaluation.breakdown,
         });

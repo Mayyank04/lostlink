@@ -11,6 +11,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { prisma } from '@/lib/db';
 import { storageConfig } from '@/lib/config/storage';
+import { ValidationError } from '@/lib/errors';
 
 const MIME_TO_EXT: Record<string, string> = {
   'image/jpeg': '.jpg',
@@ -694,6 +695,239 @@ export async function deleteStoredObject(key: string, isPrivate = false): Promis
 }
 
 /**
+ * Extracts a managed storage objectKey from a known LostLink upload URL.
+ * Returns null for external non-storage URLs.
+ */
+export function extractStorageObjectKeyFromUrl(
+  rawUrl: string,
+  expectedVisibility: 'PUBLIC' | 'PRIVATE_EVIDENCE'
+): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  if (expectedVisibility === 'PRIVATE_EVIDENCE') {
+    if (trimmed.includes('/api/uploads/private')) {
+      try {
+        const parsed = new URL(trimmed, 'http://localhost');
+        const key = parsed.searchParams.get('key')?.trim() || null;
+        return key && !key.includes('..') && !key.startsWith('/') ? key : null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  if (trimmed.startsWith('/uploads/')) {
+    const key = decodeURIComponent(trimmed.slice('/uploads/'.length)).split('?')[0];
+    return key && !key.includes('..') && !key.startsWith('/') ? key : null;
+  }
+
+  const cfg = getStorageConfig();
+  const basePrefix = `${cfg.publicBase.replace(/\/$/, '')}/`;
+  if (trimmed.startsWith(basePrefix)) {
+    const key = decodeURIComponent(trimmed.slice(basePrefix.length)).split('?')[0];
+    return key && !key.includes('..') && !key.startsWith('/') ? key : null;
+  }
+
+  return null;
+}
+
+async function readStoredObjectHeaderForVerification(params: {
+  objectKey: string;
+  bucket: string;
+  isPrivate: boolean;
+}): Promise<{ header: Buffer; totalSize: number | null }> {
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    const { data, error } = await supabase.storage
+      .from(params.bucket)
+      .createSignedUrl(params.objectKey, 60);
+    if (error || !data?.signedUrl) {
+      throw new ValidationError('Uploaded file could not be verified in storage.');
+    }
+    const res = await fetch(data.signedUrl, {
+      headers: { Range: 'bytes=0-63' },
+      cache: 'no-store',
+    });
+    if (!res.ok && res.status !== 206) {
+      throw new ValidationError('Uploaded file was not found in storage.');
+    }
+    const contentRange = res.headers.get('content-range');
+    let totalSize: number | null = null;
+    if (contentRange && contentRange.includes('/')) {
+      const parsedTotal = Number(contentRange.split('/')[1]);
+      if (Number.isFinite(parsedTotal)) totalSize = parsedTotal;
+    } else {
+      const contentLength = Number(res.headers.get('content-length'));
+      if (Number.isFinite(contentLength)) totalSize = contentLength;
+    }
+    const arrayBuf = await res.arrayBuffer();
+    return { header: Buffer.from(arrayBuf), totalSize };
+  }
+
+  const s3 = getS3Client();
+  if (s3) {
+    const res = await s3.client.send(
+      new GetObjectCommand({
+        Bucket: params.bucket,
+        Key: params.objectKey,
+        Range: 'bytes=0-63',
+      })
+    );
+    const bodyBytes = res.Body ? await res.Body.transformToByteArray() : new Uint8Array();
+    let totalSize: number | null = null;
+    if (res.ContentRange && res.ContentRange.includes('/')) {
+      const parsedTotal = Number(res.ContentRange.split('/')[1]);
+      if (Number.isFinite(parsedTotal)) totalSize = parsedTotal;
+    } else if (typeof res.ContentLength === 'number') {
+      totalSize = res.ContentLength;
+    }
+    return { header: Buffer.from(bodyBytes), totalSize };
+  }
+
+  if (process.env.NODE_ENV !== 'production') {
+    const baseDir = params.isPrivate
+      ? path.join(process.cwd(), 'storage', 'private')
+      : path.join(process.cwd(), 'public', 'uploads');
+    const resolved = path.resolve(baseDir, params.objectKey);
+    if (!resolved.startsWith(path.resolve(baseDir) + path.sep) || !fs.existsSync(resolved)) {
+      throw new ValidationError('Uploaded file was not found in local storage.');
+    }
+    const stats = fs.statSync(resolved);
+    const fd = fs.openSync(resolved, 'r');
+    try {
+      const header = Buffer.alloc(Math.min(64, stats.size));
+      fs.readSync(fd, header, 0, header.length, 0);
+      return { header, totalSize: stats.size };
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+
+  throw new ValidationError('Managed storage verification is unavailable.');
+}
+
+/**
+ * Verifies ownership, tenant scope, visibility, and file magic bytes (for presigned PENDING_UPLOAD objects)
+ * before a StoredFile may be attached to an item report or claim.
+ * Closes C-1 (cross-user key attachment) and M-5 (unverified direct presigned uploads).
+ */
+export async function verifyAndActivateStoredFile(params: {
+  objectKey: string;
+  uploaderId: string;
+  collegeId?: string | null;
+  expectedVisibility: 'PUBLIC' | 'PRIVATE_EVIDENCE';
+  allowAlreadyAttachedItemId?: string;
+  allowAlreadyAttachedConversationId?: string;
+  allowAdminOverride?: boolean;
+}) {
+  const key = params.objectKey.trim();
+  if (!key || key.includes('..') || key.startsWith('/') || key.includes('\\') || key.includes('\0')) {
+    throw new ValidationError('Invalid uploaded file reference.');
+  }
+
+  const storedFile = await prisma.storedFile.findUnique({
+    where: { objectKey: key },
+  });
+
+  if (!storedFile || storedFile.status === 'DELETED') {
+    throw new ValidationError('Uploaded file reference was not found or has expired.');
+  }
+
+  if (storedFile.visibility !== params.expectedVisibility) {
+    throw new ValidationError(
+      params.expectedVisibility === 'PUBLIC'
+        ? 'Private evidence files cannot be attached as public listing photos.'
+        : 'Public image files cannot be attached as private evidence.'
+    );
+  }
+
+  const isOwner = storedFile.uploaderId === params.uploaderId;
+  const isSameAttachedItem = Boolean(
+    params.allowAlreadyAttachedItemId && storedFile.itemId === params.allowAlreadyAttachedItemId
+  );
+  const isSameAttachedConversation = Boolean(
+    params.allowAlreadyAttachedConversationId &&
+      storedFile.conversationId === params.allowAlreadyAttachedConversationId
+  );
+
+  if (!isOwner && !isSameAttachedItem && !isSameAttachedConversation && !params.allowAdminOverride) {
+    throw new ValidationError('You are not authorized to attach this uploaded file.');
+  }
+
+  // Prevent cross-feature re-attachment of files already bound to another entity
+  if (storedFile.status === 'ATTACHED') {
+    if (
+      params.allowAlreadyAttachedConversationId &&
+      (storedFile.itemId ||
+        storedFile.claimId ||
+        (storedFile.conversationId &&
+          storedFile.conversationId !== params.allowAlreadyAttachedConversationId))
+    ) {
+      throw new ValidationError('Uploaded file is already attached to another record.');
+    }
+    if (
+      !params.allowAlreadyAttachedConversationId &&
+      (storedFile.conversationId || storedFile.messageId)
+    ) {
+      throw new ValidationError('Chat attachment files cannot be attached to item or claim records.');
+    }
+  }
+
+  if (params.collegeId && storedFile.collegeId && storedFile.collegeId !== params.collegeId) {
+    throw new ValidationError('Uploaded file belongs to a different institution.');
+  }
+
+  if (storedFile.status === 'PENDING_UPLOAD') {
+    const isPrivate = storedFile.visibility === 'PRIVATE_EVIDENCE';
+    let header: Buffer;
+    let totalSize: number | null;
+    try {
+      const inspected = await readStoredObjectHeaderForVerification({
+        objectKey: storedFile.objectKey,
+        bucket: storedFile.bucket,
+        isPrivate,
+      });
+      header = inspected.header;
+      totalSize = inspected.totalSize;
+    } catch (err) {
+      await prisma.storedFile
+        .update({ where: { id: storedFile.id }, data: { status: 'DELETED' } })
+        .catch(() => {});
+      throw err instanceof ValidationError
+        ? err
+        : new ValidationError('Uploaded file could not be verified in object storage.');
+    }
+
+    const sizeInvalid = totalSize !== null && (totalSize <= 0 || totalSize > MAX_FILE_SIZE);
+    const signatureValid = validateMagicBytes(header, storedFile.contentType);
+
+    if (sizeInvalid || !signatureValid) {
+      await deleteStoredObject(storedFile.objectKey, isPrivate).catch(() => {});
+      await prisma.storedFile
+        .update({ where: { id: storedFile.id }, data: { status: 'DELETED' } })
+        .catch(() => {});
+      throw new ValidationError(
+        sizeInvalid
+          ? `Uploaded file exceeds the ${(MAX_FILE_SIZE / (1024 * 1024)).toFixed(0)}MB limit.`
+          : 'Uploaded file failed image signature verification and was removed.'
+      );
+    }
+
+    return prisma.storedFile.update({
+      where: { id: storedFile.id },
+      data: {
+        status: 'UPLOADED',
+        ...(totalSize !== null ? { fileSize: totalSize } : {}),
+      },
+    });
+  }
+
+  return storedFile;
+}
+
+/**
  * Sweeps orphaned unattached uploads older than `olderThanHours`.
  */
 export async function cleanupOrphanedUploads(olderThanHours = 24): Promise<number> {
@@ -703,6 +937,8 @@ export async function cleanupOrphanedUploads(olderThanHours = 24): Promise<numbe
       status: { in: ['PENDING_UPLOAD', 'UPLOADED'] },
       itemId: null,
       claimId: null,
+      conversationId: null,
+      messageId: null,
       createdAt: { lt: cutoff },
     },
     take: 50,

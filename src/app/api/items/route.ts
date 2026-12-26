@@ -6,11 +6,15 @@ import {
   errorResponse,
 } from '@/lib/auth/tenant';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
-import { itemService } from '@/server/services/item.service';
+import { assertNotInMaintenanceMode } from '@/lib/config/platformSettings';
+import { itemService, extractTimeIncident } from '@/server/services/item.service';
+import { ItemSortOption } from '@/server/repositories/item.repository';
 import { ItemReportType, UserRole } from '@prisma/client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const VALID_SORTS = new Set<ItemSortOption>(['newest', 'oldest', 'date_occurred', 'relevance']);
 
 const createItemSchema = z.object({
   type: z.enum(['LOST', 'FOUND']),
@@ -18,6 +22,7 @@ const createItemSchema = z.object({
   category: z.string().trim().min(2, 'Category is required').max(64),
   brand: z.string().trim().max(80).optional().nullable(),
   color: z.string().trim().max(64).optional().nullable(),
+  secondaryColor: z.string().trim().max(64).optional().nullable(),
   description: z.string().trim().min(5, 'Description must be at least 5 characters').max(2000),
   dateIncident: z.string().min(4, 'Incident date is required'),
   timeIncident: z.string().max(32).optional().nullable(),
@@ -25,6 +30,7 @@ const createItemSchema = z.object({
   campusId: z.string().optional().nullable(),
   locationId: z.string().optional().nullable(),
   locationDescription: z.string().trim().min(2, 'Location details required').max(200),
+  locationSpecifics: z.string().trim().max(200).optional().nullable(),
   isPublic: z.boolean().default(true),
   depositedWithOffice: z.boolean().default(false),
   custodyStatus: z
@@ -35,6 +41,7 @@ const createItemSchema = z.object({
       'RETURNED_TO_OWNER',
     ])
     .optional(),
+  officeLocationNotes: z.string().trim().max(300).optional().nullable(),
   finderQuestions: z.array(z.string().trim().min(3).max(240)).max(3).optional(),
   idempotencyKey: z.string().trim().max(128).optional().nullable(),
   images: z
@@ -61,7 +68,7 @@ const createItemSchema = z.object({
 
 /**
  * GET /api/items - Authenticated, tenant-isolated search and browse of campus reports.
- * Never exposes student reports publicly or across institutions.
+ * Never exposes student reports publicly, across institutions, or with private ownership evidence.
  */
 export async function GET(req: Request) {
   try {
@@ -75,11 +82,15 @@ export async function GET(req: Request) {
     const category = searchParams.get('category');
     const color = searchParams.get('color');
     const custodyStatus = searchParams.get('custodyStatus');
+    const depositedWithOffice =
+      searchParams.get('depositedWithOffice') === 'true' ||
+      searchParams.get('officeOnly') === 'true';
     const dateFrom = searchParams.get('dateFrom');
     const dateTo = searchParams.get('dateTo');
     const statusParam = searchParams.get('status');
-    const search = searchParams.get('search');
-    const sortParam = searchParams.get('sort') === 'relevance' ? 'relevance' : 'newest';
+    const search = searchParams.get('search') || searchParams.get('q');
+    const rawSort = searchParams.get('sort') as ItemSortOption | null;
+    const sortParam: ItemSortOption = rawSort && VALID_SORTS.has(rawSort) ? rawSort : 'newest';
     const cursor = searchParams.get('cursor') || undefined;
 
     const rawPage = parseInt(searchParams.get('page') || '1', 10);
@@ -126,6 +137,7 @@ export async function GET(req: Request) {
       category: category || undefined,
       color: color || undefined,
       custodyStatus: custodyStatus || undefined,
+      depositedWithOffice: depositedWithOffice || undefined,
       dateFrom: dateFrom || undefined,
       dateTo: dateTo || undefined,
       status: statusParam || undefined,
@@ -144,12 +156,18 @@ export async function GET(req: Request) {
       category: item.category,
       brand: item.brand,
       color: item.color,
+      secondaryColor: item.secondaryColor,
       description: item.description,
       dateIncident: item.occurredAt.toISOString(),
+      timeIncident: extractTimeIncident(item.occurredAt),
+      locationId: item.locationId,
+      locationName: item.location?.name || null,
       locationDescription: item.locationBuilding,
+      locationSpecifics: item.locationSpecifics,
       status: item.status,
       custodyStatus: item.custodyStatus,
       depositedWithOffice: item.depositedWithOffice,
+      officeLocationNotes: item.officeLocationNotes,
       collegeId: item.collegeId,
       collegeName: item.college.name,
       campusId: item.campusId,
@@ -159,24 +177,10 @@ export async function GET(req: Request) {
       primaryImage: item.images[0]?.url || null,
       images: item.images.map((img) => img.url),
       claimsCount: item._count.claims,
+      matchesCount: item._count.lostMatches + item._count.foundMatches,
       createdAt: item.createdAt.toISOString(),
+      updatedAt: item.updatedAt.toISOString(),
     }));
-
-    // Optional relevance sort on returned slice when search query is provided
-    if (sortParam === 'relevance' && search && search.trim()) {
-      const q = search.trim().toLowerCase();
-      formatted.sort((a, b) => {
-        const scoreA =
-          (a.title.toLowerCase().includes(q) ? 3 : 0) +
-          (a.brand?.toLowerCase().includes(q) ? 2 : 0) +
-          (a.locationDescription.toLowerCase().includes(q) ? 1 : 0);
-        const scoreB =
-          (b.title.toLowerCase().includes(q) ? 3 : 0) +
-          (b.brand?.toLowerCase().includes(q) ? 2 : 0) +
-          (b.locationDescription.toLowerCase().includes(q) ? 1 : 0);
-        return scoreB - scoreA;
-      });
-    }
 
     const nextCursor = items.length === limit ? items[items.length - 1]?.id : null;
 
@@ -187,7 +191,7 @@ export async function GET(req: Request) {
         total,
         page,
         limit,
-        totalPages: Math.ceil(total / limit),
+        totalPages: Math.max(1, Math.ceil(total / limit)),
       },
     });
   } catch (error) {
@@ -201,6 +205,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const user = await requireAuth(req);
+    await assertNotInMaintenanceMode(user);
     const ip = getClientIp(req);
 
     const rate = await checkDistributedRateLimit(`create-item:${user.id}:${ip}`, 15, 10 * 60 * 1000);
@@ -234,9 +239,26 @@ export async function POST(req: Request) {
           reportNumber: createdItem.reportNumber,
           type: createdItem.type,
           title: createdItem.name,
+          category: createdItem.category,
+          brand: createdItem.brand,
+          color: createdItem.color,
+          secondaryColor: createdItem.secondaryColor,
+          description: createdItem.description,
+          dateIncident: createdItem.occurredAt.toISOString(),
+          timeIncident: extractTimeIncident(createdItem.occurredAt),
+          collegeId: createdItem.collegeId,
+          campusId: createdItem.campusId,
+          locationId: createdItem.locationId,
+          locationDescription: createdItem.locationBuilding,
+          locationSpecifics: createdItem.locationSpecifics,
           status: createdItem.status,
           custodyStatus: createdItem.custodyStatus,
-          createdAt: createdItem.createdAt,
+          depositedWithOffice: createdItem.depositedWithOffice,
+          officeLocationNotes: createdItem.officeLocationNotes,
+          finderQuestions: createdItem.finderQuestions ? JSON.parse(createdItem.finderQuestions) : [],
+          reporterId: createdItem.reporterId,
+          createdAt: createdItem.createdAt.toISOString(),
+          updatedAt: createdItem.updatedAt.toISOString(),
         },
       },
       { status: 201 }

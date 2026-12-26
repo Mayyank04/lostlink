@@ -1,10 +1,8 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { prisma } from '@/lib/db';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
-import { encryptEvidence, decryptEvidence } from '@/lib/crypto/evidenceEncryption';
-import { validateSafeUrl } from '@/lib/security/ssrf';
-import { ClaimStatus } from '@prisma/client';
+import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { claimService } from '@/server/services/claim.service';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,40 +13,20 @@ const evidenceSchema = z.object({
   serialSnippet: z.string().trim().max(120).optional().nullable(),
 });
 
-const EVIDENCE_ALLOWED_STATUSES = new Set<ClaimStatus>([
-  ClaimStatus.PENDING,
-  ClaimStatus.UNDER_REVIEW,
-]);
-
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await requireAuth(req);
+    const ip = getClientIp(req);
     const { id } = await params;
 
-    const claim = await prisma.claim.findUnique({
-      where: { id },
-      include: { item: true },
-    });
-
-    if (!claim) {
-      return NextResponse.json({ error: 'Claim not found' }, { status: 404 });
-    }
-
-    if (claim.claimantId !== user.id) {
+    const rate = await checkDistributedRateLimit(`claim-add-ev:${user.id}:${ip}`, 15, 10 * 60 * 1000);
+    if (!rate.allowed) {
       return NextResponse.json(
-        { error: 'Only the claimant can submit supplemental ownership proof.' },
-        { status: 403 }
-      );
-    }
-
-    // Strict state machine guard: never allow resurrecting REJECTED/CANCELLED/RETURNED/HANDOVER_PENDING claims
-    if (!EVIDENCE_ALLOWED_STATUSES.has(claim.status)) {
-      return NextResponse.json(
-        { error: `Cannot submit supplemental evidence for a claim in ${claim.status} status.` },
-        { status: 400 }
+        { error: 'Too many evidence submissions. Please wait a few minutes.' },
+        { status: rate.unavailable ? 503 : 429 }
       );
     }
 
@@ -61,92 +39,7 @@ export async function POST(
       );
     }
 
-    let safeFileUrl: string | null = null;
-    if (parsed.data.fileUrl) {
-      const check = validateSafeUrl(parsed.data.fileUrl, {
-        allowedProtocols: ['https:', 'http:'],
-        allowRelative: true,
-      });
-      if (!check.safe) {
-        return NextResponse.json({ error: 'Invalid evidence file URL.' }, { status: 400 });
-      }
-      safeFileUrl = check.normalizedUrl || parsed.data.fileUrl;
-    }
-
-    const updated = await prisma.$transaction(async (tx) => {
-      const current = await tx.claim.findUnique({ where: { id } });
-      if (!current || !EVIDENCE_ALLOWED_STATUSES.has(current.status)) {
-        throw new Error('Claim is no longer accepting supplemental evidence.');
-      }
-
-      const existingDecrypted = current.privateEvidenceReference
-        ? decryptEvidence(current.privateEvidenceReference)
-        : {};
-      const existingObj =
-        existingDecrypted && typeof existingDecrypted === 'object' ? existingDecrypted : {};
-      const supplementalList = Array.isArray(existingObj.supplementalProofs)
-        ? existingObj.supplementalProofs
-        : [];
-
-      supplementalList.push({
-        notes: parsed.data.notes,
-        serialSnippet: parsed.data.serialSnippet || null,
-        fileUrl: safeFileUrl,
-        submittedAt: new Date().toISOString(),
-      });
-
-      const encrypted = encryptEvidence({
-        ...existingObj,
-        supplementalProofs: supplementalList,
-      });
-
-      const updatedClaim = await tx.claim.update({
-        where: { id },
-        data: {
-          privateEvidenceReference: encrypted,
-          additionalProofNotes: `${current.additionalProofNotes || ''}\n[Supplemental Proof]: ${parsed.data.notes}`.trim(),
-          status: ClaimStatus.UNDER_REVIEW,
-        },
-      });
-
-      if (safeFileUrl && safeFileUrl.includes('key=')) {
-        try {
-          const u = new URL(safeFileUrl, 'http://localhost');
-          const key = u.searchParams.get('key');
-          if (key) {
-            await tx.storedFile.updateMany({
-              where: { objectKey: key, uploaderId: user.id },
-              data: { claimId: claim.id, status: 'ATTACHED' },
-            });
-          }
-        } catch {
-          // Non-fatal
-        }
-      }
-
-      await tx.claimStatusHistory.create({
-        data: {
-          claimId: claim.id,
-          fromStatus: current.status,
-          toStatus: ClaimStatus.UNDER_REVIEW,
-          actorId: user.id,
-          notes: 'Claimant submitted supplemental ownership evidence.',
-        },
-      });
-
-      await tx.notification.create({
-        data: {
-          userId: claim.item.reporterId,
-          type: 'claim_received',
-          title: 'Additional Ownership Proof Submitted',
-          message: `The claimant submitted additional verification proof for "${claim.item.name}".`,
-          resourceId: claim.id,
-          linkUrl: `/claims/${claim.id}`,
-        },
-      });
-
-      return updatedClaim;
-    });
+    const updated = await claimService.submitSupplementalEvidence(user, id, parsed.data);
 
     return NextResponse.json({
       success: true,

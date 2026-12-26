@@ -61,15 +61,25 @@ export async function GET() {
   });
 
   try {
-    // 1. Check registration availability from PlatformSetting
+    // 1. Check registration availability, maintenance mode, and public banner from PlatformSetting
     let registrationOpen = true;
+    let maintenanceMode = false;
+    let platformAnnouncement = '';
+    let supportEmail = 'support@lostlink.cv';
     try {
-      const regSetting = await prisma.platformSetting.findUnique({
-        where: { key: 'openRegistration' },
-        select: { value: true },
+      const publicSettings = await prisma.platformSetting.findMany({
+        where: {
+          key: {
+            in: ['openRegistration', 'maintenanceMode', 'platformAnnouncement', 'supportEmail'],
+          },
+        },
+        select: { key: true, value: true },
       });
-      if (regSetting && regSetting.value === 'false') {
-        registrationOpen = false;
+      for (const s of publicSettings) {
+        if (s.key === 'openRegistration' && s.value === 'false') registrationOpen = false;
+        if (s.key === 'maintenanceMode' && s.value === 'true') maintenanceMode = true;
+        if (s.key === 'platformAnnouncement') platformAnnouncement = s.value.trim();
+        if (s.key === 'supportEmail' && s.value.trim()) supportEmail = s.value.trim();
       }
     } catch (err) {
       const classified = classifyDatabaseError(err);
@@ -208,7 +218,10 @@ export async function GET() {
         multiUniversityEnabled,
         configuredInstitutionSlug,
         registrationOpen,
-        registrationReady,
+        registrationReady: registrationReady && !maintenanceMode,
+        maintenanceMode,
+        platformAnnouncement: platformAnnouncement || null,
+        supportEmail,
         emailConfigured: emailReadiness.configured,
         storageConfigured: storageReadiness.configured,
         verificationAvailable: verification.verificationAvailable,

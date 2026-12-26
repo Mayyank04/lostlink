@@ -16,6 +16,17 @@ export interface EncryptedPayload {
   data: string; // hex
 }
 
+function isEncryptedEnvelope(value: unknown): value is EncryptedPayload {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    candidate.v === 1 &&
+    typeof candidate.iv === 'string' &&
+    typeof candidate.tag === 'string' &&
+    typeof candidate.data === 'string'
+  );
+}
+
 /**
  * Encrypts sensitive ownership evidence (serial numbers, proof receipts, notes)
  * using AES-256-GCM authenticated encryption at rest.
@@ -43,15 +54,22 @@ export function encryptEvidence(data: unknown): string {
 
 /**
  * Decrypts authenticated AES-256-GCM evidence payloads.
- * Supports backward-compatible graceful fallback for legacy plaintext records.
+ * - If a v1 authenticated envelope fails GCM tag verification (tampered data or key mismatch),
+ *   returns `null` instead of leaking raw `{ v: 1, iv, tag, data }` JSON strings (L-4).
+ * - Preserves backward-compatible fallback for legacy unencrypted JSON or plaintext records.
  */
 export function decryptEvidence(rawCipher: string): any {
   if (!rawCipher) return null;
 
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(rawCipher);
+    parsed = JSON.parse(rawCipher);
+  } catch {
+    return rawCipher;
+  }
 
-    if (parsed && parsed.v === 1 && parsed.iv && parsed.tag && parsed.data) {
+  if (isEncryptedEnvelope(parsed)) {
+    try {
       const key = getEncryptionKey();
       const iv = Buffer.from(parsed.iv, 'hex');
       const tag = Buffer.from(parsed.tag, 'hex');
@@ -67,10 +85,39 @@ export function decryptEvidence(rawCipher: string): any {
       } catch {
         return decrypted;
       }
+    } catch {
+      return null;
     }
-
-    return parsed;
-  } catch {
-    return rawCipher;
   }
+
+  return parsed;
+}
+
+/**
+ * Encrypts a 6-digit handover OTP before persisting on Claim.handoverCode (M-11).
+ */
+export function encryptHandoverCode(rawOtp: string): string {
+  return encryptEvidence({ otp: rawOtp.trim() });
+}
+
+/**
+ * Decrypts Claim.handoverCode for authorized viewers (claimant or campus custodian).
+ * Supports legacy 6-digit plaintext rows transparently while decrypting AES-256-GCM records.
+ */
+export function decryptHandoverCode(stored?: string | null): string | null {
+  if (!stored) return null;
+  const trimmed = stored.trim();
+  if (/^\d{6}$/.test(trimmed)) {
+    return trimmed;
+  }
+
+  const decrypted = decryptEvidence(trimmed);
+  if (decrypted && typeof decrypted === 'object' && typeof decrypted.otp === 'string') {
+    const otp = decrypted.otp.trim();
+    return /^\d{6}$/.test(otp) ? otp : null;
+  }
+  if (typeof decrypted === 'string' && /^\d{6}$/.test(decrypted.trim())) {
+    return decrypted.trim();
+  }
+  return null;
 }

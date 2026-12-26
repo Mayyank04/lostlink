@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
 import { PUBLIC_EMAIL_PROVIDERS } from '@/lib/college/resolve-college';
+import { safeOptionalHttpUrlSchema } from '@/lib/validation/url';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
@@ -18,7 +19,7 @@ const applicationSchema = z.object({
     .min(2)
     .regex(/^[a-z0-9-]+$/),
   institutionType: z.string().default('University'),
-  website: z.string().url().optional().or(z.literal('')),
+  website: safeOptionalHttpUrlSchema,
   emailDomains: z.array(z.string().trim().min(3)).min(1),
   country: z.string().default('United States'),
   state: z.string().trim().min(2),
@@ -43,6 +44,12 @@ export async function GET(req: NextRequest) {
 
     const where: Record<string, unknown> = {};
     if (status && status !== 'ALL') {
+      if (!['PENDING', 'APPROVED', 'REJECTED'].includes(status)) {
+        return NextResponse.json(
+          { error: `Invalid application status filter: ${status}` },
+          { status: 400 }
+        );
+      }
       where.status = status;
     }
 

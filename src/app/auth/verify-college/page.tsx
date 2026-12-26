@@ -1,20 +1,19 @@
 'use client';
 
 import React, { useState, useEffect, Suspense } from 'react';
-import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { AuthSplitShell } from '@/components/auth/AuthSplitShell';
+import { RegistrationStepBar } from '@/components/auth/RegistrationStepBar';
 import { OtpInput } from '@/components/ui/OtpInput';
 import { Button } from '@/components/ui/Button';
+import { InlineNotice } from '@/components/feedback/InlineNotice';
+import { appendFlowParams } from '@/lib/navigation/safeRedirect';
 import {
-  CheckCircle2,
   ArrowRight,
   ArrowLeft,
   RefreshCw,
-  AlertCircle,
-  Clock,
   KeyRound,
 } from 'lucide-react';
 
@@ -25,6 +24,9 @@ function VerifyCollegeContent() {
   const urlCollegeId = searchParams.get('college') || '';
   const isManualMode = searchParams.get('mode') === 'manual';
   const initialEmailFailed = searchParams.get('emailFailed') === '1';
+  const intent = searchParams.get('intent');
+  const nextParam = searchParams.get('next');
+  const fromParam = searchParams.get('from');
 
   const { user, serverAuthenticated, logout, refreshUser } = useAuth();
   const { success, error } = useToast();
@@ -33,8 +35,8 @@ function VerifyCollegeContent() {
   const [otpError, setOtpError] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isResending, setIsResending] = useState(false);
+  const [isChangingEmail, setIsChangingEmail] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
-  const [pendingAdminVerifiedCollege, setPendingAdminVerifiedCollege] = useState<string | null>(null);
   const [sandboxEnabled, setSandboxEnabled] = useState(
     process.env.NEXT_PUBLIC_AUTH_SANDBOX_MODE === 'true'
   );
@@ -51,6 +53,12 @@ function VerifyCollegeContent() {
   const hasSessionConflict = Boolean(
     serverAuthenticated && user && email && user.email.toLowerCase() !== email.toLowerCase()
   );
+
+  const registerHref = appendFlowParams('/register', {
+    intent,
+    next: nextParam,
+    from: fromParam,
+  });
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -140,7 +148,9 @@ function VerifyCollegeContent() {
         }
       } catch {
         if (!cancelled) {
-          setResolveError('Could not load campus verification details. Check your connection and retry.');
+          setResolveError(
+            'Could not load campus verification details. Check your connection and retry.'
+          );
         }
       } finally {
         if (!cancelled) setIsResolving(false);
@@ -152,6 +162,19 @@ function VerifyCollegeContent() {
       cancelled = true;
     };
   }, [email, isManualMode, urlCollegeId]);
+
+  // Clear unverified session cleanly so middleware does not trap the student away from /register
+  const handleReturnToRegistration = async () => {
+    setIsChangingEmail(true);
+    try {
+      if (serverAuthenticated && user && !user.isVerified) {
+        await logout({ redirectTo: null });
+      }
+    } finally {
+      setIsChangingEmail(false);
+      router.push(registerHref);
+    }
+  };
 
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -184,14 +207,21 @@ function VerifyCollegeContent() {
       if (res.ok) {
         await refreshUser?.();
         if (data.pendingAdminReview) {
-          setPendingAdminVerifiedCollege(
-            data.college?.name || resolvedCollege?.name || 'IILM University, Greater Noida'
+          success(
+            'Email verified',
+            'Next, add your student profile details for campus administrator review.'
           );
-          success('Email verified', 'A campus administrator will now review your Student ID.');
         } else {
-          success('Campus email verified', 'Your student account is now active.');
-          router.push('/onboarding/student');
+          success('Campus email verified', 'Next, confirm your student profile details.');
         }
+
+        // Advance BOTH university-email and admin-reviewed students cleanly into Step 3 (/onboarding/student)
+        const onboardingHref = appendFlowParams('/onboarding/student', {
+          intent,
+          next: nextParam,
+          from: fromParam,
+        });
+        router.push(onboardingHref);
       } else {
         const msg = data.error || 'That verification code is invalid or expired.';
         setOtpError(msg);
@@ -233,46 +263,6 @@ function VerifyCollegeContent() {
     }
   };
 
-  if (pendingAdminVerifiedCollege) {
-    return (
-      <div className="space-y-6">
-        <div className="w-12 h-12 rounded-2xl bg-[#E8EDE5] dark:bg-[#1E3A2F] text-[#15803D] dark:text-[#DAF69A] flex items-center justify-center">
-          <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
-        </div>
-        <div className="space-y-2">
-          <h1 className="font-display text-[28px] sm:text-[32px] font-extrabold tracking-[-0.025em] leading-[1.12] text-[var(--ll-ink)]">
-            Email verified. Awaiting campus review.
-          </h1>
-          <p className="text-[15px] text-[var(--ll-ink-muted)] leading-relaxed">
-            Your email ({email}) is confirmed. An authorized administrator at{' '}
-            <span className="font-medium text-[var(--ll-ink)]">{pendingAdminVerifiedCollege}</span>{' '}
-            will verify your Student Enrollment Number before activating campus access.
-          </p>
-        </div>
-
-        <div className="p-4 rounded-xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] text-[14px] text-[var(--ll-ink)] flex items-center gap-2.5">
-          <Clock className="w-4 h-4 text-[#B45309] dark:text-[#FCD34D] shrink-0" aria-hidden="true" />
-          <span>Status: Pending university administrator approval</span>
-        </div>
-
-        <div className="flex flex-col sm:flex-row gap-3 pt-2">
-          <Link
-            href="/login"
-            className="inline-flex items-center justify-center min-h-[46px] px-5 py-2.5 rounded-xl bg-[#163D30] hover:bg-[#102F25] text-white dark:bg-[#DAF69A] dark:text-[#102F25] text-[14px] font-semibold transition-colors"
-          >
-            Go to sign in
-          </Link>
-          <Link
-            href="/"
-            className="inline-flex items-center justify-center min-h-[46px] px-5 py-2.5 rounded-xl border border-[var(--ll-border-strong)] text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] text-[14px] font-semibold transition-colors"
-          >
-            Back to home
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6">
       <div className="space-y-2">
@@ -288,51 +278,28 @@ function VerifyCollegeContent() {
         </p>
       </div>
 
-      {/* Step progress indicator */}
-      <ol className="flex items-center gap-2 text-[13px] text-[var(--ll-ink-subtle)] pb-4 border-b border-[var(--ll-border)]">
-        <li>1. Details</li>
-        <li aria-hidden="true">/</li>
-        <li className="font-semibold text-[#163D30] dark:text-[#DAF69A]">2. Verify email</li>
-        <li aria-hidden="true">/</li>
-        <li>3. Campus access</li>
-      </ol>
+      <RegistrationStepBar currentStep={2} />
 
       {initialEmailFailed && (
-        <div
-          role="alert"
-          className="p-4 rounded-xl border border-[#F59E0B]/40 bg-[#FEF3C7]/60 dark:bg-[#451A03]/30 text-[13px] text-[#92400E] dark:text-[#FDE68A] space-y-1"
-        >
-          <div className="flex items-center gap-2 font-semibold">
-            <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Account saved, email delivery delayed</span>
-          </div>
-          <p className="leading-relaxed">
-            Your registration was saved safely, but the code could not be sent right away. Tap Resend code below to try again.
-          </p>
-        </div>
+        <InlineNotice tone="warning" title="Account saved, email delivery delayed">
+          Your registration was saved safely, but the code could not be sent right away. Tap
+          Resend code below to try again.
+        </InlineNotice>
       )}
 
       {hasSessionConflict && user && (
-        <div
-          role="alert"
-          className="p-4 rounded-xl border border-[#F59E0B]/40 bg-[#FEF3C7]/60 dark:bg-[#451A03]/30 text-[13px] text-[#92400E] dark:text-[#FDE68A] space-y-3"
+        <InlineNotice
+          tone="warning"
+          title="Different account signed in"
+          actionLabel={`Sign out of ${user.email}`}
+          onAction={async () => {
+            await logout({ redirectTo: null });
+            window.location.reload();
+          }}
         >
-          <p className="leading-relaxed">
-            You are signed in as <strong>{user.email}</strong>. Sign out before verifying{' '}
-            <strong>{email}</strong>.
-          </p>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={async () => {
-              await logout({ redirectTo: null });
-              window.location.reload();
-            }}
-          >
-            Sign out of {user.email}
-          </Button>
-        </div>
+          You are signed in as <strong>{user.email}</strong>. Sign out before verifying{' '}
+          <strong>{email}</strong>.
+        </InlineNotice>
       )}
 
       {isResolving ? (
@@ -341,20 +308,14 @@ function VerifyCollegeContent() {
           <span>Loading campus details...</span>
         </div>
       ) : resolveError ? (
-        <div
-          role="alert"
-          className="p-4 rounded-xl border border-[#B91C1C]/25 bg-[#FEF2F2] dark:bg-[#450A0A]/40 text-[13px] text-[#991B1B] dark:text-[#FCA5A5] space-y-2"
+        <InlineNotice
+          tone="danger"
+          title="Unable to verify this email"
+          actionLabel="Return to registration"
+          onAction={() => void handleReturnToRegistration()}
         >
-          <p className="font-semibold">Unable to verify this email</p>
-          <p className="leading-relaxed">{resolveError}</p>
-          <Link
-            href="/register"
-            className="inline-flex items-center gap-1.5 pt-1 font-semibold underline"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-            Return to registration
-          </Link>
-        </div>
+          {resolveError}
+        </InlineNotice>
       ) : resolvedCollege ? (
         <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)]">
           <div className="min-w-0">
@@ -363,23 +324,25 @@ function VerifyCollegeContent() {
             </p>
             <p className="text-[12px] text-[var(--ll-ink-muted)]">
               {isManualMode
-                ? 'Admin review follows email verification'
+                ? 'Student profile & campus admin review follow email verification'
                 : resolvedCollege.domain
                 ? `Approved domain @${resolvedCollege.domain}`
                 : 'Verified campus'}
             </p>
           </div>
-          <Link
-            href="/register"
+          <button
+            type="button"
+            onClick={handleReturnToRegistration}
+            disabled={isChangingEmail}
             className="text-[13px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline shrink-0"
           >
             Change email
-          </Link>
+          </button>
         </div>
       ) : null}
 
       {sandboxEnabled && (
-        <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FEF3C7]/60 dark:bg-[#451A03]/30 p-3.5 flex items-start gap-2.5 text-[13px] text-[#78350F] dark:text-[#FDE68A]">
+        <div className="rounded-xl border border-[var(--ll-warning)]/35 bg-[var(--ll-warning-bg)] p-3.5 flex items-start gap-2.5 text-[13px] text-[var(--ll-warning)]">
           <KeyRound className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
             Local sandbox mode active. Enter test OTP{' '}
@@ -424,19 +387,21 @@ function VerifyCollegeContent() {
             otpCode.trim().length !== 6
           }
         >
-          {isManualMode ? 'Verify email and submit for review' : 'Complete verification'}
+          Continue to student profile
           <ArrowRight className="w-4 h-4" aria-hidden="true" />
         </Button>
       </form>
 
       <div className="pt-4 border-t border-[var(--ll-border)] flex flex-wrap items-center justify-between gap-3 text-[13px] text-[var(--ll-ink-muted)]">
-        <Link
-          href="/register"
+        <button
+          type="button"
+          onClick={handleReturnToRegistration}
+          disabled={isChangingEmail}
           className="inline-flex items-center gap-1 hover:text-[var(--ll-ink)] transition-colors"
         >
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
           Back to registration
-        </Link>
+        </button>
 
         <button
           type="button"

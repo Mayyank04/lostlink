@@ -4,6 +4,8 @@ import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/ten
 import { getAppBaseUrl } from '@/lib/config/env';
 import { sendAdminInvitationEmail } from '@/lib/email/provider';
 import { hashInvitationToken } from '@/lib/auth/invitation';
+import { syncUserHighestStaffRole } from '@/lib/auth/session';
+import { requireRecentAdminReauth } from '@/lib/auth/reauth';
 import { logger } from '@/lib/logger';
 import { UserRole, UserStatus, MembershipStatus, CollegeStatus } from '@prisma/client';
 import { z } from 'zod';
@@ -26,6 +28,7 @@ export async function POST(
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
+    requireRecentAdminReauth(req, user);
     const { id } = await params;
 
     const body = await req.json();
@@ -57,28 +60,12 @@ export async function POST(
       });
 
       if (existingUser) {
-        const updatedUser = await tx.user.update({
-          where: { id: existingUser.id },
-          data: {
-            role:
-              existingUser.role === UserRole.PLATFORM_ADMIN
-                ? UserRole.PLATFORM_ADMIN
-                : validated.role,
-          },
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            role: true,
-            status: true,
-          },
-        });
-
         await tx.collegeMembership.upsert({
           where: {
             userId_collegeId: { userId: existingUser.id, collegeId: college.id },
           },
           update: {
+            role: validated.role,
             status: MembershipStatus.VERIFIED,
             verifiedBy: user.email,
             verifiedAt: new Date(),
@@ -86,10 +73,24 @@ export async function POST(
           create: {
             userId: existingUser.id,
             collegeId: college.id,
+            role: validated.role,
             status: MembershipStatus.VERIFIED,
             verifiedBy: user.email,
             verifiedAt: new Date(),
             verificationMethod: 'PLATFORM_ADMIN_ASSIGNMENT',
+          },
+        });
+
+        await syncUserHighestStaffRole(tx, existingUser.id);
+
+        const updatedUser = await tx.user.findUniqueOrThrow({
+          where: { id: existingUser.id },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            status: true,
           },
         });
 

@@ -19,7 +19,7 @@ npm run doctor -- --prod
 # 2. Take a non-destructive backup before applying migrations (requires DIRECT_URL on port 5432)
 npm run db:backup
 
-# 3. Apply all forward Prisma migrations safely (includes automatic 35-table RLS lockdown; NEVER use db push or reset)
+# 3. Apply all 6 forward Prisma migrations safely (includes automatic 35-table RLS lockdown & Phase 06/07 additive columns; NEVER use db push or reset)
 npm run db:migrate:deploy
 npm run db:migrate:status
 
@@ -75,6 +75,7 @@ In **Vercel Project Settings → Environment Variables (Production)**, verify ev
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Server-only Supabase project URL & service role key |
 | `STORAGE_BUCKET_NAME` / `STORAGE_PRIVATE_BUCKET_NAME` | `lostlink-media` / `lostlink-private-evidence` |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` & `TURNSTILE_SECRET_KEY` | Set **both** together or **neither** (partial config fails closed) |
+| `NEXT_PUBLIC_VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | **Optional** — generate a P-256 VAPID keypair (`mailto:support@lostlink.cv`) to activate RFC 8291/8292 browser push alerts; leave unset if using in-app + Resend email alerts only |
 
 ---
 
@@ -97,7 +98,13 @@ Before opening access to real students:
 
 ---
 
-## 6. Optional Local GitHub CLI Installation (for Automated PR Creation)
+## 6. Optional Git History Scrub for Previously Committed `public/uploads` Test Assets
+
+Phase 05 (`final/05-student-marketplace-experience`) removed all 14 legacy student-upload JPEG files from `public/items/2026-11-01/` and `public/uploads/2026-11-01/` via authorized `git rm` so future builds and deployments bundle zero public upload assets. Because rewriting protected `main` history is prohibited without explicit owner authorization, if any of those historical `2026-11-01` JPEGs contained real student media, run `git filter-repo --invert-paths --path public/uploads --path public/items` from an authorized maintainer workstation during a planned maintenance window.
+
+---
+
+## 7. Optional Local GitHub CLI Installation (for Automated PR Creation)
 
 `gh` is not installed on this workstation. To allow automated PR creation and CI status inspection in future phases:
 

@@ -5,19 +5,30 @@ import {
   requireAuth,
   requireCollegeMembership,
   isCollegeAdminFor,
-  isCampusCustodyStaffFor,
   errorResponse,
 } from '@/lib/auth/tenant';
 import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
-import { triggerMatchingEngineForItem } from '@/lib/matching/matchEngine';
-import { CustodyStatus, ItemStatus } from '@prisma/client';
+import { itemService, extractTimeIncident } from '@/server/services/item.service';
+import { assertNotInMaintenanceMode } from '@/lib/config/platformSettings';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const updateItemSchema = z.object({
   title: z.string().trim().min(2).max(160).optional(),
+  category: z.string().trim().min(2).max(64).optional(),
+  brand: z.string().trim().max(80).optional().nullable(),
+  color: z.string().trim().max(64).optional().nullable(),
+  secondaryColor: z.string().trim().max(64).optional().nullable(),
   description: z.string().trim().min(5).max(2000).optional(),
+  dateIncident: z.string().min(4).optional(),
+  timeIncident: z.string().max(32).optional().nullable(),
+  campusId: z.string().optional().nullable(),
+  locationId: z.string().optional().nullable(),
+  locationDescription: z.string().trim().min(2).max(200).optional(),
+  locationSpecifics: z.string().trim().max(200).optional().nullable(),
+  officeLocationNotes: z.string().trim().max(300).optional().nullable(),
+  finderQuestions: z.array(z.string().trim().min(3).max(240)).max(3).optional().nullable(),
   status: z.enum(['OPEN', 'CLAIM_PENDING', 'RETURNED', 'CLOSED']).optional(),
   custodyStatus: z
     .enum([
@@ -27,7 +38,27 @@ const updateItemSchema = z.object({
       'RETURNED_TO_OWNER',
     ])
     .optional(),
-  locationDescription: z.string().trim().min(2).max(200).optional(),
+  depositedWithOffice: z.boolean().optional(),
+  images: z
+    .array(
+      z.object({
+        url: z.string().min(1).max(1024),
+        objectKey: z.string().max(512).optional(),
+        isPrimary: z.boolean().default(false),
+      })
+    )
+    .max(6)
+    .optional(),
+  privateEvidence: z
+    .array(
+      z.object({
+        evidenceType: z.string().trim().min(1).max(80),
+        description: z.string().trim().max(1000).optional().nullable(),
+        fileUrl: z.string().max(1024).optional().nullable(),
+      })
+    )
+    .max(6)
+    .optional(),
 });
 
 export async function GET(
@@ -84,13 +115,19 @@ export async function GET(
         category: item.category,
         brand: item.brand,
         color: item.color,
+        secondaryColor: item.secondaryColor,
         description: item.description,
         dateIncident: item.occurredAt.toISOString(),
+        timeIncident: extractTimeIncident(item.occurredAt),
+        locationId: item.locationId,
+        locationName: item.location?.name || null,
         locationDescription: item.locationBuilding,
+        locationSpecifics: item.locationSpecifics,
         status: item.status,
         custodyStatus: item.custodyStatus,
         finderQuestions: item.finderQuestions ? JSON.parse(item.finderQuestions) : [],
         depositedWithOffice: item.depositedWithOffice,
+        officeLocationNotes: item.officeLocationNotes,
         collegeId: item.collegeId,
         collegeName: item.college.name,
         campusId: item.campusId,
@@ -101,6 +138,11 @@ export async function GET(
         reporterEmail: isAdmin ? item.reporter.email : null,
         primaryImage: item.images[0]?.url || null,
         images: item.images.map((img) => img.url),
+        imageDetails: item.images.map((img) => ({
+          id: img.id,
+          url: img.url,
+          objectKey: img.objectKey,
+        })),
         privateEvidence: parsedEvidence,
         claims: canViewEvidence
           ? item.claims.map((c) => ({
@@ -115,6 +157,7 @@ export async function GET(
             }))
           : [],
         createdAt: item.createdAt.toISOString(),
+        updatedAt: item.updatedAt.toISOString(),
       },
     });
   } catch (error) {
@@ -128,23 +171,8 @@ export async function PATCH(
 ) {
   try {
     const user = await requireAuth(req);
+    await assertNotInMaintenanceMode(user);
     const { id } = await params;
-
-    const existing = await prisma.item.findUnique({ where: { id } });
-    if (!existing || existing.isArchived) {
-      return NextResponse.json({ error: 'Item not found' }, { status: 404 });
-    }
-
-    const isOwner = user.id === existing.reporterId;
-    const isAdmin = isCollegeAdminFor(user, existing.collegeId);
-    const isCustodyStaff = isCampusCustodyStaffFor(user, existing.collegeId);
-
-    if (!isOwner && !isAdmin && !isCustodyStaff) {
-      return NextResponse.json(
-        { error: 'You are not authorized to update this item report' },
-        { status: 403 }
-      );
-    }
 
     const body = await req.json().catch(() => null);
     const result = updateItemSchema.safeParse(body);
@@ -155,93 +183,35 @@ export async function PATCH(
       );
     }
 
-    const updateData: Record<string, unknown> = {};
-    let shouldRematch = false;
-    if (result.data.title && (isOwner || isAdmin)) {
-      updateData.name = result.data.title;
-      shouldRematch = true;
-    }
-    if (result.data.description && (isOwner || isAdmin)) {
-      updateData.description = result.data.description;
-      shouldRematch = true;
-    }
-    if (result.data.locationDescription && (isOwner || isAdmin)) {
-      updateData.locationBuilding = result.data.locationDescription;
-      shouldRematch = true;
-    }
-    if (result.data.custodyStatus) {
-      if (result.data.custodyStatus === CustodyStatus.RETURNED_TO_OWNER && !isAdmin && !isCustodyStaff) {
-        return NextResponse.json(
-          { error: 'Only verified handover completion or campus security staff can mark an item returned.' },
-          { status: 403 }
-        );
-      }
-      updateData.custodyStatus = result.data.custodyStatus;
-      updateData.depositedWithOffice =
-        result.data.custodyStatus === CustodyStatus.DEPOSITED_SECURITY_DESK ||
-        result.data.custodyStatus === CustodyStatus.DEPOSITED_LOST_FOUND_OFFICE;
-    }
-
-    if (result.data.status) {
-      if (!isAdmin) {
-        if (existing.status === ItemStatus.RETURNED || existing.status === ItemStatus.CLAIM_PENDING) {
-          return NextResponse.json(
-            {
-              error:
-                'Cannot change status while an active claim is pending or after the item has been returned.',
-            },
-            { status: 403 }
-          );
-        }
-        if (result.data.status === ItemStatus.RETURNED || result.data.status === ItemStatus.CLAIM_PENDING) {
-          return NextResponse.json(
-            {
-              error:
-                'Directly setting RETURNED or CLAIM_PENDING is not permitted. Use the verified claim and handover workflow.',
-            },
-            { status: 403 }
-          );
-        }
-      }
-      updateData.status = result.data.status;
-    }
-
-    const updated = await prisma.$transaction(async (tx) => {
-      const item = await tx.item.update({
-        where: { id },
-        data: updateData,
-      });
-
-      await tx.auditLog.create({
-        data: {
-          actorId: user.id,
-          collegeId: existing.collegeId,
-          action: 'ITEM_UPDATED',
-          resourceType: 'ITEM',
-          resourceId: id,
-          metadata: JSON.stringify({ updatedFields: Object.keys(updateData), updatedByRole: user.role }),
-        },
-      });
-
-      return item;
-    });
-
-    // Automatically re-run bounded matching when relevant item details change on an active report
-    if (shouldRematch && (updated.status === ItemStatus.OPEN || updated.status === ItemStatus.POTENTIAL_MATCH)) {
-      await triggerMatchingEngineForItem(updated.id).catch(() => {});
-    }
+    const updated = await itemService.updateReport(user, id, result.data);
 
     return NextResponse.json({
       message: 'Item updated successfully',
       item: {
         id: updated.id,
         reportNumber: updated.reportNumber,
+        type: updated.type,
         title: updated.name,
+        category: updated.category,
+        brand: updated.brand,
+        color: updated.color,
+        secondaryColor: updated.secondaryColor,
         description: updated.description,
+        dateIncident: updated.occurredAt.toISOString(),
+        timeIncident: extractTimeIncident(updated.occurredAt),
+        collegeId: updated.collegeId,
+        campusId: updated.campusId,
+        locationId: updated.locationId,
         locationDescription: updated.locationBuilding,
+        locationSpecifics: updated.locationSpecifics,
         status: updated.status,
         custodyStatus: updated.custodyStatus,
         depositedWithOffice: updated.depositedWithOffice,
+        officeLocationNotes: updated.officeLocationNotes,
+        finderQuestions: updated.finderQuestions ? JSON.parse(updated.finderQuestions) : [],
+        reporterId: updated.reporterId,
+        createdAt: updated.createdAt.toISOString(),
+        updatedAt: updated.updatedAt.toISOString(),
       },
     });
   } catch (error) {
@@ -257,43 +227,7 @@ export async function DELETE(
     const user = await requireAuth(req);
     const { id } = await params;
 
-    const existing = await prisma.item.findUnique({ where: { id } });
-    if (!existing || existing.isArchived) {
-      return NextResponse.json({ error: 'Item not found' }, { status: 404 });
-    }
-
-    const isOwner = user.id === existing.reporterId;
-    const isAdmin = isCollegeAdminFor(user, existing.collegeId);
-
-    if (!isOwner && !isAdmin) {
-      return NextResponse.json(
-        { error: 'You do not have permission to close this report' },
-        { status: 403 }
-      );
-    }
-
-    if (!isAdmin && existing.status === ItemStatus.RETURNED) {
-      return NextResponse.json(
-        { error: 'Returned reports cannot be closed by students.' },
-        { status: 400 }
-      );
-    }
-
-    await prisma.$transaction([
-      prisma.item.update({
-        where: { id },
-        data: { status: ItemStatus.CLOSED, isArchived: true },
-      }),
-      prisma.auditLog.create({
-        data: {
-          actorId: user.id,
-          collegeId: existing.collegeId,
-          action: 'ITEM_CLOSED',
-          resourceType: 'ITEM',
-          resourceId: id,
-        },
-      }),
-    ]);
+    await itemService.archiveItem(user, id);
 
     return NextResponse.json({ message: 'Item report closed successfully' });
   } catch (error) {

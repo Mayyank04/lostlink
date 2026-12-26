@@ -3,9 +3,11 @@ import { prisma } from '@/lib/db';
 import {
   requireAuth,
   resolveAuthorizedAdminCollegeId,
+  resolveAuthorizedStrictCollegeId,
   errorResponse,
   AuthError,
 } from '@/lib/auth/tenant';
+import { safeOptionalHttpUrlSchema } from '@/lib/validation/url';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
@@ -13,13 +15,13 @@ export const dynamic = 'force-dynamic';
 
 const updateCollegeSettingsSchema = z.object({
   collegeId: z.string().optional(),
-  contactEmail: z.string().email().optional().or(z.literal('')),
-  contactPhone: z.string().max(40).optional().nullable(),
-  address: z.string().max(250).optional().nullable(),
-  website: z.string().url().optional().or(z.literal('')),
+  contactEmail: z.string().trim().email('Valid contact email required').optional().or(z.literal('')),
+  contactPhone: z.string().trim().max(40).optional().nullable(),
+  address: z.string().trim().max(250).optional().nullable(),
+  website: safeOptionalHttpUrlSchema,
   primaryCampusId: z.string().optional(),
-  lostFoundDeskRoom: z.string().max(160).optional(),
-  operatingHours: z.string().max(160).optional(),
+  lostFoundDeskRoom: z.string().trim().max(160).optional(),
+  operatingHours: z.string().trim().max(160).optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -77,7 +79,7 @@ export async function GET(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const user = await requireAuth(req);
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const parsed = updateCollegeSettingsSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -87,7 +89,8 @@ export async function PATCH(req: NextRequest) {
     }
 
     const data = parsed.data;
-    const collegeId = resolveAuthorizedAdminCollegeId(user, data.collegeId);
+    // M-1 FIX: Strict COLLEGE_ADMIN / PLATFORM_ADMIN only (rejects COLLEGE_MODERATOR & CAMPUS_SECURITY)
+    const collegeId = resolveAuthorizedStrictCollegeId(user, data.collegeId);
     if (!collegeId) {
       throw new AuthError('collegeId is required.', 400);
     }
@@ -112,12 +115,17 @@ export async function PATCH(req: NextRequest) {
         },
       });
 
-      if (data.primaryCampusId && (data.lostFoundDeskRoom !== undefined || data.operatingHours !== undefined)) {
+      if (
+        data.primaryCampusId &&
+        (data.lostFoundDeskRoom !== undefined || data.operatingHours !== undefined)
+      ) {
         await tx.campus.updateMany({
           where: { id: data.primaryCampusId, collegeId },
           data: {
-            lostFoundDeskRoom: data.lostFoundDeskRoom,
-            operatingHours: data.operatingHours,
+            ...(data.lostFoundDeskRoom !== undefined
+              ? { lostFoundDeskRoom: data.lostFoundDeskRoom }
+              : {}),
+            ...(data.operatingHours !== undefined ? { operatingHours: data.operatingHours } : {}),
           },
         });
       }

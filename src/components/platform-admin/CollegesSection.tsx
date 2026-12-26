@@ -1,56 +1,101 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Building2,
   Plus,
-  Search,
-  CheckCircle2,
-  AlertTriangle,
-  Archive,
   RefreshCw,
-  Mail,
-  ExternalLink,
-  ShieldAlert,
   UserPlus,
   Edit2,
   Eye,
   Globe,
-  MapPin,
-  Building,
+  Archive,
+  ExternalLink,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
+import { Drawer } from '@/components/ui/Drawer';
+import { SearchInput } from '@/components/ui/SearchInput';
+import { DataTable, type DataTableColumn } from '@/components/ui/DataTable';
+import { Pagination } from '@/components/common/Pagination';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { AdminReauthModal } from '@/components/admin/AdminReauthModal';
 import { useToast } from '@/context/ToastContext';
 import { generateSlug } from '@/lib/utils/slug';
+import { toSafeExternalHref } from '@/lib/validation/url';
 
 export { generateSlug };
 
-export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: boolean }) {
+interface CollegeRow {
+  id: string;
+  name: string;
+  shortName?: string | null;
+  slug: string;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
+  institutionType?: string | null;
+  website?: string | null;
+  contactEmail?: string | null;
+  emailDomains?: string[];
+  status: string;
+  domainVerificationStatus?: string | null;
+  _count?: {
+    campuses?: number;
+    memberships?: number;
+    items?: number;
+  };
+  campuses?: Array<{ id: string; name: string }>;
+}
+
+interface CollegesSectionProps {
+  initialAddOpen?: boolean;
+  mfaEnabled?: boolean;
+}
+
+export function CollegesSection({
+  initialAddOpen = false,
+  mfaEnabled = false,
+}: CollegesSectionProps) {
   const { success, error } = useToast();
-  const [colleges, setColleges] = useState<any[]>([]);
+  const [colleges, setColleges] = useState<CollegeRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [countryFilter, setCountryFilter] = useState('');
-  const [availableCountries, setAvailableCountries] = useState<string[]>(['India', 'United States']);
+  const [availableCountries, setAvailableCountries] = useState<string[]>([
+    'India',
+    'United States',
+  ]);
   const [typeFilter, setTypeFilter] = useState('');
   const [domainVerificationFilter, setDomainVerificationFilter] = useState('');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [totalItems, setTotalItems] = useState(0);
 
-  // Modals
+  // Modals / Drawers
   const [addModalOpen, setAddModalOpen] = useState(initialAddOpen);
   const [editModalOpen, setEditModalOpen] = useState(false);
-  const [viewModalOpen, setViewModalOpen] = useState(false);
+  const [viewDrawerOpen, setViewDrawerOpen] = useState(false);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [domainModalOpen, setDomainModalOpen] = useState(false);
-  const [selectedCollege, setSelectedCollege] = useState<any>(null);
-  const [selectedDomainCollege, setSelectedDomainCollege] = useState<any>(null);
+  const [selectedCollege, setSelectedCollege] = useState<CollegeRow | null>(null);
+  const [selectedDomainCollege, setSelectedDomainCollege] = useState<CollegeRow | null>(null);
   const [newDomainInput, setNewDomainInput] = useState('');
   const [verificationReason, setVerificationReason] = useState('');
   const [isDomainSubmitting, setIsDomainSubmitting] = useState(false);
+
+  // Confirm Dialog & Reauth State
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    college: CollegeRow;
+    action: 'suspend' | 'archive';
+  } | null>(null);
+  const [reauthState, setReauthState] = useState<{
+    open: boolean;
+    description: string;
+    retry: () => Promise<void>;
+  }>({ open: false, description: '', retry: async () => {} });
 
   // Add College Form State
   const [name, setName] = useState('');
@@ -83,6 +128,9 @@ export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: b
   // Invite Admin State
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteName, setInviteName] = useState('');
+  const [inviteRole, setInviteRole] = useState<
+    'COLLEGE_ADMIN' | 'COLLEGE_MODERATOR' | 'CAMPUS_SECURITY'
+  >('COLLEGE_ADMIN');
 
   useEffect(() => {
     if (initialAddOpen) {
@@ -90,32 +138,37 @@ export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: b
     }
   }, [initialAddOpen]);
 
-  const loadColleges = async () => {
+  const loadColleges = useCallback(async () => {
     setIsLoading(true);
     try {
       const params = new URLSearchParams();
-      if (search) params.set('search', search);
+      if (search.trim()) params.set('search', search.trim());
       if (statusFilter) params.set('status', statusFilter);
       if (countryFilter) params.set('country', countryFilter);
       if (typeFilter) params.set('institutionType', typeFilter);
-      if (domainVerificationFilter) params.set('domainVerificationStatus', domainVerificationFilter);
+      if (domainVerificationFilter) {
+        params.set('domainVerificationStatus', domainVerificationFilter);
+      }
       params.set('page', page.toString());
       params.set('limit', '10');
 
-      const res = await fetch(`/api/platform-admin/colleges?${params.toString()}`);
+      const res = await fetch(`/api/platform-admin/colleges?${params.toString()}`, {
+        cache: 'no-store',
+      });
       const data = await res.json();
       if (data.success || Array.isArray(data.colleges)) {
         setColleges(data.colleges || []);
         setTotalPages(data.pagination?.totalPages || 1);
+        setTotalItems(data.pagination?.total || (data.colleges || []).length);
       } else {
-        error('Failed to load colleges', data.error);
+        error('Failed to load institutions', data.error);
       }
-    } catch (err: any) {
-      error('Error loading colleges', err.message);
+    } catch (err: unknown) {
+      error('Error loading institutions', err instanceof Error ? err.message : 'Network error');
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [search, statusFilter, countryFilter, typeFilter, domainVerificationFilter, page, error]);
 
   useEffect(() => {
     fetch('/api/colleges/locations')
@@ -129,22 +182,25 @@ export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: b
   }, []);
 
   useEffect(() => {
-    loadColleges();
-  }, [search, statusFilter, countryFilter, typeFilter, domainVerificationFilter, page]);
+    void loadColleges();
+  }, [loadColleges]);
 
-  const openDomainModal = (col: any) => {
+  const openDomainModal = (col: CollegeRow) => {
     setSelectedDomainCollege(col);
     setNewDomainInput('');
     setVerificationReason('Official institutional accreditation registry check');
     setDomainModalOpen(true);
   };
 
-  const handleDomainAction = async (action: string, domainParam?: string) => {
-    if (!selectedDomainCollege) return;
+  const executeDomainAction = async (
+    col: CollegeRow,
+    action: string,
+    domainParam?: string
+  ) => {
     setIsDomainSubmitting(true);
     try {
       const res = await fetch(
-        `/api/platform-admin/colleges/${selectedDomainCollege.id}/domain-verification`,
+        `/api/platform-admin/colleges/${col.id}/domain-verification`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -155,129 +211,29 @@ export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: b
           }),
         }
       );
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 403 && data.code === 'REAUTH_REQUIRED') {
+        setReauthState({
+          open: true,
+          description: `${action === 'REVOKE' ? 'revoke' : 'approve'} domain verification for ${col.name}`,
+          retry: () => executeDomainAction(col, action, domainParam),
+        });
+        return;
+      }
       if (res.ok && data.success) {
-        success('Domain Updated', data.message || 'Domain verification updated successfully.');
+        success('Domain updated', data.message || 'Domain verification updated.');
         if (data.college) {
           setSelectedDomainCollege(data.college);
         }
         setNewDomainInput('');
-        loadColleges();
-      } else {
-        error('Domain Action Failed', data.error || 'Failed to update domain verification.');
-      }
-    } catch (err: any) {
-      error('Network Error', err.message);
-    } finally {
-      setIsDomainSubmitting(false);
-    }
-  };
-
-  // Handle Add College Submit
-  const handleAddCollege = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSubmitting) return;
-
-    if (!name.trim()) {
-      error('Validation Error', 'College name is required');
-      return;
-    }
-
-    const cleanSlug = generateSlug(slug || shortName || name);
-    if (!cleanSlug || cleanSlug.length < 2) {
-      error('Validation Error', 'Tenant slug must be at least 2 characters');
-      return;
-    }
-
-    if (!emailDomains.trim()) {
-      error('Validation Error', 'At least one approved email domain is required');
-      return;
-    }
-
-    const rawDomains = emailDomains
-      .split(',')
-      .map((d) => d.trim().toLowerCase())
-      .filter(Boolean);
-
-    if (rawDomains.length === 0) {
-      error('Validation Error', 'At least one approved email domain is required');
-      return;
-    }
-
-    // Check for user emails in domain field (e.g. mayank@iilm.edu)
-    const emailWithAt = rawDomains.find((d) => d.includes('@'));
-    if (emailWithAt) {
-      const msg = `Enter domain only (e.g. 'iilm.edu'), not an email address like '${emailWithAt}'`;
-      setDomainError(msg);
-      error('Invalid Domain', msg);
-      return;
-    }
-
-    const domainRegex = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/i;
-    const invalidDomain = rawDomains.find((d) => !domainRegex.test(d));
-    if (invalidDomain) {
-      const msg = `"${invalidDomain}" is not a valid domain. Example: "iilm.edu" or "students.iilm.edu"`;
-      setDomainError(msg);
-      error('Invalid Domain Format', msg);
-      return;
-    }
-
-    // Validate admin email if provided
-    if (adminEmail.trim()) {
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(adminEmail.trim())) {
-        error('Invalid Administrator Email', 'Please provide a valid administrator email address');
-        return;
-      }
-    }
-
-    setDomainError(null);
-    setIsSubmitting(true);
-    try {
-      const payload: any = {
-        name: name.trim(),
-        shortName: shortName.trim() || undefined,
-        slug: cleanSlug,
-        emailDomains: rawDomains,
-        city: city.trim() || 'Main City',
-        state: state.trim() || 'State',
-        institutionType,
-        website: website.trim() || undefined,
-        contactEmail: contactEmail.trim() || undefined,
-        initialCampus: {
-          name: campusName.trim() || 'Main Campus',
-          code: campusCode.trim().toUpperCase() || 'MAIN',
-          addressLabel: `${name.trim()} - Main Hall`,
-          initialLocationName: locationName.trim() || 'Main Desk',
-        },
-      };
-
-      if (adminEmail.trim()) {
-        payload.collegeAdmin = {
-          email: adminEmail.trim().toLowerCase(),
-          name: adminName.trim() || 'College Administrator',
-        };
-      }
-
-      const res = await fetch('/api/platform-admin/colleges', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json();
-      if (res.status === 201 || data.success || data.college) {
-        success('College Onboarded', `Successfully added ${data.college?.name || name}!`);
-        setAddModalOpen(false);
-        resetAddForm();
         await loadColleges();
       } else {
-        error('Onboarding Failed', data.error || 'Server error provisioning tenant');
+        error('Domain action failed', data.error || 'Could not update domain verification.');
       }
-    } catch (err: any) {
-      error('Network Error', err.message || 'Failed to communicate with provisioning service');
+    } catch (err: unknown) {
+      error('Network error', err instanceof Error ? err.message : 'Request failed');
     } finally {
-      setIsSubmitting(false);
+      setIsDomainSubmitting(false);
     }
   };
 
@@ -299,7 +255,104 @@ export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: b
     setAdminName('');
   };
 
-  const openEditModal = (col: any) => {
+  const handleAddCollege = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+
+    if (!name.trim()) {
+      error('Validation error', 'Institution name is required.');
+      return;
+    }
+
+    const cleanSlug = generateSlug(slug || shortName || name);
+    if (!cleanSlug || cleanSlug.length < 2) {
+      error('Validation error', 'Tenant slug must be at least 2 characters.');
+      return;
+    }
+
+    const rawDomains = emailDomains
+      .split(',')
+      .map((d) => d.trim().toLowerCase())
+      .filter(Boolean);
+
+    if (rawDomains.length === 0) {
+      error('Validation error', 'At least one institutional email domain is required.');
+      return;
+    }
+
+    const emailWithAt = rawDomains.find((d) => d.includes('@'));
+    if (emailWithAt) {
+      const msg = `Enter domain only (e.g. 'iilm.edu'), not an email address like '${emailWithAt}'.`;
+      setDomainError(msg);
+      error('Invalid domain', msg);
+      return;
+    }
+
+    const domainRegex = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/i;
+    const invalidDomain = rawDomains.find((d) => !domainRegex.test(d));
+    if (invalidDomain) {
+      const msg = `"${invalidDomain}" is not a valid domain. Example: "iilm.edu".`;
+      setDomainError(msg);
+      error('Invalid domain format', msg);
+      return;
+    }
+
+    if (adminEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail.trim())) {
+      error('Invalid administrator email', 'Enter a valid administrator email address.');
+      return;
+    }
+
+    setDomainError(null);
+    setIsSubmitting(true);
+    try {
+      const payload: Record<string, unknown> = {
+        name: name.trim(),
+        shortName: shortName.trim() || undefined,
+        slug: cleanSlug,
+        emailDomains: rawDomains,
+        city: city.trim() || 'Greater Noida',
+        state: state.trim() || 'Uttar Pradesh',
+        institutionType,
+        website: website.trim() || undefined,
+        contactEmail: contactEmail.trim() || undefined,
+        initialCampus: {
+          name: campusName.trim() || 'Main Campus',
+          code: campusCode.trim().toUpperCase() || 'MAIN',
+          addressLabel: `${name.trim()} - Main Campus`,
+          initialLocationName: locationName.trim() || 'Main Desk',
+        },
+      };
+
+      if (adminEmail.trim()) {
+        payload.collegeAdmin = {
+          email: adminEmail.trim().toLowerCase(),
+          name: adminName.trim() || 'College Administrator',
+        };
+      }
+
+      const res = await fetch('/api/platform-admin/colleges', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (res.status === 201 || data.success || data.college) {
+        success('Institution onboarded', `Provisioned ${data.college?.name || name}.`);
+        setAddModalOpen(false);
+        resetAddForm();
+        await loadColleges();
+      } else {
+        error('Onboarding failed', data.error || 'Could not provision institution.');
+      }
+    } catch (err: unknown) {
+      error('Network error', err instanceof Error ? err.message : 'Request failed');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const openEditModal = (col: CollegeRow) => {
     setSelectedCollege(col);
     setEditName(col.name || '');
     setEditShortName(col.shortName || '');
@@ -322,154 +375,348 @@ export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: b
         .map((d) => d.trim().replace(/^@/, ''))
         .filter(Boolean);
 
-      const payload: any = {
-        name: editName.trim(),
-        shortName: editShortName.trim() || null,
-        website: editWebsite.trim() || undefined,
-        contactEmail: editContactEmail.trim() || undefined,
-        city: editCity.trim() || undefined,
-        state: editState.trim() || undefined,
-        emailDomains: domains.length > 0 ? domains : undefined,
-      };
-
       const res = await fetch(`/api/platform-admin/colleges/${selectedCollege.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json();
-      if (data.college || data.success) {
-        success('College Updated', `Successfully updated ${editName}!`);
-        setEditModalOpen(false);
-        loadColleges();
-      } else {
-        error('Update Failed', data.error || 'Server error');
-      }
-    } catch (err: any) {
-      error('Network Error', err.message);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const openViewModal = (col: any) => {
-    setSelectedCollege(col);
-    setViewModalOpen(true);
-  };
-
-  // Status Actions
-  const handleAction = async (collegeId: string, action: 'approve' | 'suspend' | 'reactivate' | 'archive') => {
-    try {
-      const res = await fetch(`/api/platform-admin/colleges/${collegeId}/${action}`, {
-        method: 'POST',
-      });
-      const data = await res.json();
-      if (data.success) {
-        success('Action Completed', data.message);
-        loadColleges();
-      } else {
-        error('Action Failed', data.error);
-      }
-    } catch (err: any) {
-      error('Error', err.message);
-    }
-  };
-
-  // Handle Invite Admin
-  const handleInviteAdmin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedCollege || !inviteEmail.trim()) return;
-
-    setIsSubmitting(true);
-    try {
-      const res = await fetch(`/api/platform-admin/colleges/${selectedCollege.id}/invite-admin`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: inviteEmail.trim(),
-          name: inviteName.trim() || 'College Administrator',
-          role: 'COLLEGE_ADMIN',
+          name: editName.trim(),
+          shortName: editShortName.trim() || null,
+          website: editWebsite.trim() || '',
+          contactEmail: editContactEmail.trim() || '',
+          city: editCity.trim() || undefined,
+          state: editState.trim() || undefined,
+          emailDomains: domains.length > 0 ? domains : undefined,
         }),
       });
 
       const data = await res.json();
-      if (data.success) {
-        success('Invitation Generated', data.message);
-        setInviteModalOpen(false);
-        setInviteEmail('');
-        setInviteName('');
-        loadColleges();
+      if (res.ok && (data.college || data.success)) {
+        success('Institution updated', `Saved changes to ${editName}.`);
+        setEditModalOpen(false);
+        await loadColleges();
       } else {
-        error('Invitation Failed', data.error);
+        error('Update failed', data.error || 'Could not update institution.');
       }
-    } catch (err: any) {
-      error('Network Error', err.message);
+    } catch (err: unknown) {
+      error('Network error', err instanceof Error ? err.message : 'Request failed');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  return (
-    <div className="space-y-6">
-      {/* Header and Controls */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-card">
-        <div>
-          <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-            <Building2 className="w-5 h-5 text-purple-600" />
-            Manage Federated Institutions
-          </h2>
-          <p className="text-xs text-slate-500 mt-1">
-            Unlimited logical multi-tenant college onboarding with atomic campus provisioning.
+  const executeStatusAction = async (
+    col: CollegeRow,
+    action: 'approve' | 'suspend' | 'reactivate' | 'archive'
+  ) => {
+    try {
+      const res = await fetch(`/api/platform-admin/colleges/${col.id}/${action}`, {
+        method: 'POST',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 403 && data.code === 'REAUTH_REQUIRED') {
+        setPendingConfirm(null);
+        setReauthState({
+          open: true,
+          description: `${action} institution ${col.name}`,
+          retry: () => executeStatusAction(col, action),
+        });
+        return;
+      }
+      if (res.ok && data.success) {
+        success('Institution updated', data.message);
+        setPendingConfirm(null);
+        await loadColleges();
+      } else {
+        error('Action failed', data.error || 'Request could not be completed.');
+      }
+    } catch (err: unknown) {
+      error('Network error', err instanceof Error ? err.message : 'Request failed');
+    }
+  };
+
+  const executeInviteAdmin = async (
+    col: CollegeRow,
+    email: string,
+    fullName: string,
+    role: 'COLLEGE_ADMIN' | 'COLLEGE_MODERATOR' | 'CAMPUS_SECURITY'
+  ) => {
+    setIsSubmitting(true);
+    try {
+      const res = await fetch(`/api/platform-admin/colleges/${col.id}/invite-admin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email.trim(),
+          name: fullName.trim() || 'College Administrator',
+          role,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 403 && data.code === 'REAUTH_REQUIRED') {
+        setReauthState({
+          open: true,
+          description: `assign ${role} access for ${col.name}`,
+          retry: () => executeInviteAdmin(col, email, fullName, role),
+        });
+        return;
+      }
+      if (res.ok && data.success) {
+        success('Staff access processed', data.message);
+        setInviteModalOpen(false);
+        setInviteEmail('');
+        setInviteName('');
+        setInviteRole('COLLEGE_ADMIN');
+        await loadColleges();
+      } else {
+        error('Invitation failed', data.error || 'Unable to assign administrator.');
+      }
+    } catch (err: unknown) {
+      error('Network error', err instanceof Error ? err.message : 'Request failed');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleInviteAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCollege || !inviteEmail.trim()) return;
+    await executeInviteAdmin(selectedCollege, inviteEmail, inviteName, inviteRole);
+  };
+
+  const columns: DataTableColumn<CollegeRow>[] = [
+    {
+      key: 'name',
+      header: 'Institution',
+      sortable: true,
+      sortValue: (row) => row.name,
+      render: (col) => (
+        <div className="min-w-[180px]">
+          <p className="font-semibold text-[var(--ll-ink)]">{col.name}</p>
+          <p className="text-[12px] text-[var(--ll-ink-muted)] mt-0.5">
+            <span className="font-mono text-[#163D30] dark:text-[#DAF69A]">{col.slug}</span>
+            {col.city || col.state ? ` · ${[col.city, col.state].filter(Boolean).join(', ')}` : ''}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button size="sm" variant="outline" onClick={loadColleges} className="text-xs">
-            <RefreshCw className="w-3.5 h-3.5 mr-1" />
+      ),
+    },
+    {
+      key: 'domains',
+      header: 'Domains',
+      render: (col) => (
+        <div className="flex flex-wrap gap-1 max-w-[200px]">
+          {(col.emailDomains || []).map((d) => (
+            <span
+              key={d}
+              className="px-2 py-0.5 rounded-md text-[12px] font-mono bg-[var(--ll-surface-subtle)] text-[var(--ll-ink)] border border-[var(--ll-border)]"
+            >
+              @{d}
+            </span>
+          ))}
+        </div>
+      ),
+    },
+    {
+      key: 'counts',
+      header: 'Scale',
+      render: (col) => (
+        <div className="text-[12.5px] text-[var(--ll-ink-muted)] whitespace-nowrap">
+          <span className="font-semibold text-[var(--ll-ink)]">
+            {col._count?.campuses ?? col.campuses?.length ?? 0}
+          </span>{' '}
+          campuses ·{' '}
+          <span className="font-semibold text-[var(--ll-ink)]">
+            {col._count?.memberships ?? 0}
+          </span>{' '}
+          members ·{' '}
+          <span className="font-semibold text-[var(--ll-ink)]">
+            {col._count?.items ?? 0}
+          </span>{' '}
+          reports
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      sortable: true,
+      sortValue: (row) => row.status,
+      render: (col) => (
+        <div className="flex flex-col gap-1 items-start">
+          <span
+            className={`px-2 py-0.5 rounded-md text-[12px] font-semibold ${
+              col.status === 'ACTIVE'
+                ? 'bg-[var(--ll-success-bg)] text-[var(--ll-success)]'
+                : col.status === 'PENDING'
+                ? 'bg-[var(--ll-warning-bg)] text-[var(--ll-warning)]'
+                : 'bg-[var(--ll-danger-bg)] text-[var(--ll-danger)]'
+            }`}
+          >
+            {col.status}
+          </span>
+          <span className="text-[12px] text-[var(--ll-ink-muted)]">
+            Domain: {col.domainVerificationStatus || 'PENDING'}
+          </span>
+        </div>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      render: (col) => (
+        <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-[230px]">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setSelectedCollege(col);
+              setViewDrawerOpen(true);
+            }}
+          >
+            <Eye className="w-3.5 h-3.5 mr-1" aria-hidden="true" />
+            View
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => openEditModal(col)}
+          >
+            <Edit2 className="w-3.5 h-3.5 mr-1" aria-hidden="true" />
+            Edit
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => openDomainModal(col)}
+          >
+            <Globe className="w-3.5 h-3.5 mr-1" aria-hidden="true" />
+            Domains
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setSelectedCollege(col);
+              setInviteModalOpen(true);
+            }}
+          >
+            <UserPlus className="w-3.5 h-3.5 mr-1" aria-hidden="true" />
+            Staff
+          </Button>
+          {col.status === 'PENDING' && (
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              onClick={() => void executeStatusAction(col, 'approve')}
+            >
+              Approve
+            </Button>
+          )}
+          {col.status === 'ACTIVE' && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setPendingConfirm({ college: col, action: 'suspend' })}
+              className="text-[var(--ll-warning)] border-[var(--ll-warning)]/40 hover:bg-[var(--ll-warning-bg)]"
+            >
+              Suspend
+            </Button>
+          )}
+          {col.status === 'SUSPENDED' && (
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              onClick={() => void executeStatusAction(col, 'reactivate')}
+            >
+              Reactivate
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setPendingConfirm({ college: col, action: 'archive' })}
+            aria-label={`Archive ${col.name}`}
+            title="Archive institution"
+            className="text-[var(--ll-danger)] hover:bg-[var(--ll-danger-bg)]"
+          >
+            <Archive className="w-4 h-4" aria-hidden="true" />
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  const safeWebsiteHref = toSafeExternalHref(selectedCollege?.website);
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-[22px] font-extrabold text-[var(--ll-ink)] tracking-[-0.02em] flex items-center gap-2">
+            <Building2 className="w-5 h-5 text-[#163D30] dark:text-[#DAF69A]" aria-hidden="true" />
+            Institutions &amp; tenants
+          </h1>
+          <p className="text-[13.5px] text-[var(--ll-ink-muted)] mt-0.5">
+            Provision campuses, verify institutional email domains, and manage tenant lifecycle states.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button type="button" size="sm" variant="outline" onClick={() => void loadColleges()}>
+            <RefreshCw className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
             Refresh
           </Button>
-          <Button size="sm" variant="primary" onClick={() => setAddModalOpen(true)} className="text-xs">
-            <Plus className="w-3.5 h-3.5 mr-1" />
-            Add College
+          <Button type="button" size="sm" variant="primary" onClick={() => setAddModalOpen(true)}>
+            <Plus className="w-4 h-4 mr-1" aria-hidden="true" />
+            Add institution
           </Button>
         </div>
       </div>
 
-      {/* Filters & Search */}
-      <div className="flex flex-col sm:flex-row items-center gap-3">
-        <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search by name, slug, domain..."
+      {/* Filters */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+        <div className="md:col-span-4">
+          <SearchInput
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+            onChange={(val) => {
+              setSearch(val);
+              setPage(1);
+            }}
+            placeholder="Search by name, slug, or domain..."
           />
         </div>
         <select
+          aria-label="Filter by institution status"
           value={statusFilter}
           onChange={(e) => {
             setStatusFilter(e.target.value);
             setPage(1);
           }}
-          className="w-full sm:w-36 py-2 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+          className="md:col-span-2 h-11 px-3 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[13.5px] text-[var(--ll-ink)]"
         >
-          <option value="">All Statuses</option>
+          <option value="">All statuses</option>
           <option value="ACTIVE">Active</option>
           <option value="PENDING">Pending</option>
           <option value="SUSPENDED">Suspended</option>
         </select>
 
         <select
+          aria-label="Filter by country"
           value={countryFilter}
           onChange={(e) => {
             setCountryFilter(e.target.value);
             setPage(1);
           }}
-          className="w-full sm:w-36 py-2 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+          className="md:col-span-2 h-11 px-3 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[13.5px] text-[var(--ll-ink)]"
         >
-          <option value="">All Countries</option>
+          <option value="">All countries</option>
           {availableCountries.map((c) => (
             <option key={c} value={c}>
               {c}
@@ -478,14 +725,15 @@ export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: b
         </select>
 
         <select
+          aria-label="Filter by institution type"
           value={typeFilter}
           onChange={(e) => {
             setTypeFilter(e.target.value);
             setPage(1);
           }}
-          className="w-full sm:w-36 py-2 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+          className="md:col-span-2 h-11 px-3 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[13.5px] text-[var(--ll-ink)]"
         >
-          <option value="">All Types</option>
+          <option value="">All types</option>
           <option value="University">University</option>
           <option value="College">College</option>
           <option value="Polytechnic">Polytechnic</option>
@@ -493,197 +741,53 @@ export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: b
         </select>
 
         <select
+          aria-label="Filter by domain verification"
           value={domainVerificationFilter}
           onChange={(e) => {
             setDomainVerificationFilter(e.target.value);
             setPage(1);
           }}
-          className="w-full sm:w-40 py-2 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+          className="md:col-span-2 h-11 px-3 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[13.5px] text-[var(--ll-ink)]"
         >
-          <option value="">All Verification</option>
-          <option value="VERIFIED">Verified Domains</option>
-          <option value="PENDING_VERIFICATION">Pending Verification</option>
-          <option value="UNDER_REVIEW">Under Review</option>
+          <option value="">All domain states</option>
+          <option value="VERIFIED">Verified</option>
+          <option value="PENDING_VERIFICATION">Pending</option>
+          <option value="UNDER_REVIEW">Under review</option>
           <option value="REJECTED">Rejected</option>
         </select>
       </div>
 
-      {/* Colleges Table */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-card">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase text-[10px] tracking-wider">
-              <tr>
-                <th className="p-3.5">Institution</th>
-                <th className="p-3.5">Domains</th>
-                <th className="p-3.5">Campuses / Locations</th>
-                <th className="p-3.5">Students</th>
-                <th className="p-3.5">Reports</th>
-                <th className="p-3.5">Status</th>
-                <th className="p-3.5">Verification</th>
-                <th className="p-3.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={7} className="p-8 text-center text-slate-400">
-                    Loading institutions...
-                  </td>
-                </tr>
-              ) : colleges.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="p-8 text-center text-slate-400">
-                    No colleges found matching search criteria.
-                  </td>
-                </tr>
-              ) : (
-                colleges.map((col) => (
-                  <tr key={col.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
-                    <td className="p-3.5">
-                      <p className="font-bold text-slate-900 dark:text-white">{col.name}</p>
-                      <p className="text-[10px] text-slate-400">
-                        slug: <span className="font-mono text-purple-600">{col.slug}</span> • {col.city}, {col.state}
-                      </p>
-                    </td>
-                    <td className="p-3.5">
-                      <div className="flex flex-wrap gap-1">
-                        {col.emailDomains?.map((d: string) => (
-                          <span
-                            key={d}
-                            className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800"
-                          >
-                            @{d}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="p-3.5">
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">
-                        {col._count?.campuses || col.campuses?.length || 0} Campuses
-                      </span>
-                    </td>
-                    <td className="p-3.5 font-semibold text-slate-700 dark:text-slate-300">
-                      {col._count?.memberships || 0}
-                    </td>
-                    <td className="p-3.5 font-semibold text-slate-700 dark:text-slate-300">
-                      {col._count?.items || 0}
-                    </td>
-                    <td className="p-3.5">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          col.status === 'ACTIVE'
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                            : col.status === 'PENDING'
-                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                            : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
-                        }`}
-                      >
-                        {col.status}
-                      </span>
-                    </td>
-                    <td className="p-3.5">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          col.domainVerificationStatus === 'VERIFIED'
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                            : col.domainVerificationStatus === 'UNDER_REVIEW'
-                            ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
-                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                        }`}
-                      >
-                        {col.domainVerificationStatus || 'PENDING'}
-                      </span>
-                    </td>
-                    <td className="p-3.5 text-right space-x-1">
-                      <button
-                        onClick={() => openViewModal(col)}
-                        className="px-2 py-1 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 hover:bg-slate-200"
-                        title="View Profile"
-                      >
-                        <Eye className="w-3.5 h-3.5 inline mr-1" />
-                        View
-                      </button>
-                      <button
-                        onClick={() => openEditModal(col)}
-                        className="px-2 py-1 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 hover:bg-blue-100"
-                        title="Edit Institution"
-                      >
-                        <Edit2 className="w-3.5 h-3.5 inline mr-1" />
-                        Edit
-                      </button>
-                      <button
-                        onClick={() => openDomainModal(col)}
-                        className="px-2 py-1 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 hover:bg-emerald-100"
-                        title="Manage Institutional Domains"
-                      >
-                        <Globe className="w-3.5 h-3.5 inline mr-1" />
-                        Domains
-                      </button>
-                      {col.status === 'PENDING' && (
-                        <button
-                          onClick={() => handleAction(col.id, 'approve')}
-                          className="px-2 py-1 rounded text-[11px] font-semibold bg-emerald-600 text-white hover:bg-emerald-700"
-                        >
-                          Approve
-                        </button>
-                      )}
-                      {col.status === 'ACTIVE' && (
-                        <button
-                          onClick={() => handleAction(col.id, 'suspend')}
-                          className="px-2 py-1 rounded text-[11px] font-semibold bg-amber-600 text-white hover:bg-amber-700"
-                        >
-                          Suspend
-                        </button>
-                      )}
-                      {col.status === 'SUSPENDED' && (
-                        <button
-                          onClick={() => handleAction(col.id, 'reactivate')}
-                          className="px-2 py-1 rounded text-[11px] font-semibold bg-blue-600 text-white hover:bg-blue-700"
-                        >
-                          Reactivate
-                        </button>
-                      )}
-                      <button
-                        onClick={() => {
-                          setSelectedCollege(col);
-                          setInviteModalOpen(true);
-                        }}
-                        className="px-2 py-1 rounded text-[11px] font-semibold bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 hover:bg-purple-100"
-                        title="Invite or assign college admin"
-                      >
-                        <UserPlus className="w-3.5 h-3.5 inline mr-1" />
-                        Admin
-                      </button>
-                      <button
-                        onClick={() => handleAction(col.id, 'archive')}
-                        className="px-2 py-1 rounded text-[11px] font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                        title="Archive college"
-                      >
-                        <Archive className="w-3.5 h-3.5 inline" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <DataTable
+        columns={columns}
+        data={colleges}
+        keyExtractor={(row) => row.id}
+        caption="Federated institutions directory"
+        isLoading={isLoading}
+        emptyTitle="No institutions match your filters"
+        emptyDescription="Clear active search or status filters, or onboard a new university tenant."
+      />
 
-      {/* Add College Modal */}
+      <Pagination
+        currentPage={page}
+        totalPages={totalPages}
+        totalItems={totalItems}
+        itemsPerPage={10}
+        onPageChange={setPage}
+      />
+
+      {/* Add Institution Modal */}
       <Modal
         isOpen={addModalOpen}
         onClose={() => setAddModalOpen(false)}
-        title="Onboard New Institution Tenant"
-        description="Provision a college with active domains, campus hierarchy, and administrative credentials."
+        title="Onboard new institution"
+        description="Provision a university tenant with initial campus, desk location, and optional administrator."
         maxWidth="lg"
       >
-        <form onSubmit={handleAddCollege} className="space-y-4 text-xs">
+        <form onSubmit={handleAddCollege} className="space-y-4 text-[13.5px]">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Input
-              label="College Name *"
-              placeholder="e.g. Carnegie Mellon University"
+              label="Institution name *"
+              placeholder="e.g. IILM University, Greater Noida"
               value={name}
               onChange={(e) => {
                 const val = e.target.value;
@@ -695,8 +799,8 @@ export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: b
               required
             />
             <Input
-              label="Short Name / Abbr"
-              placeholder="e.g. CMU, MIT"
+              label="Short name"
+              placeholder="e.g. IILM"
               value={shortName}
               onChange={(e) => {
                 const val = e.target.value;
@@ -706,28 +810,23 @@ export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: b
                 }
               }}
             />
-            <div>
-              <Input
-                label="Tenant Slug *"
-                placeholder="e.g. cmu"
-                value={slug}
-                onChange={(e) => {
-                  setSlugManuallyEdited(true);
-                  setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''));
-                }}
-                required
-              />
-              <p className="text-[10px] text-slate-400 mt-0.5">
-                URL identifier (auto-derived or custom)
-              </p>
-            </div>
+            <Input
+              label="Tenant slug *"
+              placeholder="e.g. iilm-greater-noida"
+              value={slug}
+              onChange={(e) => {
+                setSlugManuallyEdited(true);
+                setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''));
+              }}
+              required
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Input
-                label="Approved Email Domains * (comma-separated)"
-                placeholder="e.g. cmu.edu, andrew.cmu.edu"
+                label="Candidate email domains * (comma-separated)"
+                placeholder="e.g. iilm.edu"
                 value={emailDomains}
                 onChange={(e) => {
                   setEmailDomains(e.target.value);
@@ -735,41 +834,40 @@ export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: b
                 }}
                 required
               />
-              <p className="text-[10px] text-slate-500 mt-0.5">
-                Institutional domains only (e.g. &apos;iilm.edu&apos;). Do not include &apos;@&apos; or emails.
-              </p>
               {domainError && (
-                <p className="text-[10px] text-rose-600 font-semibold mt-1">
-                  {domainError}
-                </p>
+                <p className="text-[12px] text-[var(--ll-danger)] font-medium mt-1">{domainError}</p>
               )}
             </div>
             <div>
-              <label className="block text-slate-700 dark:text-slate-300 font-medium mb-1">
-                Institution Type
+              <label
+                htmlFor="add-college-type"
+                className="block text-[13px] font-medium text-[var(--ll-ink)] mb-1.5"
+              >
+                Institution type
               </label>
               <select
+                id="add-college-type"
                 value={institutionType}
                 onChange={(e) => setInstitutionType(e.target.value)}
-                className="w-full py-2 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                className="w-full h-11 px-3 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[14px] text-[var(--ll-ink)]"
               >
                 <option value="University">University</option>
                 <option value="College">College</option>
                 <option value="Polytechnic">Polytechnic</option>
-                <option value="Institute">Institute of Technology</option>
+                <option value="Institute">Institute</option>
               </select>
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
-              label="Official Website"
-              placeholder="https://www.institution.edu"
+              label="Official website (https://)"
+              placeholder="https://iilm.ac.in"
               value={website}
               onChange={(e) => setWebsite(e.target.value)}
             />
             <Input
-              label="Official Contact Email"
+              label="Support contact email"
               placeholder="lostfound@institution.edu"
               value={contactEmail}
               onChange={(e) => setContactEmail(e.target.value)}
@@ -777,261 +875,235 @@ export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: b
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="City"
-              placeholder="e.g. Pittsburgh"
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
-            />
-            <Input
-              label="State / Region"
-              placeholder="e.g. Pennsylvania"
-              value={state}
-              onChange={(e) => setState(e.target.value)}
-            />
+            <Input label="City" placeholder="Greater Noida" value={city} onChange={(e) => setCity(e.target.value)} />
+            <Input label="State / region" placeholder="Uttar Pradesh" value={state} onChange={(e) => setState(e.target.value)} />
           </div>
 
-          <div className="border-t border-slate-100 dark:border-slate-800 pt-3">
-            <p className="font-bold text-slate-900 dark:text-white mb-2">Initial Campus & Return Desk</p>
+          <div className="border-t border-[var(--ll-border)] pt-3.5 space-y-2.5">
+            <p className="font-semibold text-[var(--ll-ink)]">Initial campus &amp; custody desk</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Input
-                label="Campus Name"
-                placeholder="Main Campus"
-                value={campusName}
-                onChange={(e) => setCampusName(e.target.value)}
-              />
-              <Input
-                label="Campus Code"
-                placeholder="MAIN"
-                value={campusCode}
-                onChange={(e) => setCampusCode(e.target.value)}
-              />
-              <Input
-                label="Primary Desk Room"
-                placeholder="Main Security / Desk"
-                value={locationName}
-                onChange={(e) => setLocationName(e.target.value)}
-              />
+              <Input label="Campus name" value={campusName} onChange={(e) => setCampusName(e.target.value)} />
+              <Input label="Campus code" value={campusCode} onChange={(e) => setCampusCode(e.target.value)} />
+              <Input label="Primary desk" value={locationName} onChange={(e) => setLocationName(e.target.value)} />
             </div>
           </div>
 
-          <div className="border-t border-slate-100 dark:border-slate-800 pt-3">
-            <p className="font-bold text-slate-900 dark:text-white mb-2">Initial College Administrator (Optional)</p>
+          <div className="border-t border-[var(--ll-border)] pt-3.5 space-y-2.5">
+            <p className="font-semibold text-[var(--ll-ink)]">Initial university administrator (optional)</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input
-                label="Administrator Email"
-                placeholder="admin@college.edu"
-                value={adminEmail}
-                onChange={(e) => setAdminEmail(e.target.value)}
-              />
-              <Input
-                label="Administrator Name"
-                placeholder="Dr. Alex Rivera"
-                value={adminName}
-                onChange={(e) => setAdminName(e.target.value)}
-              />
+              <Input label="Administrator email" placeholder="admin@institution.edu" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} />
+              <Input label="Administrator name" placeholder="Dr. Alex Rivera" value={adminName} onChange={(e) => setAdminName(e.target.value)} />
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--ll-border)]">
             <Button size="sm" variant="outline" type="button" onClick={() => setAddModalOpen(false)}>
               Cancel
             </Button>
-            <Button size="sm" variant="primary" type="submit" disabled={isSubmitting}>
-              {isSubmitting ? 'Provisioning Tenant...' : 'Provision Institution Tenant'}
+            <Button size="sm" variant="primary" type="submit" isLoading={isSubmitting}>
+              Provision institution
             </Button>
           </div>
         </form>
       </Modal>
 
-      {/* Invite Admin Modal */}
+      {/* Invite / Assign Staff Modal */}
       <Modal
         isOpen={inviteModalOpen}
         onClose={() => setInviteModalOpen(false)}
-        title={`Invite Admin for ${selectedCollege?.name}`}
-        description="Assign an existing user or generate a 14-day cryptographic invitation token."
+        title={`Assign institutional staff — ${selectedCollege?.name || ''}`}
+        description="Assign an existing verified user or issue a 14-day single-use staff invitation."
         maxWidth="md"
       >
-        <form onSubmit={handleInviteAdmin} className="space-y-4 text-xs">
+        <form onSubmit={handleInviteAdmin} className="space-y-4">
           <Input
-            label="Administrator Email *"
-            placeholder="admin@institution.edu"
+            label="Staff email *"
+            type="email"
+            placeholder="officer@institution.edu"
             value={inviteEmail}
             onChange={(e) => setInviteEmail(e.target.value)}
+            required
           />
           <Input
-            label="Administrator Full Name"
-            placeholder="Official Name"
+            label="Full name"
+            placeholder="Official name"
             value={inviteName}
             onChange={(e) => setInviteName(e.target.value)}
           />
+          <div>
+            <label
+              htmlFor="college-invite-role"
+              className="block text-[13px] font-medium text-[var(--ll-ink)] mb-1.5"
+            >
+              Institutional role
+            </label>
+            <select
+              id="college-invite-role"
+              value={inviteRole}
+              onChange={(e) =>
+                setInviteRole(
+                  e.target.value as 'COLLEGE_ADMIN' | 'COLLEGE_MODERATOR' | 'CAMPUS_SECURITY'
+                )
+              }
+              className="w-full h-11 px-3 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[14px] text-[var(--ll-ink)]"
+            >
+              <option value="COLLEGE_ADMIN">University Administrator (COLLEGE_ADMIN)</option>
+              <option value="COLLEGE_MODERATOR">Campus Moderator (COLLEGE_MODERATOR)</option>
+              <option value="CAMPUS_SECURITY">Campus Security Desk (CAMPUS_SECURITY)</option>
+            </select>
+          </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--ll-border)]">
             <Button size="sm" variant="outline" type="button" onClick={() => setInviteModalOpen(false)}>
               Cancel
             </Button>
-            <Button size="sm" variant="primary" type="submit" disabled={isSubmitting || !inviteEmail.trim()}>
-              {isSubmitting ? 'Sending...' : 'Issue Administrator Invitation'}
+            <Button size="sm" variant="primary" type="submit" isLoading={isSubmitting} disabled={!inviteEmail.trim()}>
+              Assign / send invite
             </Button>
           </div>
         </form>
       </Modal>
 
-      {/* Edit College Modal */}
+      {/* Edit Institution Modal */}
       <Modal
         isOpen={editModalOpen}
         onClose={() => setEditModalOpen(false)}
-        title={`Edit Institution: ${selectedCollege?.name}`}
-        description="Update institution name, short abbreviation, domains, contact info, and website."
+        title={`Edit institution — ${selectedCollege?.name || ''}`}
+        description="Update institution details, domains, official HTTPS website, and support contact."
         maxWidth="md"
       >
-        <form onSubmit={handleEditCollege} className="space-y-4 text-xs">
-          <Input
-            label="College Official Name *"
-            value={editName}
-            onChange={(e) => setEditName(e.target.value)}
-          />
-          <Input
-            label="Short Name / Abbreviation"
-            placeholder="e.g. CMU, MIT, Apex Tech"
-            value={editShortName}
-            onChange={(e) => setEditShortName(e.target.value)}
-          />
-          <Input
-            label="Approved Email Domains (comma-separated)"
-            placeholder="e.g. cmu.edu, andrew.cmu.edu"
-            value={editDomains}
-            onChange={(e) => setEditDomains(e.target.value)}
-          />
+        <form onSubmit={handleEditCollege} className="space-y-4">
+          <Input label="Official name *" value={editName} onChange={(e) => setEditName(e.target.value)} required />
+          <Input label="Short name" value={editShortName} onChange={(e) => setEditShortName(e.target.value)} />
+          <Input label="Email domains (comma-separated)" value={editDomains} onChange={(e) => setEditDomains(e.target.value)} />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="Official Website"
-              placeholder="https://institution.edu"
-              value={editWebsite}
-              onChange={(e) => setEditWebsite(e.target.value)}
-            />
-            <Input
-              label="Contact Email"
-              placeholder="lostfound@institution.edu"
-              value={editContactEmail}
-              onChange={(e) => setEditContactEmail(e.target.value)}
-            />
+            <Input label="Official website (https://)" value={editWebsite} onChange={(e) => setEditWebsite(e.target.value)} />
+            <Input label="Support email" value={editContactEmail} onChange={(e) => setEditContactEmail(e.target.value)} />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="City"
-              value={editCity}
-              onChange={(e) => setEditCity(e.target.value)}
-            />
-            <Input
-              label="State / Region"
-              value={editState}
-              onChange={(e) => setEditState(e.target.value)}
-            />
+            <Input label="City" value={editCity} onChange={(e) => setEditCity(e.target.value)} />
+            <Input label="State / region" value={editState} onChange={(e) => setEditState(e.target.value)} />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--ll-border)]">
             <Button size="sm" variant="outline" type="button" onClick={() => setEditModalOpen(false)}>
               Cancel
             </Button>
-            <Button size="sm" variant="primary" type="submit" disabled={isSubmitting || !editName.trim()}>
-              {isSubmitting ? 'Saving...' : 'Save Changes'}
+            <Button size="sm" variant="primary" type="submit" isLoading={isSubmitting} disabled={!editName.trim()}>
+              Save changes
             </Button>
           </div>
         </form>
       </Modal>
 
-      {/* View College Profile Modal */}
-      <Modal
-        isOpen={viewModalOpen}
-        onClose={() => setViewModalOpen(false)}
-        title={`Institution Profile: ${selectedCollege?.name}`}
-        description={`Tenant Slug: ${selectedCollege?.slug} • Status: ${selectedCollege?.status}`}
-        maxWidth="md"
+      {/* Institution Profile Drawer */}
+      <Drawer
+        isOpen={viewDrawerOpen}
+        onClose={() => setViewDrawerOpen(false)}
+        title={selectedCollege?.name || 'Institution profile'}
+        description={selectedCollege ? `${selectedCollege.slug} · ${selectedCollege.status}` : undefined}
+        size="md"
       >
-        <div className="space-y-3 text-xs">
-          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 space-y-2.5 border border-slate-100 dark:border-slate-800">
-            <div className="flex justify-between items-center py-1 border-b border-slate-200/50 dark:border-slate-700/50">
-              <span className="text-slate-500">Short Name:</span>
-              <span className="font-bold text-slate-900 dark:text-white">{selectedCollege?.shortName || 'None assigned'}</span>
+        {selectedCollege && (
+          <dl className="space-y-3 text-[13.5px]">
+            <div className="p-3.5 rounded-xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] space-y-2.5">
+              <div className="flex justify-between gap-2">
+                <dt className="text-[var(--ll-ink-muted)]">Short name</dt>
+                <dd className="font-semibold text-[var(--ll-ink)]">{selectedCollege.shortName || '—'}</dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-[var(--ll-ink-muted)]">Location</dt>
+                <dd className="font-medium text-[var(--ll-ink)] text-right">
+                  {[selectedCollege.city, selectedCollege.state, selectedCollege.country]
+                    .filter(Boolean)
+                    .join(', ') || '—'}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-[var(--ll-ink-muted)]">Domains</dt>
+                <dd className="font-mono text-[12.5px] text-[#163D30] dark:text-[#DAF69A] text-right">
+                  {selectedCollege.emailDomains?.join(', ') || 'None'}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2 items-center">
+                <dt className="text-[var(--ll-ink-muted)]">Website</dt>
+                <dd className="text-right">
+                  {safeWebsiteHref ? (
+                    <a
+                      href={safeWebsiteHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-[#163D30] dark:text-[#DAF69A] hover:underline"
+                    >
+                      {safeWebsiteHref}
+                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    </a>
+                  ) : (
+                    <span className="text-[var(--ll-ink-muted)]">Not configured</span>
+                  )}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-[var(--ll-ink-muted)]">Campuses</dt>
+                <dd className="font-semibold tabular-nums text-[var(--ll-ink)]">
+                  {selectedCollege._count?.campuses ?? selectedCollege.campuses?.length ?? 0}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-[var(--ll-ink-muted)]">Enrolled members</dt>
+                <dd className="font-semibold tabular-nums text-[var(--ll-ink)]">
+                  {selectedCollege._count?.memberships ?? 0}
+                </dd>
+              </div>
             </div>
-            <div className="flex justify-between items-center py-1 border-b border-slate-200/50 dark:border-slate-700/50">
-              <span className="text-slate-500">Location:</span>
-              <span className="font-semibold text-slate-800 dark:text-slate-200">{selectedCollege?.city}, {selectedCollege?.state} ({selectedCollege?.country || 'USA'})</span>
-            </div>
-            <div className="flex justify-between items-center py-1 border-b border-slate-200/50 dark:border-slate-700/50">
-              <span className="text-slate-500">Official Domains:</span>
-              <span className="font-mono text-purple-600 font-semibold">{selectedCollege?.emailDomains?.join(', ')}</span>
-            </div>
-            <div className="flex justify-between items-center py-1 border-b border-slate-200/50 dark:border-slate-700/50">
-              <span className="text-slate-500">Website:</span>
-              <span className="font-semibold text-blue-600">{selectedCollege?.website || 'Not provided'}</span>
-            </div>
-            <div className="flex justify-between items-center py-1 border-b border-slate-200/50 dark:border-slate-700/50">
-              <span className="text-slate-500">Campuses / Return Desks:</span>
-              <span className="font-bold text-slate-900 dark:text-white">{selectedCollege?._count?.campuses || selectedCollege?.campuses?.length || 0}</span>
-            </div>
-            <div className="flex justify-between items-center py-1">
-              <span className="text-slate-500">Total Enrolled Members:</span>
-              <span className="font-bold text-purple-600">{selectedCollege?._count?.memberships || 0}</span>
-            </div>
-          </div>
-          <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
-            <Button size="sm" variant="outline" onClick={() => setViewModalOpen(false)}>
-              Close
-            </Button>
-          </div>
-        </div>
-      </Modal>
+          </dl>
+        )}
+      </Drawer>
 
-      {/* Domain Verification Management Modal */}
+      {/* Domain Governance Modal */}
       <Modal
         isOpen={domainModalOpen}
         onClose={() => setDomainModalOpen(false)}
-        title={`Domain Governance — ${selectedDomainCollege?.name || 'Institution'}`}
-        description="Verify, approve, or manage authorized institutional email domains for student authentication."
+        title={`Domain governance — ${selectedDomainCollege?.name || ''}`}
+        description="Verify, approve, add, or revoke institutional email domains."
         maxWidth="md"
       >
         {selectedDomainCollege && (
-          <div className="space-y-4 text-xs">
-            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-700 dark:text-slate-300">Verification Status</span>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                    selectedDomainCollege.domainVerificationStatus === 'VERIFIED'
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                  }`}
-                >
-                  {selectedDomainCollege.domainVerificationStatus || 'PENDING'}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500">
-                {selectedDomainCollege.domainVerificationStatus === 'VERIFIED'
-                  ? 'Students can register and sign in using authorized institutional domains.'
-                  : 'Student registration is locked until domain verification is approved.'}
-              </p>
+          <div className="space-y-4 text-[13.5px]">
+            <div className="p-3.5 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface-subtle)] flex items-center justify-between">
+              <span className="font-medium text-[var(--ll-ink)]">Verification status</span>
+              <span
+                className={`px-2.5 py-0.5 rounded-md text-[12px] font-semibold ${
+                  selectedDomainCollege.domainVerificationStatus === 'VERIFIED'
+                    ? 'bg-[var(--ll-success-bg)] text-[var(--ll-success)]'
+                    : 'bg-[var(--ll-warning-bg)] text-[var(--ll-warning)]'
+                }`}
+              >
+                {selectedDomainCollege.domainVerificationStatus || 'PENDING'}
+              </span>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-                Authorized Domains ({selectedDomainCollege.emailDomains?.length || 0})
-              </label>
+            <div className="space-y-2">
+              <p className="text-[13px] font-semibold text-[var(--ll-ink)]">
+                Configured domains ({selectedDomainCollege.emailDomains?.length || 0})
+              </p>
               <div className="space-y-1.5">
-                {selectedDomainCollege.emailDomains?.map((dom: string) => (
+                {(selectedDomainCollege.emailDomains || []).map((dom) => (
                   <div
                     key={dom}
-                    className="flex items-center justify-between p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                    className="flex items-center justify-between px-3 py-2 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)]"
                   >
-                    <span className="font-mono text-purple-700 dark:text-purple-300 font-semibold">
+                    <span className="font-mono text-[13px] font-semibold text-[var(--ll-ink)]">
                       @{dom}
                     </span>
                     <button
                       type="button"
-                      disabled={isDomainSubmitting || selectedDomainCollege.emailDomains?.length <= 1}
-                      onClick={() => handleDomainAction('REMOVE_DOMAIN', dom)}
-                      className="text-[11px] text-rose-600 hover:underline disabled:opacity-40"
+                      disabled={
+                        isDomainSubmitting ||
+                        (selectedDomainCollege.emailDomains?.length || 0) <= 1
+                      }
+                      onClick={() => void executeDomainAction(selectedDomainCollege, 'REMOVE_DOMAIN', dom)}
+                      className="text-[12.5px] font-medium text-[var(--ll-danger)] hover:underline disabled:opacity-40"
                     >
                       Remove
                     </button>
@@ -1041,67 +1113,97 @@ export function CollegesSection({ initialAddOpen = false }: { initialAddOpen?: b
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Add Additional Approved Domain
+              <label
+                htmlFor="domain-add-input"
+                className="block text-[13px] font-medium text-[var(--ll-ink)]"
+              >
+                Add institutional domain
               </label>
               <div className="flex gap-2">
                 <input
+                  id="domain-add-input"
                   type="text"
-                  placeholder="e.g. students.institution.edu"
+                  placeholder="e.g. students.iilm.edu"
                   value={newDomainInput}
                   onChange={(e) => setNewDomainInput(e.target.value)}
-                  className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                  className="flex-1 h-10 px-3 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[13.5px] text-[var(--ll-ink)]"
                 />
                 <Button
+                  type="button"
                   size="sm"
                   variant="secondary"
                   disabled={!newDomainInput.trim() || isDomainSubmitting}
-                  onClick={() => handleDomainAction('ADD_DOMAIN')}
+                  onClick={() => void executeDomainAction(selectedDomainCollege, 'ADD_DOMAIN')}
                 >
-                  Add Domain
+                  Add
                 </Button>
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Audit Reason / Verification Source
-              </label>
-              <input
-                type="text"
-                value={verificationReason}
-                onChange={(e) => setVerificationReason(e.target.value)}
-                placeholder="e.g. Verified via university DNS TXT record / UGC registry"
-                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-              />
-            </div>
+            <Input
+              label="Audit note / verification evidence"
+              value={verificationReason}
+              onChange={(e) => setVerificationReason(e.target.value)}
+              placeholder="e.g. Verified with university IT registrar"
+            />
 
-            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+            <div className="pt-3 border-t border-[var(--ll-border)] flex items-center justify-end gap-2">
               {selectedDomainCollege.domainVerificationStatus !== 'VERIFIED' ? (
                 <Button
+                  type="button"
                   size="sm"
                   variant="primary"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white"
-                  disabled={isDomainSubmitting}
-                  onClick={() => handleDomainAction('APPROVE')}
+                  isLoading={isDomainSubmitting}
+                  onClick={() => void executeDomainAction(selectedDomainCollege, 'APPROVE')}
                 >
-                  Approve Institutional Domains
+                  Approve institutional domains
                 </Button>
               ) : (
                 <Button
+                  type="button"
                   size="sm"
                   variant="destructive"
-                  disabled={isDomainSubmitting}
-                  onClick={() => handleDomainAction('REVOKE')}
+                  isLoading={isDomainSubmitting}
+                  onClick={() => void executeDomainAction(selectedDomainCollege, 'REVOKE')}
                 >
-                  Revoke Verification
+                  Revoke verification
                 </Button>
               )}
             </div>
           </div>
         )}
       </Modal>
+
+      {/* Suspend / Archive Confirmation */}
+      <ConfirmDialog
+        isOpen={Boolean(pendingConfirm)}
+        onClose={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          if (pendingConfirm) {
+            void executeStatusAction(pendingConfirm.college, pendingConfirm.action);
+          }
+        }}
+        title={
+          pendingConfirm?.action === 'archive'
+            ? `Archive ${pendingConfirm.college.name}?`
+            : `Suspend ${pendingConfirm?.college.name}?`
+        }
+        message={
+          pendingConfirm?.action === 'archive'
+            ? 'Archiving removes this institution from active discovery and registration while preserving existing audit records.'
+            : 'Suspending pauses campus operations and sign-in access for this institution until reactivated.'
+        }
+        confirmLabel={pendingConfirm?.action === 'archive' ? 'Archive institution' : 'Suspend institution'}
+        variant={pendingConfirm?.action === 'archive' ? 'destructive' : 'warning'}
+      />
+
+      <AdminReauthModal
+        isOpen={reauthState.open}
+        onClose={() => setReauthState((prev) => ({ ...prev, open: false }))}
+        onVerified={reauthState.retry}
+        mfaEnabled={mfaEnabled}
+        actionDescription={reauthState.description}
+      />
     </div>
   );
 }
-

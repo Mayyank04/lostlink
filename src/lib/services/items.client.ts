@@ -1,8 +1,122 @@
 import { ItemReport, ReportFilterOptions, ItemCategory, ItemStatus } from '@/types/report';
 import { getStoredReports, saveReport, deleteReport } from '@/lib/storage/localStore';
+import { dedupedFetch, invalidateSyncTags } from '@/lib/sync/clientSync';
 
 const IS_DEMO_ALLOWED =
   process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
+
+function parseStructuredPrivateEvidence(raw: unknown): ItemReport['privateEvidence'] {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+
+  let uniqueIdentifiers: string | undefined;
+  let serialNumberSnippet: string | undefined;
+  let privateNotes: string | undefined;
+  let proofOfPurchaseUrl: string | undefined;
+
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const ev = entry as { evidenceType?: string; description?: string | null; fileUrl?: string | null };
+    const evType = (ev.evidenceType || '').toUpperCase();
+    if (evType === 'UNIQUE_IDENTIFIERS' && ev.description) {
+      uniqueIdentifiers = ev.description;
+    } else if (evType === 'SERIAL_SNIPPET' && ev.description) {
+      serialNumberSnippet = ev.description;
+    } else if (evType === 'PRIVATE_NOTES' && ev.description) {
+      privateNotes = ev.description;
+    } else if (evType === 'PROOF_PHOTO' && ev.fileUrl) {
+      proofOfPurchaseUrl = ev.fileUrl;
+    } else {
+      // Legacy combined PROPRIETARY_PROOF record
+      if (ev.description && !uniqueIdentifiers) {
+        uniqueIdentifiers = ev.description;
+      }
+      if (ev.fileUrl && !proofOfPurchaseUrl) {
+        proofOfPurchaseUrl = ev.fileUrl;
+      }
+    }
+  }
+
+  if (!uniqueIdentifiers && !serialNumberSnippet && !privateNotes && !proofOfPurchaseUrl) {
+    return undefined;
+  }
+
+  return {
+    uniqueIdentifiers,
+    serialNumberSnippet,
+    privateNotes,
+    proofOfPurchaseUrl,
+  };
+}
+
+function serializePrivateEvidence(pe?: ItemReport['privateEvidence']) {
+  if (!pe) return [];
+  const entries: Array<{ evidenceType: string; description?: string | null; fileUrl?: string | null }> = [];
+  if (pe.uniqueIdentifiers?.trim()) {
+    entries.push({
+      evidenceType: 'UNIQUE_IDENTIFIERS',
+      description: pe.uniqueIdentifiers.trim(),
+      fileUrl: null,
+    });
+  }
+  if (pe.serialNumberSnippet?.trim()) {
+    entries.push({
+      evidenceType: 'SERIAL_SNIPPET',
+      description: pe.serialNumberSnippet.trim(),
+      fileUrl: null,
+    });
+  }
+  if (pe.privateNotes?.trim()) {
+    entries.push({
+      evidenceType: 'PRIVATE_NOTES',
+      description: pe.privateNotes.trim(),
+      fileUrl: null,
+    });
+  }
+  if (pe.proofOfPurchaseUrl?.trim()) {
+    entries.push({
+      evidenceType: 'PROOF_PHOTO',
+      description: null,
+      fileUrl: pe.proofOfPurchaseUrl.trim(),
+    });
+  }
+  return entries;
+}
+
+function mapDbStatusToClient(status?: string | null): ItemStatus {
+  switch ((status || '').toUpperCase()) {
+    case 'CLAIM_PENDING':
+      return 'pending_claim';
+    case 'POTENTIAL_MATCH':
+      return 'matched';
+    case 'RETURNED':
+      return 'returned';
+    case 'CLOSED':
+    case 'RESOLVED':
+      return 'closed';
+    case 'OPEN':
+    default:
+      return 'active';
+  }
+}
+
+function mapClientStatusToDb(status: string): string {
+  switch (status) {
+    case 'recently_resolved':
+      return 'RECENTLY_RESOLVED';
+    case 'pending_claim':
+      return 'CLAIM_PENDING';
+    case 'matched':
+      return 'POTENTIAL_MATCH';
+    case 'active':
+      return 'OPEN';
+    case 'returned':
+      return 'RETURNED';
+    case 'closed':
+      return 'CLOSED';
+    default:
+      return status.toUpperCase();
+  }
+}
 
 /**
  * Maps database item response to frontend ItemReport
@@ -18,6 +132,15 @@ export function mapDbItemToReport(item: any): ItemReport {
     rawImages.push(item.primaryImage);
   }
 
+  const imageKeys: Record<string, string> = {};
+  if (Array.isArray(item.imageDetails)) {
+    for (const det of item.imageDetails) {
+      if (det?.url && det?.objectKey) {
+        imageKeys[det.url] = det.objectKey;
+      }
+    }
+  }
+
   return {
     id: item.id,
     referenceNumber: item.reportNumber || `LL-${String(item.id || '').slice(0, 8)}`,
@@ -26,10 +149,12 @@ export function mapDbItemToReport(item: any): ItemReport {
     category: (item.category?.toLowerCase().replace(/[^a-z0-9]/g, '_') || 'other') as ItemCategory,
     brand: item.brand || undefined,
     color: item.color || 'Unspecified',
-    secondaryColor: undefined,
+    secondaryColor: item.secondaryColor || undefined,
     publicDescription: item.description || item.locationDescription || '',
     collegeId: item.collegeId || '',
     campusId: item.campusId || '',
+    locationId: item.locationId || undefined,
+    locationName: item.locationName || item.location?.name || undefined,
     locationBuilding: item.locationDescription || item.locationBuilding || 'Campus',
     locationRoomOrSpecifics: item.locationSpecifics || undefined,
     dateOccurred: item.dateIncident
@@ -39,28 +164,19 @@ export function mapDbItemToReport(item: any): ItemReport {
       : '',
     timeOccurred: item.timeIncident || undefined,
     images: rawImages,
+    imageKeys: Object.keys(imageKeys).length > 0 ? imageKeys : undefined,
     custodyStatus: item.custodyStatus || undefined,
     finderDepositedWithOffice: Boolean(item.depositedWithOffice),
     officeLocationNotes: item.officeLocationNotes || undefined,
     finderQuestions: Array.isArray(item.finderQuestions) ? item.finderQuestions : undefined,
-    privateEvidence:
-      Array.isArray(item.privateEvidence) && item.privateEvidence.length > 0
-        ? {
-            uniqueIdentifiers: item.privateEvidence[0]?.description || undefined,
-            serialNumberSnippet: undefined,
-            privateNotes: undefined,
-            proofOfPurchaseUrl: item.privateEvidence[0]?.fileUrl || undefined,
-          }
-        : undefined,
+    privateEvidence: parseStructuredPrivateEvidence(item.privateEvidence),
     reporterId: item.reporterId || '',
     reporterName: item.reporterName || item.reporter?.name || 'Verified Member',
     reporterEmail: item.reporterEmail || item.reporter?.email || '',
-    status: (item.status === 'CLAIM_PENDING'
-      ? 'pending_claim'
-      : item.status === 'OPEN'
-      ? 'active'
-      : item.status?.toLowerCase() || 'active') as ItemStatus,
+    status: mapDbStatusToClient(item.status),
     moderationStatus: item.isArchived ? 'removed' : 'approved',
+    claimsCount: typeof item.claimsCount === 'number' ? item.claimsCount : undefined,
+    matchesCount: typeof item.matchesCount === 'number' ? item.matchesCount : undefined,
     viewsCount: item.viewsCount || 0,
     createdAt: item.createdAt || new Date().toISOString(),
     updatedAt: item.updatedAt || new Date().toISOString(),
@@ -75,23 +191,21 @@ export const ReportService = {
     items: ItemReport[];
     nextCursor: string | null;
     total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
   }> {
+    const requestedPage = options.page && options.page >= 1 ? options.page : 1;
+    const requestedLimit = options.limit || 18;
     try {
       const params = new URLSearchParams();
       if (options.type && options.type !== 'all') params.append('type', options.type.toUpperCase());
       if (options.collegeId && options.collegeId !== 'all') params.append('collegeId', options.collegeId);
       if (options.campusId && options.campusId !== 'all') params.append('campusId', options.campusId);
+      if (options.locationId && options.locationId !== 'all') params.append('locationId', options.locationId);
       if (options.category && options.category !== 'all') params.append('category', options.category);
       if (options.status && options.status !== 'all') {
-        const mappedStatus =
-          options.status === 'recently_resolved'
-            ? 'RECENTLY_RESOLVED'
-            : options.status === 'pending_claim'
-            ? 'CLAIM_PENDING'
-            : options.status === 'active'
-            ? 'OPEN'
-            : options.status.toUpperCase();
-        params.append('status', mappedStatus);
+        params.append('status', mapClientStatusToDb(options.status));
       }
       if (options.searchQuery && options.searchQuery.trim().length > 0) {
         params.append('search', options.searchQuery.trim());
@@ -101,37 +215,81 @@ export const ReportService = {
       }
       if (options.dateFrom) params.append('dateFrom', options.dateFrom);
       if (options.dateTo) params.append('dateTo', options.dateTo);
-      if (options.sortBy === 'relevance') params.append('sort', 'relevance');
-      if (options.cursor) params.append('cursor', options.cursor);
-      if (options.limit) params.append('limit', String(options.limit));
+      if (options.depositedAtOfficeOnly) params.append('depositedWithOffice', 'true');
+      if (options.sortBy) params.append('sort', options.sortBy);
+      if (options.cursor) {
+        params.append('cursor', options.cursor);
+      } else if (options.page) {
+        params.append('page', String(requestedPage));
+      }
+      params.append('limit', String(requestedLimit));
 
-      const res = await fetch(`/api/items?${params.toString()}`, { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.items)) {
-          let mapped: ItemReport[] = data.items.map(mapDbItemToReport);
-          if (options.depositedAtOfficeOnly) {
-            mapped = mapped.filter((item) => item.finderDepositedWithOffice);
-          }
-          if (options.sortBy === 'oldest') {
-            mapped.sort((a, b) => a.dateOccurred.localeCompare(b.dateOccurred));
-          } else if (options.sortBy === 'date_occurred') {
-            mapped.sort((a, b) => b.dateOccurred.localeCompare(a.dateOccurred));
+      const queryString = params.toString();
+      return await dedupedFetch(
+        `items:page:${queryString}`,
+        async () => {
+          const res = await fetch(`/api/items?${queryString}`, { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.items)) {
+              const mapped: ItemReport[] = data.items.map(mapDbItemToReport);
+              const total =
+                typeof data.pagination?.total === 'number'
+                  ? data.pagination.total
+                  : typeof data.total === 'number'
+                  ? data.total
+                  : mapped.length;
+              const limit =
+                typeof data.pagination?.limit === 'number' ? data.pagination.limit : requestedLimit;
+              const page =
+                typeof data.pagination?.page === 'number' ? data.pagination.page : requestedPage;
+              const totalPages =
+                typeof data.pagination?.totalPages === 'number'
+                  ? data.pagination.totalPages
+                  : Math.max(1, Math.ceil(total / limit));
+
+              return {
+                items: mapped,
+                nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null,
+                total,
+                page,
+                limit,
+                totalPages,
+              };
+            }
           }
           return {
-            items: mapped,
-            nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null,
-            total: typeof data.total === 'number' ? data.total : mapped.length,
+            items: [],
+            nextCursor: null,
+            total: 0,
+            page: requestedPage,
+            limit: requestedLimit,
+            totalPages: 1,
           };
-        }
-      }
+        },
+        { ttlMs: 3000, tags: ['items'] }
+      );
     } catch (e) {
       if (!IS_DEMO_ALLOWED) {
         console.warn('Unable to load items from API:', e);
-        return { items: [], nextCursor: null, total: 0 };
+        return {
+          items: [],
+          nextCursor: null,
+          total: 0,
+          page: requestedPage,
+          limit: requestedLimit,
+          totalPages: 1,
+        };
       }
     }
-    return { items: [], nextCursor: null, total: 0 };
+    return {
+      items: [],
+      nextCursor: null,
+      total: 0,
+      page: requestedPage,
+      limit: requestedLimit,
+      totalPages: 1,
+    };
   },
 
   async getReports(options: ReportFilterOptions = {}): Promise<ItemReport[]> {
@@ -141,69 +299,48 @@ export const ReportService = {
     }
 
     const all = getStoredReports();
-    return all
-      .filter((item) => {
-        if (item.moderationStatus === 'removed') return false;
-        if (options.type && options.type !== 'all' && item.type !== options.type) return false;
-        if (options.collegeId && options.collegeId !== 'all' && item.collegeId !== options.collegeId) return false;
-        if (options.campusId && options.campusId !== 'all' && item.campusId !== options.campusId) return false;
-        if (options.category && options.category !== 'all' && item.category !== options.category) return false;
-        if (options.status && options.status !== 'all' && item.status !== options.status) return false;
-        if (options.color && !item.color.toLowerCase().includes(options.color.toLowerCase())) return false;
-        if (options.searchQuery && options.searchQuery.trim().length > 0) {
-          const q = options.searchQuery.toLowerCase();
-          if (
-            !item.title.toLowerCase().includes(q) &&
-            !item.publicDescription.toLowerCase().includes(q) &&
-            !item.locationBuilding.toLowerCase().includes(q) &&
-            !(item.brand && item.brand.toLowerCase().includes(q)) &&
-            !item.referenceNumber.toLowerCase().includes(q)
-          ) {
-            return false;
-          }
-        }
-        if (options.dateFrom && item.dateOccurred < options.dateFrom) return false;
-        if (options.dateTo && item.dateOccurred > options.dateTo) return false;
-        if (options.depositedAtOfficeOnly && !item.finderDepositedWithOffice) return false;
-        return true;
-      })
-      .sort((a, b) => {
-        if (options.sortBy === 'oldest') {
-          return new Date(a.dateOccurred).getTime() - new Date(b.dateOccurred).getTime();
-        }
-        if (options.sortBy === 'date_occurred') {
-          return new Date(b.dateOccurred).getTime() - new Date(a.dateOccurred).getTime();
-        }
-        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-      });
+    return all.filter((item) => item.moderationStatus !== 'removed');
   },
 
   async getMyReports(): Promise<ItemReport[]> {
     try {
-      const res = await fetch('/api/users/me/items', { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.items)) {
-          return data.items.map(mapDbItemToReport);
-        }
-      }
+      return await dedupedFetch(
+        'items:mine',
+        async () => {
+          const res = await fetch('/api/users/me/items', { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.items)) {
+              return data.items.map(mapDbItemToReport);
+            }
+          }
+          return [];
+        },
+        { ttlMs: 3000, tags: ['items'] }
+      );
     } catch {
-      // ignore
+      return [];
     }
-    return [];
   },
 
   async getReportById(id: string): Promise<ItemReport | null> {
     try {
-      const res = await fetch(`/api/items/${encodeURIComponent(id)}`, { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.item) {
-          return mapDbItemToReport(data.item);
-        }
-      }
-      if (!IS_DEMO_ALLOWED) {
-        return null;
+      const serverItem = await dedupedFetch(
+        `items:detail:${id}`,
+        async () => {
+          const res = await fetch(`/api/items/${encodeURIComponent(id)}`, { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.item) {
+              return mapDbItemToReport(data.item);
+            }
+          }
+          return null;
+        },
+        { ttlMs: 2500, tags: ['items'] }
+      );
+      if (serverItem || !IS_DEMO_ALLOWED) {
+        return serverItem;
       }
     } catch {
       if (!IS_DEMO_ALLOWED) return null;
@@ -223,11 +360,13 @@ export const ReportService = {
           category: report.category,
           brand: report.brand || null,
           color: report.color,
+          secondaryColor: report.secondaryColor || null,
           description: report.publicDescription,
           dateIncident: report.dateOccurred,
           timeIncident: report.timeOccurred || null,
           collegeId: report.collegeId,
           campusId: report.campusId || null,
+          locationId: report.locationId || null,
           locationDescription: report.locationBuilding,
           locationSpecifics: report.locationRoomOrSpecifics || null,
           isPublic: true,
@@ -238,22 +377,12 @@ export const ReportService = {
           officeLocationNotes: report.officeLocationNotes || null,
           images: report.images
             .filter((url) => url && !url.startsWith('blob:'))
-            .map((url, idx) => ({ url, isPrimary: idx === 0 })),
-          privateEvidence: report.privateEvidence
-            ? [
-                {
-                  evidenceType: 'PROPRIETARY_PROOF',
-                  description: [
-                    report.privateEvidence.uniqueIdentifiers,
-                    report.privateEvidence.serialNumberSnippet,
-                    report.privateEvidence.privateNotes,
-                  ]
-                    .filter(Boolean)
-                    .join(' | '),
-                  fileUrl: report.privateEvidence.proofOfPurchaseUrl || null,
-                },
-              ].filter((e) => e.description || e.fileUrl)
-            : [],
+            .map((url, idx) => ({
+              url,
+              ...(report.imageKeys?.[url] ? { objectKey: report.imageKeys[url] } : {}),
+              isPrimary: idx === 0,
+            })),
+          privateEvidence: serializePrivateEvidence(report.privateEvidence),
         }),
       });
 
@@ -262,6 +391,7 @@ export const ReportService = {
         throw new Error(data.error || 'Failed to submit item report to server');
       }
 
+      invalidateSyncTags(['items', 'matches']);
       if (data.item) {
         return mapDbItemToReport(data.item);
       }
@@ -277,15 +407,44 @@ export const ReportService = {
 
   async updateReport(id: string, updates: Partial<ItemReport>): Promise<ItemReport | null> {
     const payload: Record<string, unknown> = {};
-    if (updates.title) payload.title = updates.title;
-    if (updates.publicDescription) payload.description = updates.publicDescription;
-    if (updates.status) {
-      payload.status =
-        updates.status === 'pending_claim'
-          ? 'CLAIM_PENDING'
-          : updates.status === 'active'
-          ? 'OPEN'
-          : updates.status.toUpperCase();
+    if (updates.title !== undefined) payload.title = updates.title;
+    if (updates.category !== undefined) payload.category = updates.category;
+    if (updates.brand !== undefined) payload.brand = updates.brand || null;
+    if (updates.color !== undefined) payload.color = updates.color;
+    if (updates.secondaryColor !== undefined) payload.secondaryColor = updates.secondaryColor || null;
+    if (updates.publicDescription !== undefined) payload.description = updates.publicDescription;
+    if (updates.dateOccurred !== undefined) payload.dateIncident = updates.dateOccurred;
+    if (updates.timeOccurred !== undefined) payload.timeIncident = updates.timeOccurred || null;
+    if (updates.campusId !== undefined) payload.campusId = updates.campusId || null;
+    if (updates.locationId !== undefined) payload.locationId = updates.locationId || null;
+    if (updates.locationBuilding !== undefined) payload.locationDescription = updates.locationBuilding;
+    if (updates.locationRoomOrSpecifics !== undefined) {
+      payload.locationSpecifics = updates.locationRoomOrSpecifics || null;
+    }
+    if (updates.custodyStatus !== undefined) payload.custodyStatus = updates.custodyStatus;
+    if (updates.finderDepositedWithOffice !== undefined) {
+      payload.depositedWithOffice = updates.finderDepositedWithOffice;
+    }
+    if (updates.officeLocationNotes !== undefined) {
+      payload.officeLocationNotes = updates.officeLocationNotes || null;
+    }
+    if (updates.finderQuestions !== undefined) {
+      payload.finderQuestions = updates.finderQuestions || [];
+    }
+    if (updates.images !== undefined) {
+      payload.images = updates.images
+        .filter((url) => url && !url.startsWith('blob:'))
+        .map((url, idx) => ({
+          url,
+          ...(updates.imageKeys?.[url] ? { objectKey: updates.imageKeys[url] } : {}),
+          isPrimary: idx === 0,
+        }));
+    }
+    if (updates.privateEvidence !== undefined) {
+      payload.privateEvidence = serializePrivateEvidence(updates.privateEvidence);
+    }
+    if (updates.status !== undefined) {
+      payload.status = mapClientStatusToDb(updates.status);
     }
 
     try {
@@ -300,8 +459,11 @@ export const ReportService = {
         if (!IS_DEMO_ALLOWED) {
           throw new Error(data.error || 'Failed to update item report');
         }
-      } else if (data.item) {
-        return mapDbItemToReport(data.item);
+      } else {
+        invalidateSyncTags(['items', 'matches']);
+        if (data.item) {
+          return mapDbItemToReport(data.item);
+        }
       }
     } catch (e: unknown) {
       if (!IS_DEMO_ALLOWED) throw e;
@@ -327,6 +489,7 @@ export const ReportService = {
           throw new Error(data.error || 'Failed to archive report');
         }
       } else {
+        invalidateSyncTags(['items', 'matches']);
         return true;
       }
     } catch (e: unknown) {
@@ -336,6 +499,29 @@ export const ReportService = {
       deleteReport(id);
     }
     return true;
+  },
+
+  async flagReport(
+    id: string,
+    payload: {
+      reason: string;
+      category?: 'INACCURATE' | 'DUPLICATE' | 'SUSPICIOUS' | 'SENSITIVE_DATA' | 'OTHER';
+    }
+  ): Promise<{ flagId: string; alreadyFlagged?: boolean; message: string }> {
+    const res = await fetch(`/api/items/${encodeURIComponent(id)}/flag`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Unable to flag this report right now.');
+    }
+    return {
+      flagId: data.flagId,
+      alreadyFlagged: Boolean(data.alreadyFlagged),
+      message: data.message || 'Listing flagged for campus review.',
+    };
   },
 
   async incrementViews(_id: string): Promise<void> {

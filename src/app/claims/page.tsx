@@ -4,14 +4,19 @@ import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { ClaimRequest, ClaimStatus } from '@/types/claim';
+import { ClaimRequest, ClaimStatus, isHandoverReadyStatus } from '@/types/claim';
 import { ItemReport } from '@/types/report';
 import { ClaimService, ReportService } from '@/lib/services/api';
+import { useCampusSync } from '@/hooks/useCampusSync';
 import { HandoverModal } from '@/components/claims/HandoverModal';
 import { ClaimForm } from '@/components/claims/ClaimForm';
+import { CategoryVisualFallback } from '@/components/items/ItemCard';
 import { Modal } from '@/components/ui/Modal';
+import { Badge } from '@/components/ui/Badge';
+import { Button, buttonVariants } from '@/components/ui/Button';
+import { PageContainer, PageHeader } from '@/components/ui/PageShell';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/Tabs';
 import { EmptyState } from '@/components/common/EmptyState';
-import { Button } from '@/components/ui/Button';
 import { TableRowSkeleton } from '@/components/common/LoadingSkeleton';
 import { formatDate } from '@/lib/utils';
 import {
@@ -22,50 +27,129 @@ import {
   ArrowRight,
   UserCheck,
   KeyRound,
+  AlertTriangle,
+  SlidersHorizontal,
 } from 'lucide-react';
+
+function renderClaimStatusBadge(status: ClaimStatus) {
+  switch (status) {
+    case 'pending':
+      return (
+        <Badge variant="warning">
+          <Clock className="w-3 h-3" aria-hidden="true" />
+          Awaiting review
+        </Badge>
+      );
+    case 'under_review':
+      return (
+        <Badge variant="info">
+          <UserCheck className="w-3 h-3" aria-hidden="true" />
+          Under review
+        </Badge>
+      );
+    case 'approved':
+    case 'handover_pending':
+      return (
+        <Badge variant="success">
+          <KeyRound className="w-3 h-3" aria-hidden="true" />
+          Ready for handover
+        </Badge>
+      );
+    case 'disputed':
+      return (
+        <Badge variant="danger">
+          <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+          Disputed — admin review
+        </Badge>
+      );
+    case 'completed':
+      return (
+        <Badge variant="success">
+          <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+          Returned
+        </Badge>
+      );
+    case 'cancelled':
+      return (
+        <Badge variant="secondary">
+          <XCircle className="w-3 h-3" aria-hidden="true" />
+          Withdrawn
+        </Badge>
+      );
+    case 'rejected':
+      return (
+        <Badge variant="danger">
+          <XCircle className="w-3 h-3" aria-hidden="true" />
+          Declined
+        </Badge>
+      );
+  }
+}
 
 function ClaimsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initiateFoundId = searchParams.get('initiateFoundId');
+  const linkedLostId = searchParams.get('lostId');
   const { user, role, activeCollege } = useAuth();
 
   const [claims, setClaims] = useState<ClaimRequest[]>([]);
   const [activeTab, setActiveTab] = useState<'submitted' | 'received' | 'all_college'>('submitted');
-  const [selectedStatus, setSelectedStatus] = useState<'all' | ClaimStatus>('all');
+  const [selectedStatus, setSelectedStatus] = useState<'all' | ClaimStatus | 'handover_ready'>('all');
   const [isLoading, setIsLoading] = useState(true);
   const [handoverClaim, setHandoverClaim] = useState<ClaimRequest | null>(null);
   const [initiateFoundReport, setInitiateFoundReport] = useState<ItemReport | null>(null);
 
-  const fetchClaims = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const all = await ClaimService.getClaims({
-        collegeId: role === 'platform_admin' ? undefined : activeCollege.id || undefined,
-      });
-      setClaims(all);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [activeCollege.id, role]);
+  const fetchClaims = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setIsLoading(true);
+      }
+      try {
+        const all = await ClaimService.getClaims({
+          collegeId: role === 'platform_admin' ? undefined : activeCollege?.id || undefined,
+        });
+        setClaims(all);
+      } finally {
+        if (!options?.silent) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [activeCollege?.id, role]
+  );
 
   useEffect(() => {
     void fetchClaims();
   }, [user?.id, fetchClaims]);
 
-  // Support deep-link from Match Radar (?initiateFoundId=...)
+  useCampusSync({
+    tags: ['claims', 'items'],
+    enabled: Boolean(user?.id),
+    pollIntervalMs: 15000,
+    pauseWhen: Boolean(handoverClaim || initiateFoundReport),
+    onSync: () => fetchClaims({ silent: true }),
+  });
+
+  // Support deep-link from Matches (?initiateFoundId=...&lostId=...)
   useEffect(() => {
     if (!initiateFoundId) return;
+    let active = true;
     ReportService.getReportById(initiateFoundId).then((rep) => {
-      if (rep && rep.type === 'found') {
+      if (active && rep && rep.type === 'found') {
         setInitiateFoundReport(rep);
       }
     });
+    return () => {
+      active = false;
+    };
   }, [initiateFoundId]);
 
   const mySubmittedClaims = claims.filter((c) => c.claimantId === user?.id);
   const myReceivedClaims = claims.filter((c) => c.finderId === user?.id);
   const allCollegeClaims = claims;
+  const isStaff =
+    role === 'college_admin' || role === 'college_moderator' || role === 'platform_admin';
 
   let currentList =
     activeTab === 'submitted'
@@ -74,216 +158,186 @@ function ClaimsContent() {
       ? myReceivedClaims
       : allCollegeClaims;
 
-  if (selectedStatus !== 'all') {
+  if (selectedStatus === 'handover_ready') {
+    currentList = currentList.filter((c) => isHandoverReadyStatus(c.status));
+  } else if (selectedStatus !== 'all') {
     currentList = currentList.filter((c) => c.status === selectedStatus);
   }
 
-  const getStatusBadge = (status: ClaimStatus) => {
-    switch (status) {
-      case 'pending':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-            <Clock className="w-3 h-3" /> Awaiting Review
-          </span>
-        );
-      case 'under_review':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-            <UserCheck className="w-3 h-3" /> Under Review
-          </span>
-        );
-      case 'approved':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-            <CheckCircle2 className="w-3 h-3" /> Approved — Ready for Handover
-          </span>
-        );
-      case 'completed':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700">
-            <ShieldCheck className="w-3 h-3 text-emerald-600" /> Handover Completed
-          </span>
-        );
-      case 'rejected':
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
-            <XCircle className="w-3 h-3" /> Not Approved
-          </span>
-        );
-    }
-  };
-
   return (
-    <div className="container mx-auto px-4 sm:px-6 py-8 space-y-6 max-w-5xl">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Ownership Claims &amp; Handovers
-          </h1>
-          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-            Track submitted proof, review incoming claims on items you found, and complete verified desk exchanges.
-          </p>
-        </div>
+    <PageContainer size="default" className="py-8 sm:py-10 space-y-6">
+      <PageHeader
+        title="Claims & handovers"
+        subtitle="Track your ownership claims, review incoming claims on items you found, and finalize verified campus pickups."
+        actions={
+          <Link href="/discover" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+            Browse found items
+          </Link>
+        }
+      />
 
-        <Link href="/discover">
-          <Button type="button" size="sm" variant="outline" className="text-xs">
-            Browse Found Items
-          </Button>
-        </Link>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => setActiveTab('submitted')}
-            className={`px-3 py-1.5 rounded-lg transition-colors ${
-              activeTab === 'submitted'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            My Claims ({mySubmittedClaims.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('received')}
-            className={`px-3 py-1.5 rounded-lg transition-colors ${
-              activeTab === 'received'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            Claims on My Found Items ({myReceivedClaims.length})
-          </button>
-
-          {(role === 'college_admin' || role === 'college_moderator' || role === 'platform_admin') && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('all_college')}
-              className={`px-3 py-1.5 rounded-lg transition-colors ${
-                activeTab === 'all_college'
-                  ? 'bg-brandTeal-700 text-white'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-brandTeal-700'
-              }`}
-            >
-              All Campus Claims ({allCollegeClaims.length})
-            </button>
-          )}
-        </div>
-
-        <select
-          aria-label="Filter claims by status"
-          value={selectedStatus}
-          onChange={(e) => setSelectedStatus(e.target.value as 'all' | ClaimStatus)}
-          className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-300"
+      {/* Tabs & Status Filter */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <Tabs
+          value={activeTab}
+          onValueChange={(val) => setActiveTab(val as 'submitted' | 'received' | 'all_college')}
+          variant="segmented"
+          className="space-y-0"
         >
-          <option value="all">All Statuses</option>
-          <option value="pending">Pending</option>
-          <option value="under_review">Under Review</option>
-          <option value="approved">Approved / Ready</option>
-          <option value="completed">Completed</option>
-          <option value="rejected">Rejected</option>
-        </select>
+          <TabsList label="Claim ledger views">
+            <TabsTrigger value="submitted" count={mySubmittedClaims.length}>
+              My claims
+            </TabsTrigger>
+            <TabsTrigger value="received" count={myReceivedClaims.length}>
+              On items I found
+            </TabsTrigger>
+            {isStaff && (
+              <TabsTrigger value="all_college" count={allCollegeClaims.length}>
+                Campus queue
+              </TabsTrigger>
+            )}
+          </TabsList>
+        </Tabs>
+
+        <div className="flex items-center gap-2">
+          <SlidersHorizontal className="w-4 h-4 text-[var(--ll-ink-subtle)]" aria-hidden="true" />
+          <label htmlFor="claims-status-filter" className="sr-only">
+            Filter claims by status
+          </label>
+          <select
+            id="claims-status-filter"
+            value={selectedStatus}
+            onChange={(e) =>
+              setSelectedStatus(e.target.value as 'all' | ClaimStatus | 'handover_ready')
+            }
+            className="h-10 px-3.5 rounded-xl border border-[var(--ll-border-strong)] bg-[var(--ll-surface)] text-[13px] font-medium text-[var(--ll-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--ll-ring)]"
+          >
+            <option value="all">All statuses</option>
+            <option value="pending">Awaiting review</option>
+            <option value="under_review">Under review</option>
+            <option value="handover_ready">Ready for handover</option>
+            <option value="disputed">Disputed</option>
+            <option value="completed">Returned</option>
+            <option value="rejected">Declined</option>
+            <option value="cancelled">Withdrawn</option>
+          </select>
+        </div>
       </div>
 
+      {/* Claims Ledger */}
       {isLoading ? (
         <TableRowSkeleton columns={4} rows={3} />
       ) : currentList.length > 0 ? (
         <div className="space-y-4">
-          {currentList.map((claim) => (
-            <div
-              key={claim.id}
-              className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4"
-            >
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded">
-                    {claim.referenceNumber}
-                  </span>
-                  {getStatusBadge(claim.status)}
-                </div>
-                <span className="text-xs text-slate-500">
-                  Created {formatDate(claim.createdAt)}
-                </span>
-              </div>
+          {currentList.map((claim) => {
+            const handoverReady = isHandoverReadyStatus(claim.status);
+            const isClaimant = user?.id === claim.claimantId;
 
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-16 h-16 rounded-xl bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0">
-                    {claim.report?.images[0] ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={claim.report.images[0]}
-                        alt={claim.report.title}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : null}
+            return (
+              <article
+                key={claim.id}
+                className="p-5 rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--ll-border)]">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="ll-mono text-[12px] font-semibold text-[var(--ll-ink)] bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] px-2.5 py-0.5 rounded-md">
+                      {claim.referenceNumber}
+                    </span>
+                    {renderClaimStatusBadge(claim.status)}
                   </div>
+                  <time className="text-[12.5px] text-[var(--ll-ink-subtle)] tabular-nums">
+                    Submitted {formatDate(claim.createdAt)}
+                  </time>
+                </div>
 
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                      {claim.report?.title}
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Facility:{' '}
-                      <span className="text-slate-700 dark:text-slate-300 font-medium">
-                        {claim.report?.locationBuilding}
-                      </span>
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-slate-500">
-                      <span>
-                        Claimant:{' '}
-                        <strong className="text-slate-800 dark:text-slate-200">
-                          {claim.claimantName}
-                        </strong>
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        Finder:{' '}
-                        <strong className="text-slate-800 dark:text-slate-200">
-                          {claim.finderName}
-                        </strong>
-                      </span>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <div className="w-16 h-16 rounded-xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] overflow-hidden shrink-0">
+                      {claim.report?.images[0] ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={claim.report.images[0]}
+                          alt={claim.report.title}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <CategoryVisualFallback
+                          category={claim.report?.category || 'other'}
+                          compact
+                        />
+                      )}
+                    </div>
+
+                    <div className="min-w-0">
+                      <h2 className="font-display text-[16px] font-bold text-[var(--ll-ink)] truncate">
+                        {claim.report?.title}
+                      </h2>
+                      <p className="text-[13px] text-[var(--ll-ink-muted)] mt-0.5">
+                        Location:{' '}
+                        <span className="font-medium text-[var(--ll-ink)]">
+                          {claim.report?.locationBuilding}
+                        </span>
+                      </p>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-[12.5px] text-[var(--ll-ink-muted)]">
+                        <span>
+                          Claimant:{' '}
+                          <strong className="font-semibold text-[var(--ll-ink)]">
+                            {claim.claimantName}
+                          </strong>
+                        </span>
+                        <span className="hidden sm:inline" aria-hidden="true">
+                          ·
+                        </span>
+                        <span>
+                          Finder:{' '}
+                          <strong className="font-semibold text-[var(--ll-ink)]">
+                            {claim.finderName}
+                          </strong>
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div className="flex items-center gap-2 w-full sm:w-auto">
-                  {claim.status === 'approved' && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="primary"
-                      onClick={() => setHandoverClaim(claim)}
-                      className="text-xs"
+                  <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                    {handoverReady && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="primary"
+                        onClick={() => setHandoverClaim(claim)}
+                      >
+                        <KeyRound className="w-4 h-4" aria-hidden="true" />
+                        {isClaimant ? 'Pickup code' : 'Verify handover'}
+                      </Button>
+                    )}
+
+                    <Link
+                      href={`/claims/${claim.id}`}
+                      className={buttonVariants({ variant: 'outline', size: 'sm' })}
                     >
-                      <KeyRound className="w-3.5 h-3.5 mr-1" />
-                      Handover Code
-                    </Button>
-                  )}
-
-                  <Link href={`/claims/${claim.id}`}>
-                    <Button type="button" size="sm" variant="outline" className="text-xs">
-                      View Details <ArrowRight className="w-3.5 h-3.5 ml-1" />
-                    </Button>
-                  </Link>
+                      Open case
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </Link>
+                  </div>
                 </div>
-              </div>
-            </div>
-          ))}
+              </article>
+            );
+          })}
         </div>
       ) : (
         <EmptyState
-          title="No Claims Yet"
+          title="No matching claims"
           description={
             activeTab === 'submitted'
-              ? 'You have not submitted any ownership claims yet.'
-              : 'No claims have been submitted for items you reported found.'
+              ? 'Claims you submit on found belongings appear here with full verification progress.'
+              : activeTab === 'received'
+              ? 'When a student submits ownership proof for an item you reported found, it will appear here for your review.'
+              : 'No campus ownership claims match this status filter.'
           }
-          actionLabel="Browse Directory"
+          actionLabel="Browse found items"
           onAction={() => router.push('/discover')}
+          secondaryActionLabel="Check potential matches"
+          onSecondaryAction={() => router.push('/matches')}
         />
       )}
 
@@ -303,12 +357,13 @@ function ClaimsContent() {
             setInitiateFoundReport(null);
             router.replace('/claims');
           }}
-          title="Submit Ownership Claim"
+          title="Submit ownership claim"
           description={`Found item: "${initiateFoundReport.title}" (${initiateFoundReport.referenceNumber})`}
           maxWidth="lg"
         >
           <ClaimForm
             foundReport={initiateFoundReport}
+            linkedLostReportId={linkedLostId}
             onSuccess={(claim) => {
               setInitiateFoundReport(null);
               router.push(`/claims/${claim.id}`);
@@ -320,7 +375,7 @@ function ClaimsContent() {
           />
         </Modal>
       )}
-    </div>
+    </PageContainer>
   );
 }
 
@@ -328,7 +383,9 @@ export default function ClaimsPage() {
   return (
     <Suspense
       fallback={
-        <div className="p-12 text-center text-xs text-slate-500">Loading claims ledger...</div>
+        <PageContainer size="default" className="py-12">
+          <TableRowSkeleton columns={4} rows={3} />
+        </PageContainer>
       }
     >
       <ClaimsContent />

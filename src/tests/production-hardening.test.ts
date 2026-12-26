@@ -686,7 +686,19 @@ describe('LostLink Production Hardening, Serverless & Multi-Tenant Security Suit
       const meData = await meRes.json();
       expect(meData.user.name).toBe('Updated Student Name');
 
-      // Delete account
+      // Delete account requires explicit confirm + current password (M-12 re-authentication)
+      const unauthDelRes = await deleteProfileMe(
+        new Request('http://localhost:3000/api/users/me', {
+          method: 'DELETE',
+          headers: {
+            'Content-Type': 'application/json',
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ confirm: 'DELETE' }),
+        })
+      );
+      expect(unauthDelRes.status).toBe(403);
+
       const delRes = await deleteProfileMe(
         new Request('http://localhost:3000/api/users/me', {
           method: 'DELETE',
@@ -694,7 +706,7 @@ describe('LostLink Production Hardening, Serverless & Multi-Tenant Security Suit
             'Content-Type': 'application/json',
             authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ confirmation: 'DELETE' }),
+          body: JSON.stringify({ confirm: 'DELETE', currentPassword: 'DeletePass123!' }),
         })
       );
       expect(delRes.status).toBe(200);
