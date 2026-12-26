@@ -10,15 +10,16 @@ Automated internal-link audit verified **`0` broken internal page links** and ve
 
 | Route Path | File Path | Access / Middleware | UI System (`6ff886d`) | Current Issues & Duplication | Target Phase |
 | --- | --- | --- | --- | --- | --- |
-| `/` | `src/app/page.tsx` | Public (SSR dynamic) | **LostLink 3.0** (PR #5) | Editorial Warm Forest & Lime homepage complete; moved matching weights off `/` | Complete (PR #5) |
-| `/about` | `src/app/about/page.tsx` | Public (static) | Legacy v2 | Align to LostLink 3.0 Warm Forest & Lime tokens & IILM campus copy | Phase 05 |
-| `/faq` | `src/app/faq/page.tsx` | Public (static) | Legacy v2 | Align copy to updated OTP, claim, custody & handover rules | Phase 05 |
-| `/help` | `src/app/help/page.tsx` | Public (static) | **LostLink 3.0** (PR #5) | Houses `#matching` deterministic transparency breakdown; polish with Phase 05 public shell | Phase 05 |
-| `/contact` | `src/app/contact/page.tsx` | Public (static) | Legacy v2 | Working contact form w/ Turnstile; align to LostLink 3.0 tokens | Phase 05 |
-| `/privacy` | `src/app/privacy/page.tsx` | Public (static) | Legacy v2 | Align visual system & review retention/privacy disclosures | Phase 05 / 13 |
-| `/terms` | `src/app/terms/page.tsx` | Public (static) | Legacy v2 | Align visual system & review custody/disclaimer copy | Phase 05 |
-| `/colleges` | `src/app/colleges/page.tsx` | Public (gated by multi-uni flag) | Legacy v2 | Hidden in IILM single-uni launch; lint hook warning (`L146`, `A-19`) | Phase 05 / 11 |
-| `/offline` | `src/app/offline/page.tsx` | Public (static) | Legacy v2 | **`A-11`:** `'use client'` page loses CSS/hydration offline because `/_next/static/*` isn't cached | Phase 12 |
+| `/` | `src/app/page.tsx` | Public (SSR dynamic) | **LostLink 3.0** (Phase 04 refined) | Full first-screen hero framing, semantic contrast badges, links to `/how-it-works` & `/help#matching` | `READY_FOR_REVIEW` (Phase 04) |
+| `/how-it-works` | `src/app/how-it-works/page.tsx` | Public (SSR dynamic) | **LostLink 3.0** (Phase 04 new) | Dedicated 4-stage recovery & custody guide linked from `Navbar`, `Footer`, `robots.ts`, `sitemap.ts` | `READY_FOR_REVIEW` (Phase 04) |
+| `/about` | `src/app/about/page.tsx` | Public (SSR dynamic) | **LostLink 3.0** (Phase 04) | Redesigned Warm Forest/Cream editorial narrative, single-university aware, non-endorsement disclosure | `READY_FOR_REVIEW` (Phase 04) |
+| `/faq` | `src/app/faq/page.tsx` | Public (static) | **LostLink 3.0** (Phase 04) | Category `Tabs` + WAI-ARIA disclosures; accurate IILM & 7-criterion answers | `READY_FOR_REVIEW` (Phase 04) |
+| `/help` | `src/app/help/page.tsx` | Public (static) | **LostLink 3.0** (Phase 04 refined) | `PageContainer`, `ProgressBar` 7-criterion `#matching` breakdown, `InlineNotice` safety guide | `READY_FOR_REVIEW` (Phase 04) |
+| `/contact` | `src/app/contact/page.tsx` | Public (static) | **LostLink 3.0** (Phase 04) | Redesigned editorial split + fixed `/api/support/contact` `topic`/`ticketId`/`TurnstileWidget` contract (`B-12`) | `READY_FOR_REVIEW` (Phase 04) |
+| `/privacy` | `src/app/privacy/page.tsx` | Public (static) | **LostLink 3.0** (Phase 04) | Editorial `Read`-mode layout w/ sticky desktop ToC, accurate 7-criterion & EXIF stripping disclosures | `READY_FOR_REVIEW` (Phase 04) |
+| `/terms` | `src/app/terms/page.tsx` | Public (static) | **LostLink 3.0** (Phase 04) | Editorial `Read`-mode layout w/ sticky desktop ToC, custody & non-endorsement terms | `READY_FOR_REVIEW` (Phase 04) |
+| `/colleges` | `src/app/colleges/page.tsx` | Public (gated by multi-uni flag) | **LostLink 3.0** (single-uni view) | Upgraded `SingleUniversityNotice` to Warm Forest/Cream tokens; multi-uni directory lint hook (`A-19`) remains | Phase 05 / 11 |
+| `/offline` | `src/app/offline/page.tsx` | Public (static) | **LostLink 3.0** (Phase 04 styled) | Visual tokens upgraded off `brandBlue-600`/`slate-*`; **`A-11`** offline SW chunk caching remains Phase 12 | Phase 12 |
 | `/login` | `src/app/login/page.tsx` | Public | **LostLink 3.0** (PR #5) | Wrapper around `StudentLoginForm` in `AuthSplitShell`; missing explicit alerts for 3 OAuth error codes (`B-7`) | Phase 03 |
 | `/auth/login` | `src/app/auth/login/page.tsx` | Public | **LostLink 3.0** (PR #5) | Stable URL alias of `/login` | Phase 03 |
 | `/register` | `src/app/register/page.tsx` | Public | **LostLink 3.0** (PR #5) | Wrapper around `/auth/register`; calm `ServiceStatusNotice` on `503` (`B-1` fixed) | Complete (PR #5) |
@@ -29,7 +30,7 @@ Automated internal-link audit verified **`0` broken internal page links** and ve
 | `/auth/accept-invite` | `src/app/auth/accept-invite/page.tsx` | Public | **LostLink 3.0** (PR #5) | UI rebuilt; backend needs `M-7` invite token hashing & status guards | Phase 11 / 13 |
 | `/college-admin/login` | `src/app/college-admin/login/page.tsx` | Public | **LostLink 3.0** (PR #5) | Rebuilt in `AuthSplitShell`; pair with mandatory Admin MFA enforcement (`H-4`) | Phase 03 |
 | `/platform-admin/login` | `src/app/platform-admin/login/page.tsx` | Public | **LostLink 3.0** (PR #5) | Rebuilt in `AuthSplitShell`; pair with mandatory Admin MFA enforcement (`H-4`) | Phase 03 |
-| `/onboarding/student` | `src/app/onboarding/student/page.tsx` | Auth (`STUDENT`) | Legacy v2 | Add `program` field, review membership states, adopt LostLink 3.0 shell | Phase 04 |
+| `/onboarding/student` | `src/app/onboarding/student/page.tsx` | Auth (`STUDENT`) | **LostLink 3.0** (Phase 04) | Rebuilt inside `AuthSplitShell` w/ 5-step progress, zero fake defaults, Step 4 Membership Outcome & Step 5 workflow redirect (`B-13`) | `READY_FOR_REVIEW` (Phase 04) |
 | `/dashboard` | `src/app/dashboard/page.tsx` | Auth | Legacy v2 | Duplicate sub-nav; misses incoming Found claims & Found matches; adopt sidebar shell | Phase 06 |
 | `/campus/[slug]/dashboard` | `src/app/campus/[slug]/dashboard/page.tsx` | Auth | Legacy v2 | Divergent legacy dashboard w/ 2 lint warnings (`A-19`); unify with `/dashboard` | Phase 06 |
 | `/discover` | `src/app/discover/page.tsx` | Auth | Legacy v2 | Wrong total count (`B-9`), client-only page-1 sort, invalid `status=MATCHED` (`B-9`), `dateTo` off-by-one | Phase 07 |

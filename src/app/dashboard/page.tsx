@@ -54,8 +54,20 @@ export default function StudentDashboardPage() {
     }
   }, [isLoadingSession, user, serverAuthenticated, isDemoMode, router]);
 
+  const isMembershipPendingOrBlocked = Boolean(
+    user &&
+      !isDemoMode &&
+      user.role === 'student' &&
+      user.membershipStatus &&
+      user.membershipStatus !== 'VERIFIED'
+  );
+
   const loadDashboardData = useCallback(async () => {
     if (!user) return;
+    if (isMembershipPendingOrBlocked) {
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     try {
       const [userReports, allMatches, claims] = await Promise.all([
@@ -77,7 +89,7 @@ export default function StudentDashboardPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [user, activeCollege.id]);
+  }, [user, activeCollege.id, isMembershipPendingOrBlocked]);
 
   useEffect(() => {
     void loadDashboardData();
@@ -111,6 +123,45 @@ export default function StudentDashboardPage() {
       ? `ID: ${user?.studentProfile?.studentIdNumber || user?.studentIdNumber}`
       : null,
   ].filter(Boolean);
+
+  if (isMembershipPendingOrBlocked && user) {
+    return (
+      <div className="container mx-auto px-4 sm:px-6 py-14 max-w-2xl">
+        <div className="rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] p-7 sm:p-9 space-y-5">
+          <div className="w-12 h-12 rounded-2xl bg-[var(--ll-warning-bg)] text-[var(--ll-warning)] flex items-center justify-center">
+            <Clock className="w-6 h-6" aria-hidden="true" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="font-display text-[26px] font-extrabold text-[var(--ll-ink)] tracking-[-0.02em]">
+              {user.membershipStatus === 'PENDING'
+                ? 'Your campus membership is under review'
+                : 'Campus membership unavailable'}
+            </h1>
+            <p className="text-[15px] text-[var(--ll-ink-muted)] leading-relaxed">
+              {user.membershipStatus === 'PENDING'
+                ? 'Private campus reports, claims, and messaging open as soon as a university administrator verifies your enrollment details.'
+                : 'Your campus membership is currently declined or suspended. Contact campus support for help.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3 pt-1">
+            <Link
+              href="/onboarding/student"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#163D30] hover:bg-[#102F25] text-white dark:bg-[#DAF69A] dark:hover:bg-[#E7FCA8] dark:text-[#102F25] text-[14px] font-semibold transition-colors"
+            >
+              View membership status
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </Link>
+            <Link
+              href="/contact"
+              className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl border border-[var(--ll-border-strong)] bg-[var(--ll-surface)] hover:bg-[var(--ll-surface-subtle)] text-[var(--ll-ink)] text-[14px] font-semibold transition-colors"
+            >
+              Contact support
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="container mx-auto px-4 sm:px-6 py-8 space-y-8 max-w-6xl">

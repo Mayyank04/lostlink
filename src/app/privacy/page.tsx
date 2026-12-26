@@ -1,140 +1,228 @@
 import React from 'react';
 import Link from 'next/link';
+import { PageContainer } from '@/components/ui/PageShell';
 import { ArrowLeft } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
 
 export const metadata = {
   title: 'Privacy Policy',
   description:
-    'How LostLink protects student identities, isolates college tenants, and secures private ownership evidence.',
+    'How LostLink protects student identities, isolates university workspaces, strips photo GPS data, and encrypts private ownership evidence.',
 };
+
+const PRIVACY_SECTIONS = [
+  { id: 'what-we-collect', label: '1. Information we collect' },
+  { id: 'public-vs-private', label: '2. Listings vs private proofs' },
+  { id: 'campus-isolation', label: '3. Campus isolation' },
+  { id: 'photos-exif', label: '4. Photos and EXIF removal' },
+  { id: 'local-matching', label: '5. Local matching without external AI' },
+  { id: 'sessions-retention', label: '6. Sessions, retention & deletion' },
+  { id: 'privacy-inquiries', label: '7. Privacy inquiries' },
+];
 
 export default function PrivacyPolicyPage() {
   return (
-    <div className="bg-slate-50 dark:bg-slate-950 min-h-screen py-10 sm:py-16">
-      <div className="container mx-auto px-4 sm:px-6 max-w-4xl space-y-8">
-        <div className="space-y-4">
-          <Link href="/">
-            <Button variant="ghost" size="sm" className="gap-2 text-xs text-slate-600">
-              <ArrowLeft className="w-3.5 h-3.5" /> Back to Home
-            </Button>
+    <div className="bg-[var(--ll-bg)] text-[var(--ll-ink)]">
+      <PageContainer className="py-10 sm:py-16 space-y-8">
+        <div className="space-y-4 border-b border-[var(--ll-border)] pb-8">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            Back to home
           </Link>
 
-          <div className="p-6 sm:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
-            <h1 className="font-display text-2xl sm:text-4xl font-bold text-slate-900 dark:text-white tracking-tight">
-              Privacy Policy &amp; Student Data Protection
+          <div className="space-y-2.5 max-w-[66ch]">
+            <h1 className="font-display text-[32px] sm:text-[42px] font-extrabold text-[var(--ll-ink)] tracking-[-0.028em] leading-[1.1]">
+              Privacy policy and student data protection
             </h1>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              Last updated: December 2026 · Applies to all participating LostLink institutions.
+            <p className="text-[14.5px] text-[var(--ll-ink-muted)]">
+              Last updated: December 2026 · Applies to all student and staff accounts on LostLink
+              (lostlink.cv).
             </p>
           </div>
         </div>
 
-        <div className="p-6 sm:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-8 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
-          <section className="space-y-3">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              1. Separation of Public Metadata and Private Ownership Proofs
-            </h2>
-            <p>
-              LostLink separates general item descriptions from confidential ownership verification details so students can locate missing belongings without exposing sensitive personal information.
-            </p>
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div>
-                <p className="font-semibold text-emerald-700 dark:text-emerald-400">
-                  Visible within your institution
-                </p>
-                <p className="text-slate-600 dark:text-slate-400 mt-1">
-                  Item category, general description, color, brand, campus building, approximate date, and optional public item photo.
-                </p>
-              </div>
-              <div>
-                <p className="font-semibold text-rose-700 dark:text-rose-400">
-                  Restricted encrypted escrow
-                </p>
-                <p className="text-slate-600 dark:text-slate-400 mt-1">
-                  Serial number snippets, hidden markings, receipt photos, lock-screen notes, student identifiers, and optional phone numbers.
-                </p>
-              </div>
-            </div>
-          </section>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+          {/* Desktop Sticky Reading Index */}
+          <nav
+            aria-label="Privacy policy sections"
+            className="hidden lg:block lg:col-span-3 sticky top-24 space-y-1.5"
+          >
+            <p className="text-[13px] font-semibold text-[var(--ll-ink)] mb-3">On this page</p>
+            {PRIVACY_SECTIONS.map((sec) => (
+              <a
+                key={sec.id}
+                href={`#${sec.id}`}
+                className="block py-1.5 text-[13.5px] text-[var(--ll-ink-muted)] hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+              >
+                {sec.label}
+              </a>
+            ))}
+          </nav>
 
-          <section className="space-y-3">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              2. Multi-College Tenant Isolation
-            </h2>
-            <p>
-              Every participating university or college operates as an isolated tenant. Student accounts, lost-and-found reports, match suggestions, ownership claims, and direct messages are strictly scoped to the verified institution and never indexed by public search engines.
-            </p>
-            <p>
-              LostLink never sells, rents, or shares student data with advertising brokers or external marketing networks.
-            </p>
-          </section>
+          {/* Editorial Read Column (65–72ch measure) */}
+          <article className="lg:col-span-9 max-w-[68ch] space-y-10 text-[15.5px] leading-[1.7] text-[var(--ll-ink-muted)]">
+            <section id="what-we-collect" className="scroll-mt-24 space-y-3">
+              <h2 className="font-display text-[21px] font-bold text-[var(--ll-ink)]">
+                1. Information we collect
+              </h2>
+              <p>
+                LostLink collects only the account and academic details needed to verify campus
+                membership and coordinate lost-and-found returns: your display name, verified email
+                address, institution membership status, and student enrollment details such as
+                program, department, batch, and enrollment number.
+              </p>
+              <p>
+                LostLink never asks for government ID numbers, residential home addresses, payment
+                card details, or continuous background GPS location tracking.
+              </p>
+            </section>
 
-          <section className="space-y-3">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              3. Uploaded Images &amp; Metadata Removal
-            </h2>
-            <ul className="list-disc pl-5 space-y-1.5 text-slate-600 dark:text-slate-400">
-              <li>
-                Photographs uploaded through the web uploader are resized and re-encoded before upload, removing EXIF camera and GPS geolocation metadata.
-              </li>
-              <li>
-                Private ownership proof files are stored in a separate non-public storage bucket and served exclusively via short-lived signed links after verifying account authorization.
-              </li>
-              <li>
-                Students should obscure payment card numbers and government ID numbers before uploading any image.
-              </li>
-            </ul>
-          </section>
+            <section id="public-vs-private" className="scroll-mt-24 space-y-4">
+              <h2 className="font-display text-[21px] font-bold text-[var(--ll-ink)]">
+                2. Separation of campus listings and private ownership proofs
+              </h2>
+              <p>
+                LostLink separates general item descriptions from private ownership details so
+                students can spot missing belongings without exposing sensitive personal
+                information.
+              </p>
 
-          <section className="space-y-3">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              4. Deterministic Matching Without External AI Sharing
-            </h2>
-            <p>
-              Item matching uses a local deterministic scoring formula across six attributes (category, keywords, color, brand, campus location, and time window). Student reports and private evidence are never transmitted to third-party generative AI APIs.
-            </p>
-          </section>
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-3 border-t border-[var(--ll-border)]">
+                <div className="space-y-1.5">
+                  <dt className="font-display text-[15px] font-bold text-[var(--ll-success)]">
+                    Visible to verified campus members
+                  </dt>
+                  <dd className="text-[14.5px] leading-relaxed">
+                    Item category, general description, color, brand, campus area, approximate
+                    date, custody status, and optional item photo.
+                  </dd>
+                </div>
+                <div className="space-y-1.5">
+                  <dt className="font-display text-[15px] font-bold text-[var(--ll-warning)]">
+                    Restricted encrypted ownership proof
+                  </dt>
+                  <dd className="text-[14.5px] leading-relaxed">
+                    Serial number snippets, hidden markings, receipt photos, lock-screen notes,
+                    student enrollment numbers, and optional desk contact numbers.
+                  </dd>
+                </div>
+              </dl>
+            </section>
 
-          <section className="space-y-3">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              5. Retention &amp; Account Deletion
-            </h2>
-            <p>
-              Students can update contact information, adjust notification channels, or deactivate and anonymize their account directly from the{' '}
-              <Link href="/profile" className="text-brandTeal-700 dark:text-brandTeal-400 font-semibold hover:underline">
-                Profile
-              </Link>{' '}
-              page. Deactivation revokes all active sessions immediately and scrubs personal contact details while retaining immutable custody handover audit logs required by participating campus security offices.
-            </p>
-          </section>
+            <section id="campus-isolation" className="scroll-mt-24 space-y-3">
+              <h2 className="font-display text-[21px] font-bold text-[var(--ll-ink)]">
+                3. Campus workspace isolation
+              </h2>
+              <p>
+                Every participating university operates in an isolated tenant scope. Student
+                accounts, lost and found reports, match alerts, claims, and conversations stay
+                scoped to verified members of that institution and are excluded from public search
+                engines via <code className="font-mono text-[13.5px]">robots.txt</code> and
+                authentication checks.
+              </p>
+              <p>
+                LostLink never sells, rents, or shares student data with advertisers or data
+                brokers.
+              </p>
+            </section>
 
-          <section className="space-y-2">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              6. Privacy Inquiries
-            </h2>
-            <p>
-              For data protection inquiries or campus administrator requests, submit a ticket through the{' '}
-              <Link href="/contact" className="text-brandTeal-700 dark:text-brandTeal-400 font-semibold hover:underline">
-                Support Contact Form
+            <section id="photos-exif" className="scroll-mt-24 space-y-3">
+              <h2 className="font-display text-[21px] font-bold text-[var(--ll-ink)]">
+                4. Uploaded photographs and EXIF metadata removal
+              </h2>
+              <ul className="list-disc pl-5 space-y-2">
+                <li>
+                  Photographs uploaded through the web app are resized and re-encoded before
+                  upload, stripping camera EXIF details and GPS geolocation tags.
+                </li>
+                <li>
+                  Private ownership proof attachments are kept in restricted storage and served
+                  only through short-lived signed URLs after verifying claim authorization.
+                </li>
+                <li>
+                  Before photographing a found card, wallet, or device, cover full ID numbers,
+                  card numbers, and personal notifications on the screen.
+                </li>
+              </ul>
+            </section>
+
+            <section id="local-matching" className="scroll-mt-24 space-y-3">
+              <h2 className="font-display text-[21px] font-bold text-[var(--ll-ink)]">
+                5. Deterministic matching without external AI sharing
+              </h2>
+              <p>
+                Candidate item matching runs locally using a deterministic scoring formula across
+                seven criteria: category, item name, description keywords, campus location, date
+                window, brand, and color. Student reports and private claim proofs are never sent
+                to third-party generative AI APIs. You can inspect all seven weights in the{' '}
+                <Link
+                  href="/help#matching"
+                  className="font-semibold text-[#163D30] dark:text-[#DAF69A] underline"
+                >
+                  Help Center
+                </Link>
+                .
+              </p>
+            </section>
+
+            <section id="sessions-retention" className="scroll-mt-24 space-y-3">
+              <h2 className="font-display text-[21px] font-bold text-[var(--ll-ink)]">
+                6. Session security, retention, and account deletion
+              </h2>
+              <p>
+                Authentication sessions use signed HttpOnly cookies backed by database session
+                records so compromised or signed-out sessions can be revoked immediately. Passwords
+                are hashed with Argon2id, and one-time verification codes are stored as HMAC-SHA256
+                verifiers rather than plaintext.
+              </p>
+              <p>
+                You can update contact preferences or deactivate and anonymize your account from
+                your{' '}
+                <Link
+                  href="/profile"
+                  className="font-semibold text-[#163D30] dark:text-[#DAF69A] underline"
+                >
+                  Profile
+                </Link>{' '}
+                page. Account deletion immediately revokes active sessions and clears personal
+                contact details while preserving non-personal custody handover records needed by
+                campus security desks.
+              </p>
+            </section>
+
+            <section id="privacy-inquiries" className="scroll-mt-24 space-y-3">
+              <h2 className="font-display text-[21px] font-bold text-[var(--ll-ink)]">
+                7. Privacy inquiries
+              </h2>
+              <p>
+                For questions about how student data is handled or to request manual review of a
+                privacy concern, submit a request through the{' '}
+                <Link
+                  href="/contact"
+                  className="font-semibold text-[#163D30] dark:text-[#DAF69A] underline"
+                >
+                  Support Contact Form
+                </Link>
+                .
+              </p>
+            </section>
+
+            <footer className="pt-8 border-t border-[var(--ll-border)] flex flex-wrap items-center justify-between gap-4 text-[13.5px] text-[var(--ll-ink-subtle)]">
+              <Link
+                href="/terms"
+                className="font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
+              >
+                Read Terms of Property Custody
               </Link>
-              .
-            </p>
-          </section>
+              <Link href="/help" className="hover:text-[var(--ll-ink)] transition-colors">
+                Safe Handover Guide
+              </Link>
+            </footer>
+          </article>
         </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-4 pt-2 text-xs text-slate-500">
-          <p>© {new Date().getFullYear()} LostLink</p>
-          <div className="flex gap-4">
-            <Link href="/terms" className="text-brandTeal-700 dark:text-brandTeal-400 hover:underline">
-              Terms of Property Custody
-            </Link>
-            <Link href="/help" className="text-slate-600 dark:text-slate-400 hover:underline">
-              Safe Handover Guide
-            </Link>
-          </div>
-        </div>
-      </div>
+      </PageContainer>
     </div>
   );
 }

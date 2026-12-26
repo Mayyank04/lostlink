@@ -1,10 +1,10 @@
-# LostLink 3.0 — Master Implementation Tracker (`final/03-design-system-shell`)
+# LostLink 3.0 — Master Implementation Tracker (`final/04-public-auth-onboarding`)
 
 - **Repository:** `https://github.com/Mayyank04/lostlink`
 - **Live Deployments Verified (`2026-12-26`):** `https://lostlink.cv` (`308` → `https://www.lostlink.cv/`) and `https://lostlink-virid.vercel.app`
 - **Launch Institution:** IILM University, Greater Noida, Uttar Pradesh, India
-- **Approved Integration Baseline (`origin/main`):** `6ff886ded3831581c579ab62baebcbd4b009da1d` (Merged PRs #1–#5; GitHub Actions CI: **SUCCESS**)
-- **Active Phase Branch:** `final/03-design-system-shell` (stacked on `final/02-auth-institutional-verification` `3fa1d0f`)
+- **Approved Integration Baseline (`origin/main`):** `a202c4e` (Merged PRs #1–#8 including `final/00`, `final/01`, `final/02`; GitHub Actions CI: **SUCCESS**)
+- **Active Phase Branch:** `final/04-public-auth-onboarding` (stacked on `final/03-design-system-shell` `ebd0ab1` and merged with `origin/main` `a202c4e`)
 - **Allowed Status Values:** `PENDING` | `IN_PROGRESS` | `AUDITING` | `TESTING` | `BLOCKED` | `READY_FOR_REVIEW` | `COMPLETE`
 
 ---
@@ -45,12 +45,12 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 
 | Phase ID | Branch Name | Status | Commit Hash | Pull Request URL |
 | --- | --- | --- | --- | --- |
-| **Phase 00** | `final/00-baseline-audit` | `READY_FOR_REVIEW` | `4491bb5` | https://github.com/Mayyank04/lostlink/pull/new/final/00-baseline-audit |
-| **Phase 01** | `final/01-database-infrastructure` | `READY_FOR_REVIEW` | `e1de574` | https://github.com/Mayyank04/lostlink/pull/new/final/01-database-infrastructure |
-| **Phase 02** | `final/02-auth-institutional-verification` | `READY_FOR_REVIEW` | `3fa1d0f` | https://github.com/Mayyank04/lostlink/pull/new/final/02-auth-institutional-verification |
-| **Phase 03** | `final/03-design-system-shell` | `READY_FOR_REVIEW` | Branch HEAD (`final/03-design-system-shell`) | https://github.com/Mayyank04/lostlink/pull/new/final/03-design-system-shell |
-| **Phase 04** | `final/04-iilm-campus-onboarding` | `PENDING` | — | Pending Phase 03 merge |
-| **Phase 05** | `final/05-public-pages-seo` | `PENDING` | — | Pending Phase 04 merge |
+| **Phase 00** | `final/00-baseline-audit` | `COMPLETE` | `4491bb5` → merged `f94c01a` | https://github.com/Mayyank04/lostlink/pull/6 |
+| **Phase 01** | `final/01-database-infrastructure` | `COMPLETE` | `e1de574` → merged `3db5319` | https://github.com/Mayyank04/lostlink/pull/7 |
+| **Phase 02** | `final/02-auth-institutional-verification` | `COMPLETE` | `3fa1d0f` → merged `a202c4e` | https://github.com/Mayyank04/lostlink/pull/8 |
+| **Phase 03** | `final/03-design-system-shell` | `READY_FOR_REVIEW` | `ebd0ab1` | https://github.com/Mayyank04/lostlink/pull/new/final/03-design-system-shell |
+| **Phase 04** | `final/04-public-auth-onboarding` | `READY_FOR_REVIEW` | Branch HEAD (`final/04-public-auth-onboarding`) | https://github.com/Mayyank04/lostlink/pull/new/final/04-public-auth-onboarding |
+| **Phase 05** | `final/05-campus-crud-seo-ops` | `PENDING` | — | Pending Phase 04 merge |
 | **Phase 06** | `final/06-student-dashboard` | `PENDING` | — | Pending Phase 05 merge |
 | **Phase 07** | `final/07-report-discover` | `PENDING` | — | Pending Phase 06 merge |
 | **Phase 08** | `final/08-matching-engine` | `PENDING` | — | Pending Phase 07 merge |
@@ -134,36 +134,36 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 
 ---
 
-### Phase 04 — IILM Campus Identity & Student Onboarding
+### Phase 04 — Public Experience Redesign, Split-Screen Auth & 5-Step Student Onboarding (`final/04-public-auth-onboarding`)
 - **Phase ID:** `Phase 04`
-- **Branch Name:** `final/04-iilm-campus-onboarding`
-- **Objective:** Resolve `A-16` (`domainVerificationStatus` `'PENDING_VERIFICATION'` vs `'PENDING'`, schema index sync), add `PATCH`/`DELETE` APIs for campuses and campus locations, block unverified `PENDING` accounts from `shared/` uploads & admin DMs (`M-4` part 1), add `program` field and LostLink 3.0 redesign to `/onboarding/student`.
-- **Dependencies:** Phase 03 merged.
-- **Implementation Requirements:** Forward migration / schema sync if needed; campus & location `PATCH`/`DELETE` routes with strict college admin auth; updated onboarding form & tests.
-- **Acceptance Criteria:** Idempotent IILM initialization, campus/location CRUD tests, onboarding E2E & visual checks pass.
-- **Test Results:** Pending execution.
-- **Security Findings:** Closes `M-4` (pending-user scope), fixes `A-16`.
-- **Completion Status:** `PENDING`
-- **Commit Hash:** —
-- **Pull Request URL:** —
-- **Remaining Blockers:** External IILM IT written confirmation of official student email domain(s).
-- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+- **Branch Name:** `final/04-public-auth-onboarding`
+- **Objective:** Completely refine the public-facing LostLink experience (`/`, `/how-it-works`, `/about`, `/help`, `/faq`, `/contact`, `/privacy`, `/terms`, `/offline`, `/colleges`) onto LostLink 3.0 Warm Forest/Lime/Cream editorial craft and rebuild student authentication, password recovery, and onboarding into a genuine 5-step journey (`1. Verify method` → `2. Email OTP` → `3. Student profile` → `4. Membership outcome` → `5. Redirect to intended workflow`) backed by real APIs and zero raw database errors.
+- **Dependencies:** Phase 03 (`final/03-design-system-shell`, `ebd0ab1`) + merged `origin/main` (`a202c4e`, PRs #6–#8).
+- **Implementation Requirements:** Add open-redirect-safe `src/lib/navigation/safeRedirect.ts`; create dedicated `/how-it-works` route + wire into `Navbar`, `Footer`, `robots.ts`, `sitemap.ts`; refine `/` above-the-fold composition & semantic contrast; redesign `/about`, `/help`, `/faq` (category `Tabs` + WAI-ARIA disclosures), `/contact` (and fix broken `/api/support/contact` `topic`/`ticketId` contract), `/privacy`, `/terms`, `/offline`, `/colleges` `SingleUniversityNotice`; add `RegistrationStepBar.tsx`; extend `AuthSplitShell.tsx` & exclude `/onboarding` from workspace nav/bottom bar; fix `/auth/forgot-password` `name@iilm.edu` placeholder & enable `showStrength` on `/auth/reset-password`; wire `intent`/`from`/`next` through `middleware.ts`, `StudentLoginForm.tsx`, `/register`, `/auth/verify-college`, and `/onboarding/student`; repair `POST /api/auth/login` redirects and `GET`/`POST /api/onboarding/student` so `PENDING` manual-review students complete Step 3 and reach Step 4 Membership Outcome without promoting membership or unlocking campus reports; remove hardcoded `'B.Tech Computer Science'` fake defaults; add non-verified membership guard on `/dashboard`; add `src/tests/phase04-public-auth-onboarding.test.ts` and expand `e2e/lostlink.spec.ts`.
+- **Acceptance Criteria:** Before-and-after screenshots captured and critiqued across Light/Dark desktop, tablet, and mobile; `typecheck`, `lint`, all 34 Vitest suites, `next build`, production Playwright E2E, sandbox 5-step Playwright E2E, and verified `?intent=lost` → `/report/lost` redirect flow pass with `0` console/page errors and `0` horizontal overflow.
+- **Test Results:** Freshly executed `2026-12-26`: `npm run typecheck` PASS (`0` errors); `npm run lint` PASS (`0` errors, `0` warnings in modified/added files); Vitest on CI-seeded PostgreSQL 16 (`lostlink_ci_p4`) **`34/34` suites, `366/366` tests passed (`9.45s`)**; `npm run build` PASS (`102 kB` shared First Load JS, `40.8 kB` middleware); production `next start` Playwright E2E **`18` active passed (`9.5s`)** (`sandbox-status.enabled: false`); sandbox `next dev` 5-step registration/OTP/onboarding/contact Playwright E2E **`2/2` passed (`26.2s`, desktop `1440×900` & mobile `390×844`)**; verified University Email `?intent=lost` → `/report/lost` end-to-end flow PASS; 65 route × viewport × Light/Dark audits (`1440×900`, `768×1024`, `390×844`) PASS (`0` console errors, `0` page errors, `0` horizontal overflow).
+- **Security Findings:** Prevents open redirects across `intent`/`from`/`next` (`safeRedirect.ts`); guarantees `PENDING` manual-review students saving Step 3 profile stay strictly `MembershipStatus.PENDING` and receive `403` on `/api/items`; blocks `REJECTED`/`SUSPENDED` mutations on `POST /api/onboarding/student` with `403`; clears unverified sessions cleanly on `"Change email"`.
+- **Completion Status:** `READY_FOR_REVIEW`
+- **Commit Hash:** Recorded on `origin/final/04-public-auth-onboarding` (see push output)
+- **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/04-public-auth-onboarding
+- **Remaining Blockers:** Manual PR creation/merge (`gh` CLI unavailable); external IILM IT written confirmation of official student email domain(s), Resend DNS (`mail.lostlink.cv`), and Vercel canonical host (`B-8`) remain operator actions (`OPERATOR_ACTIONS.md`).
+- **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>` (zero destructive database migrations; additive UI, redirect, and onboarding API improvements).
 
 ---
 
-### Phase 05 — Public Website Alignment & SEO Canonicalization
+### Phase 05 — Campus & Location Admin CRUD + Canonical SEO Ops (`final/05-campus-crud-seo-ops`)
 - **Phase ID:** `Phase 05`
-- **Branch Name:** `final/05-public-pages-seo`
-- **Objective:** Redesign `/about`, `/faq`, `/contact`, `/privacy`, `/terms`, and `/colleges` in LostLink 3.0 Warm Forest & Lime editorial design; humanize copy with zero fabricated metrics/endorsements; align `robots.ts`/`sitemap.ts` canonical domain guidance (`B-8`).
+- **Branch Name:** `final/05-campus-crud-seo-ops`
+- **Objective:** Add missing `PATCH`/`DELETE` APIs for campuses and campus locations (`A-16` remaining CRUD), block `PENDING` users from direct `PLATFORM_ADMIN` DM initiation (`M-4` remaining scope), and finalize canonical domain alignment once Vercel primary domain (`B-8`) is set.
 - **Dependencies:** Phase 04 merged.
-- **Implementation Requirements:** Redesign remaining public pages; verify metadata, OpenGraph, `noindex` on private routes, and zero broken links.
-- **Acceptance Criteria:** All public routes pass `200`, Light/Dark multi-viewport visual inspection, accessibility checks, and Playwright E2E.
+- **Implementation Requirements:** Campus & location `PATCH`/`DELETE` routes with strict college admin auth; `M-4` DM guard; SEO/canonical verification.
+- **Acceptance Criteria:** Campus/location CRUD tests and `M-4` regression tests pass.
 - **Test Results:** Pending execution.
-- **Security Findings:** Ensures zero private student content leaks on public routes.
+- **Security Findings:** Closes remaining `M-4` DM edge case and `A-16` CRUD gap.
 - **Completion Status:** `PENDING`
 - **Commit Hash:** —
 - **Pull Request URL:** —
-- **Remaining Blockers:** Operator Vercel primary-domain toggle for `B-8` (`lostlink.cv` vs `www.lostlink.cv`).
+- **Remaining Blockers:** Waiting for Phase 04 merge and operator Vercel primary-domain toggle (`B-8`).
 - **Rollback Instructions:** `git revert -m 1 <merge-sha>`
 
 ---

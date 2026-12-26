@@ -10,6 +10,8 @@ import {
 import { isActiveVerifiedMembership } from '@/lib/auth/tenant';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { validateSafeUrl } from '@/lib/security/ssrf';
+import { resolveStudentDestination } from '@/lib/navigation/safeRedirect';
+import { CollegeStatus, MembershipStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,7 +28,55 @@ const studentOnboardingSchema = z.object({
   semester: z.coerce.number().int().min(1).max(12).optional().nullable(),
   phoneNumber: z.string().trim().max(24).optional().nullable(),
   avatarUrl: z.string().trim().max(512).optional().nullable(),
+  intent: z.string().trim().max(16).optional().nullable(),
+  next: z.string().trim().max(256).optional().nullable(),
 });
+
+function pickPrimaryMembership<
+  T extends {
+    id: string;
+    collegeId: string;
+    status: MembershipStatus;
+    verifiedAt: Date | null;
+    studentIdentifier: string | null;
+    college: {
+      id: string;
+      name: string;
+      slug: string;
+      logoUrl: string | null;
+      city: string | null;
+      state: string | null;
+      status: CollegeStatus;
+      isArchived: boolean;
+    };
+  },
+>(memberships: T[]): T | null {
+  const verified = memberships.find(isActiveVerifiedMembership);
+  if (verified) return verified;
+
+  const activePending = memberships.find(
+    (m) =>
+      m.status === MembershipStatus.PENDING &&
+      m.college.status === CollegeStatus.ACTIVE &&
+      !m.college.isArchived
+  );
+  if (activePending) return activePending;
+
+  return memberships[0] || null;
+}
+
+function buildVerifyUrl(
+  email: string,
+  collegeId?: string | null,
+  verificationMethod?: string | null
+): string {
+  const params = new URLSearchParams({
+    email,
+    ...(collegeId ? { college: collegeId } : {}),
+    ...(verificationMethod === 'ADMIN_MANUAL_REVIEW' ? { mode: 'manual' } : {}),
+  });
+  return `/auth/verify-college?${params.toString()}`;
+}
 
 export async function GET(req: Request) {
   try {
@@ -39,12 +89,24 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: 'Onboarding is exclusively for students' }, { status: 403 });
     }
 
-    const verifiedMembership = user.memberships.find(isActiveVerifiedMembership);
-    if (!verifiedMembership || !user.emailVerified) {
+    const primaryMembership = pickPrimaryMembership(user.memberships);
+    const membershipMeta = primaryMembership
+      ? await prisma.collegeMembership.findUnique({
+          where: { id: primaryMembership.id },
+          select: { verificationMethod: true },
+        })
+      : null;
+
+    if (!user.emailVerified) {
       return NextResponse.json(
         {
-          error:
-            'Active institutional college membership and verified email are required before accessing onboarding.',
+          error: 'Verify your email address with the 6-digit code before completing your student profile.',
+          code: 'EMAIL_NOT_VERIFIED',
+          verifyUrl: buildVerifyUrl(
+            user.email,
+            primaryMembership?.collegeId,
+            membershipMeta?.verificationMethod
+          ),
         },
         { status: 403 }
       );
@@ -54,6 +116,10 @@ export async function GET(req: Request) {
       where: { userId: user.id },
     });
 
+    const membershipStatus = primaryMembership
+      ? primaryMembership.status
+      : 'NONE';
+
     return NextResponse.json({
       success: true,
       student: {
@@ -61,21 +127,29 @@ export async function GET(req: Request) {
         name: user.name,
         email: user.email,
         emailVerified: user.emailVerified,
-        college: {
-          id: verifiedMembership.college.id,
-          name: verifiedMembership.college.name,
-          slug: verifiedMembership.college.slug,
-          logoUrl: verifiedMembership.college.logoUrl,
-          city: verifiedMembership.college.city,
-          state: verifiedMembership.college.state,
-        },
+        membershipStatus,
+        verificationMethod: membershipMeta?.verificationMethod || null,
+        studentIdentifier: primaryMembership?.studentIdentifier || null,
+        college: primaryMembership
+          ? {
+              id: primaryMembership.college.id,
+              name: primaryMembership.college.name,
+              slug: primaryMembership.college.slug,
+              logoUrl: primaryMembership.college.logoUrl,
+              city: primaryMembership.college.city,
+              state: primaryMembership.college.state,
+            }
+          : null,
         profile: profile || null,
         isOnboarded: Boolean(user.isOnboarded || profile?.isOnboardingDone),
       },
     });
   } catch (error) {
     console.error('Error fetching student onboarding status:', error);
-    return NextResponse.json({ error: 'Failed to retrieve onboarding context' }, { status: 500 });
+    return NextResponse.json(
+      { error: 'Unable to load your student onboarding details right now.' },
+      { status: 500 }
+    );
   }
 }
 
@@ -99,12 +173,45 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Onboarding is exclusively for students' }, { status: 403 });
     }
 
-    const verifiedMembership = user.memberships.find(isActiveVerifiedMembership);
-    if (!verifiedMembership || !user.emailVerified) {
+    const primaryMembership = pickPrimaryMembership(user.memberships);
+
+    if (!user.emailVerified) {
+      const membershipMeta = primaryMembership
+        ? await prisma.collegeMembership.findUnique({
+            where: { id: primaryMembership.id },
+            select: { verificationMethod: true },
+          })
+        : null;
+      return NextResponse.json(
+        {
+          error: 'Verify your email address before saving your student profile.',
+          code: 'EMAIL_NOT_VERIFIED',
+          verifyUrl: buildVerifyUrl(
+            user.email,
+            primaryMembership?.collegeId,
+            membershipMeta?.verificationMethod
+          ),
+        },
+        { status: 403 }
+      );
+    }
+
+    // Allow VERIFIED or PENDING memberships (for admin-reviewed students) on an active college.
+    // Strictly reject SUSPENDED, REJECTED, archived-college, or missing memberships.
+    const canSaveProfile = Boolean(
+      primaryMembership &&
+        (primaryMembership.status === MembershipStatus.VERIFIED ||
+          primaryMembership.status === MembershipStatus.PENDING) &&
+        primaryMembership.college.status === CollegeStatus.ACTIVE &&
+        !primaryMembership.college.isArchived
+    );
+
+    if (!canSaveProfile || !primaryMembership) {
       return NextResponse.json(
         {
           error:
-            'Active institutional college membership and verified email are required before completing onboarding.',
+            'Your institutional membership is currently declined, suspended, or inactive. Contact campus support for assistance.',
+          code: 'MEMBERSHIP_NOT_ELIGIBLE',
         },
         { status: 403 }
       );
@@ -131,6 +238,8 @@ export async function POST(req: Request) {
       semester,
       phoneNumber,
       avatarUrl,
+      intent,
+      next,
     } = parseResult.data;
 
     let safeAvatarUrl: string | null = null;
@@ -147,6 +256,7 @@ export async function POST(req: Request) {
 
     const batchYears = batch.match(/(\d{4})\s*-\s*(\d{4})/);
     const gradYear = batchYears ? parseInt(batchYears[2], 10) : admissionYear + 4;
+    const isApproved = primaryMembership.status === MembershipStatus.VERIFIED;
 
     await prisma.$transaction(async (tx) => {
       await tx.studentProfile.upsert({
@@ -194,8 +304,9 @@ export async function POST(req: Request) {
         },
       });
 
+      // Strictly preserve CollegeMembership.status (never self-promote PENDING to VERIFIED)
       await tx.collegeMembership.update({
-        where: { id: verifiedMembership.id },
+        where: { id: primaryMembership.id },
         data: {
           studentIdentifier: studentIdNumber,
         },
@@ -204,12 +315,13 @@ export async function POST(req: Request) {
       await tx.auditLog.create({
         data: {
           actorId: user.id,
-          collegeId: verifiedMembership.collegeId,
+          collegeId: primaryMembership.collegeId,
           action: 'STUDENT_ONBOARDING_COMPLETED',
           resourceType: 'STUDENT_PROFILE',
           resourceId: user.id,
           ipAddress: ip,
           metadata: JSON.stringify({
+            membershipStatus: primaryMembership.status,
             course,
             department,
             batch,
@@ -220,17 +332,30 @@ export async function POST(req: Request) {
       });
     });
 
-    // CRITICAL FIX: Refresh session JWT immediately so middleware sees isOnboarded: true
+    // Refresh session JWT immediately so middleware sees isOnboarded: true
     const freshSession = await refreshSessionCookie(user.id, req);
 
-    const targetRedirect = verifiedMembership.college.slug
-      ? `/campus/${verifiedMembership.college.slug}/dashboard`
+    const defaultCampusDashboard = primaryMembership.college.slug
+      ? `/campus/${primaryMembership.college.slug}/dashboard`
       : '/dashboard';
+
+    const resolvedTarget = isApproved
+      ? resolveStudentDestination({
+          intent,
+          next,
+          fallback: defaultCampusDashboard,
+        })
+      : { href: '/onboarding/student', label: 'Membership pending review', isCustomWorkflow: false };
 
     const response = NextResponse.json({
       success: true,
-      message: 'Academic profile completed successfully.',
-      redirectTo: targetRedirect,
+      message: isApproved
+        ? 'Student profile saved. Your campus access is active.'
+        : 'Student profile saved. A campus administrator will now review your enrollment details.',
+      membershipStatus: primaryMembership.status,
+      isApproved,
+      redirectTo: resolvedTarget.href,
+      redirectLabel: resolvedTarget.label,
     });
 
     response.cookies.set(
@@ -243,7 +368,7 @@ export async function POST(req: Request) {
   } catch (error) {
     console.error('Error completing student onboarding:', error);
     return NextResponse.json(
-      { error: 'An unexpected error occurred while completing onboarding.' },
+      { error: 'An unexpected error occurred while saving your profile.' },
       { status: 500 }
     );
   }

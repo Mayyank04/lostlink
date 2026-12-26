@@ -19,6 +19,7 @@ export interface User {
   graduationYear?: number;
   phone?: string;
   isVerified: boolean;
+  membershipStatus?: 'VERIFIED' | 'PENDING' | 'REJECTED' | 'SUSPENDED';
   joinedAt: string;
   isOnboarded?: boolean;
   studentProfile?: {

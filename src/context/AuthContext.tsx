@@ -181,6 +181,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               : u.gradYear || undefined,
             phone: u.studentProfile?.phoneNumber || u.phone || undefined,
             isVerified: Boolean(u.emailVerified),
+            membershipStatus: verifiedMembership?.status as
+              | 'VERIFIED'
+              | 'PENDING'
+              | 'REJECTED'
+              | 'SUSPENDED'
+              | undefined,
             isOnboarded: Boolean(u.isOnboarded || u.studentProfile?.isOnboardingDone),
             studentProfile: u.studentProfile || null,
             joinedAt: u.createdAt || new Date().toISOString(),

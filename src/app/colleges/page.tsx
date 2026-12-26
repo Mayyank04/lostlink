@@ -27,34 +27,39 @@ import Link from 'next/link';
 function SingleUniversityNotice() {
   const { activeCollege } = useAuth();
   return (
-    <div className="container mx-auto px-4 sm:px-6 py-16 max-w-2xl">
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 space-y-5">
-        <div className="w-11 h-11 rounded-xl bg-brandTeal-50 dark:bg-brandTeal-950 border border-brandTeal-200 dark:border-brandTeal-900 text-brandTeal-700 dark:text-brandTeal-300 flex items-center justify-center">
-          <School className="w-5 h-5" />
+    <div className="bg-[var(--ll-bg)] text-[var(--ll-ink)] py-14 sm:py-20 px-4 sm:px-6">
+      <div className="mx-auto max-w-2xl rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] p-7 sm:p-9 space-y-5">
+        <div className="w-12 h-12 rounded-2xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] text-[#163D30] dark:text-[#DAF69A] flex items-center justify-center">
+          <School className="w-5 h-5" aria-hidden="true" />
         </div>
-        <div className="space-y-2">
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+        <div className="space-y-2.5">
+          <h1 className="font-display text-[26px] sm:text-[32px] font-extrabold text-[var(--ll-ink)] tracking-[-0.025em] leading-[1.12]">
             {activeCollege?.id ? activeCollege.name : 'IILM University, Greater Noida'}
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            LostLink is currently launching exclusively for IILM University, Greater Noida. Public multi-university onboarding is disabled during the initial campus pilot.
+          <p className="text-[15px] text-[var(--ll-ink-muted)] leading-relaxed">
+            LostLink is currently open exclusively for IILM University, Greater Noida. Additional
+            universities will join in a future expansion phase without changing how campus privacy
+            works.
           </p>
         </div>
         <div className="flex flex-wrap gap-3 pt-2">
-          <Link href="/register">
-            <Button type="button" variant="primary" size="sm">
-              Register as a Student
-            </Button>
+          <Link
+            href="/register"
+            className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-[#163D30] hover:bg-[#102F25] text-white dark:bg-[#DAF69A] dark:hover:bg-[#E7FCA8] dark:text-[#102F25] text-[14px] font-semibold transition-colors"
+          >
+            Create student account
           </Link>
-          <Link href="/login">
-            <Button type="button" variant="outline" size="sm">
-              Sign In
-            </Button>
+          <Link
+            href="/login"
+            className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl border border-[var(--ll-border-strong)] bg-[var(--ll-surface)] hover:bg-[var(--ll-surface-subtle)] text-[var(--ll-ink)] text-[14px] font-semibold transition-colors"
+          >
+            Sign in
           </Link>
-          <Link href="/contact">
-            <Button type="button" variant="ghost" size="sm">
-              Contact Support
-            </Button>
+          <Link
+            href="/contact"
+            className="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 rounded-xl text-[14px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
+          >
+            Contact support
           </Link>
         </div>
       </div>

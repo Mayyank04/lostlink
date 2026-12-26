@@ -7,7 +7,8 @@ import { useToast } from '@/context/ToastContext';
 import { AuthSplitShell } from '@/components/auth/AuthSplitShell';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 import { Button } from '@/components/ui/Button';
-import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import { InlineNotice } from '@/components/feedback/InlineNotice';
+import { CheckCircle2 } from 'lucide-react';
 
 function ResetPasswordForm() {
   const router = useRouter();
@@ -23,22 +24,21 @@ function ResetPasswordForm() {
 
   if (!token) {
     return (
-      <div className="p-5 rounded-2xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] space-y-4">
-        <div className="flex items-center gap-2.5 text-[#B45309] dark:text-[#FCD34D] font-display font-bold text-[16px]">
-          <AlertCircle className="w-5 h-5 shrink-0" aria-hidden="true" />
-          <span>Missing reset link</span>
-        </div>
-        <p className="text-[14px] text-[var(--ll-ink-muted)] leading-relaxed">
-          Open the password reset link from your email, or request a fresh recovery link.
-        </p>
-        <Link href="/auth/forgot-password">
-          <Button type="button" variant="primary" size="md">
-            Request new reset link
-          </Button>
+      <div className="space-y-4">
+        <InlineNotice tone="warning" title="Missing reset link">
+          Open the password reset link directly from your email, or request a fresh recovery link.
+        </InlineNotice>
+        <Link
+          href="/auth/forgot-password"
+          className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-[#163D30] hover:bg-[#102F25] text-white dark:bg-[#DAF69A] dark:hover:bg-[#E7FCA8] dark:text-[#102F25] text-[14px] font-semibold transition-colors"
+        >
+          Request new reset link
         </Link>
       </div>
     );
   }
+
+  const mismatch = confirmPassword.length > 0 && password !== confirmPassword;
 
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,7 +84,7 @@ function ResetPasswordForm() {
     <div className="space-y-5">
       {isComplete ? (
         <div className="p-5 rounded-2xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] space-y-2.5">
-          <div className="flex items-center gap-2 text-[#15803D] dark:text-[#4ADE80] font-display font-bold text-[16px]">
+          <div className="flex items-center gap-2 text-[var(--ll-success)] font-display font-bold text-[16px]">
             <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
             <span>Password updated</span>
           </div>
@@ -98,7 +98,11 @@ function ResetPasswordForm() {
             label="New password *"
             placeholder="At least 8 characters"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              if (errorMessage) setErrorMessage(null);
+            }}
+            showStrength
             required
             autoComplete="new-password"
           />
@@ -107,19 +111,17 @@ function ResetPasswordForm() {
             label="Confirm new password *"
             placeholder="Repeat new password"
             value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
+            onChange={(e) => {
+              setConfirmPassword(e.target.value);
+              if (errorMessage) setErrorMessage(null);
+            }}
+            error={mismatch ? 'Passwords do not match.' : undefined}
             required
             autoComplete="new-password"
           />
 
           {errorMessage && (
-            <div
-              role="alert"
-              className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#B91C1C]/25 text-[13px] text-[#991B1B] dark:text-[#FCA5A5]"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{errorMessage}</span>
-            </div>
+            <InlineNotice tone="danger">{errorMessage}</InlineNotice>
           )}
 
           <Button
@@ -128,7 +130,7 @@ function ResetPasswordForm() {
             size="lg"
             className="w-full"
             isLoading={isLoading}
-            disabled={isLoading}
+            disabled={isLoading || mismatch}
           >
             Update password
           </Button>

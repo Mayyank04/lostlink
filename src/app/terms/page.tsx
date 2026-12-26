@@ -1,115 +1,177 @@
 import React from 'react';
 import Link from 'next/link';
+import { PageContainer } from '@/components/ui/PageShell';
 import { ArrowLeft } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
 
 export const metadata = {
   title: 'Terms of Property Custody',
   description:
-    'Terms governing student eligibility, found item custody, verification standards, and campus handovers on LostLink.',
+    'Terms governing student eligibility, found item custody, honest ownership verification, and safe campus handovers on LostLink.',
 };
+
+const TERMS_SECTIONS = [
+  { id: 'scope', label: '1. Platform scope & independence' },
+  { id: 'eligibility', label: '2. Eligibility & honest use' },
+  { id: 'finder-duties', label: '3. Finder responsibilities' },
+  { id: 'claims', label: '4. Ownership claims & review' },
+  { id: 'handovers', label: '5. Supervised campus handovers' },
+  { id: 'custody-policy', label: '6. Unclaimed property & contact' },
+];
 
 export default function TermsPage() {
   return (
-    <div className="bg-slate-50 dark:bg-slate-950 min-h-screen py-10 sm:py-16">
-      <div className="container mx-auto px-4 sm:px-6 max-w-4xl space-y-8">
-        <div className="space-y-4">
-          <Link href="/">
-            <Button variant="ghost" size="sm" className="gap-2 text-xs text-slate-600">
-              <ArrowLeft className="w-3.5 h-3.5" /> Back to Home
-            </Button>
+    <div className="bg-[var(--ll-bg)] text-[var(--ll-ink)]">
+      <PageContainer className="py-10 sm:py-16 space-y-8">
+        <div className="space-y-4 border-b border-[var(--ll-border)] pb-8">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            Back to home
           </Link>
 
-          <div className="p-6 sm:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
-            <h1 className="font-display text-2xl sm:text-4xl font-bold text-slate-900 dark:text-white tracking-tight">
-              Terms of Service &amp; Campus Custody Protocol
+          <div className="space-y-2.5 max-w-[66ch]">
+            <h1 className="font-display text-[32px] sm:text-[42px] font-extrabold text-[var(--ll-ink)] tracking-[-0.028em] leading-[1.1]">
+              Terms of service and campus custody protocol
             </h1>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              Last updated: December 2026 · Governing use of LostLink across participating colleges.
+            <p className="text-[14.5px] text-[var(--ll-ink-muted)]">
+              Last updated: December 2026 · Governing use of LostLink across participating campus
+              communities.
             </p>
           </div>
         </div>
 
-        <div className="p-6 sm:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-8 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
-          <section className="space-y-3">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              1. Scope of Platform
-            </h2>
-            <p>
-              LostLink provides reporting, matching, ownership verification, and handover audit tooling for participating universities and colleges. Physical custody of found items remains with the finder or the participating institution&apos;s designated lost-and-found desk once surrendered.
-            </p>
-          </section>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+          {/* Desktop Sticky Reading Index */}
+          <nav
+            aria-label="Terms sections"
+            className="hidden lg:block lg:col-span-3 sticky top-24 space-y-1.5"
+          >
+            <p className="text-[13px] font-semibold text-[var(--ll-ink)] mb-3">On this page</p>
+            {TERMS_SECTIONS.map((sec) => (
+              <a
+                key={sec.id}
+                href={`#${sec.id}`}
+                className="block py-1.5 text-[13.5px] text-[var(--ll-ink-muted)] hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
+              >
+                {sec.label}
+              </a>
+            ))}
+          </nav>
 
-          <section className="space-y-3">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              2. Account Eligibility &amp; Honest Representation
-            </h2>
-            <p>
-              Students must register using an active verified institutional email address or complete administrator-reviewed membership verification through their college. Impersonation, false claims, or misuse of campus messaging results in account suspension and referral to campus administration.
-            </p>
-          </section>
+          {/* Editorial Read Column (65–72ch measure) */}
+          <article className="lg:col-span-9 max-w-[68ch] space-y-10 text-[15.5px] leading-[1.7] text-[var(--ll-ink-muted)]">
+            <section id="scope" className="scroll-mt-24 space-y-3">
+              <h2 className="font-display text-[21px] font-bold text-[var(--ll-ink)]">
+                1. Platform scope and independent status
+              </h2>
+              <p>
+                LostLink provides digital reporting, matching, private ownership verification, and
+                handover code records for campus communities. LostLink is an independent
+                student-first web service and does not imply official university endorsement unless
+                explicitly authorized by the institution.
+              </p>
+              <p>
+                Physical custody of found belongings remains with the finder or with the
+                institution&apos;s designated campus security or lost-and-found desk once
+                deposited. LostLink does not take physical possession of items.
+              </p>
+            </section>
 
-          <section className="space-y-3">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              3. Finder Responsibilities
-            </h2>
-            <ul className="list-disc pl-5 space-y-1.5 text-slate-600 dark:text-slate-400">
-              <li>
-                Turn in high-value items (laptops, phones, wallets, keys, ID cards) to your institution&apos;s designated campus security or student affairs desk promptly.
-              </li>
-              <li>
-                Accurately indicate whether a found item is held in person or has been deposited with a campus desk.
-              </li>
-              <li>
-                Do not inspect private files, unlocked messages, or personal accounts on found electronic devices.
-              </li>
-            </ul>
-          </section>
+            <section id="eligibility" className="scroll-mt-24 space-y-3">
+              <h2 className="font-display text-[21px] font-bold text-[var(--ll-ink)]">
+                2. Account eligibility and honest representation
+              </h2>
+              <p>
+                Students must register with an approved institutional email address or complete
+                administrator-reviewed enrollment verification before accessing campus reports.
+                Impersonating another student, submitting fabricated ownership claims, demanding
+                fees for returned belongings, or misusing in-app messaging leads to immediate
+                account suspension and referral to campus administration.
+              </p>
+            </section>
 
-          <section className="space-y-3">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              4. Ownership Claims &amp; Fraud Prevention
-            </h2>
-            <p>
-              Claimants must provide accurate ownership details that only the rightful owner would know. All claim submissions, administrative reviews, and handover confirmations are recorded in institutional audit logs.
-            </p>
-          </section>
+            <section id="finder-duties" className="scroll-mt-24 space-y-3">
+              <h2 className="font-display text-[21px] font-bold text-[var(--ll-ink)]">
+                3. Finder responsibilities
+              </h2>
+              <ul className="list-disc pl-5 space-y-2">
+                <li>
+                  Deposit high-value or sensitive belongings (phones, laptops, wallets, keys,
+                  payment cards, and ID cards) at a staffed campus security or student affairs desk
+                  promptly.
+                </li>
+                <li>
+                  Keep custody status accurate so owners know whether an item is held by the finder
+                  or waiting at a campus desk.
+                </li>
+                <li>
+                  Do not browse personal files, unlocked messages, or signed-in accounts on found
+                  electronic devices.
+                </li>
+                <li>
+                  Do not touch suspicious or potentially hazardous unattended items; report them to
+                  campus security immediately.
+                </li>
+              </ul>
+            </section>
 
-          <section className="space-y-3">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              5. Safe Campus Handovers
-            </h2>
-            <p>
-              Approved claims use a single-use, time-limited 6-digit handover verification code. Handovers should occur during operating hours at a staffed campus security desk or supervised public campus building. Never pay money or share private account passwords to retrieve a belonging.
-            </p>
-          </section>
+            <section id="claims" className="scroll-mt-24 space-y-3">
+              <h2 className="font-display text-[21px] font-bold text-[var(--ll-ink)]">
+                4. Ownership claims and fraud prevention
+              </h2>
+              <p>
+                Claimants must submit truthful identifying details that confirm rightful ownership.
+                Claim submissions, reviewer decisions, and handover confirmations are written to
+                institutional audit logs to protect both owners and finders during disputes.
+              </p>
+            </section>
 
-          <section className="space-y-3">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              6. Institutional Custody Policies
-            </h2>
-            <p>
-              Retention periods and disposal rules for unclaimed physical property are governed by each participating institution&apos;s official campus lost-and-found policy. For questions, use the{' '}
-              <Link href="/contact" className="text-brandTeal-700 dark:text-brandTeal-400 font-semibold hover:underline">
-                Support Contact Form
+            <section id="handovers" className="scroll-mt-24 space-y-3">
+              <h2 className="font-display text-[21px] font-bold text-[var(--ll-ink)]">
+                5. Supervised campus handovers
+              </h2>
+              <p>
+                Approved claims generate a single-use, expiring six-digit handover code. Meet
+                during daytime hours at a staffed campus security desk, library desk, or supervised
+                public campus office. Inspect your item before confirming the code, and never pay
+                money or share private account passwords to recover an item.
+              </p>
+            </section>
+
+            <section id="custody-policy" className="scroll-mt-24 space-y-3">
+              <h2 className="font-display text-[21px] font-bold text-[var(--ll-ink)]">
+                6. Institutional custody policies and support
+              </h2>
+              <p>
+                Retention windows and disposal procedures for unclaimed physical items are governed
+                by your university&apos;s official campus lost-and-found policy. For questions or
+                disputed claims, reach out through the{' '}
+                <Link
+                  href="/contact"
+                  className="font-semibold text-[#163D30] dark:text-[#DAF69A] underline"
+                >
+                  Support Contact Form
+                </Link>
+                .
+              </p>
+            </section>
+
+            <footer className="pt-8 border-t border-[var(--ll-border)] flex flex-wrap items-center justify-between gap-4 text-[13.5px] text-[var(--ll-ink-subtle)]">
+              <Link
+                href="/privacy"
+                className="font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
+              >
+                Read Privacy Policy
               </Link>
-              .
-            </p>
-          </section>
+              <Link href="/help" className="hover:text-[var(--ll-ink)] transition-colors">
+                Safe Handover Guide
+              </Link>
+            </footer>
+          </article>
         </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-4 pt-2 text-xs text-slate-500">
-          <p>© {new Date().getFullYear()} LostLink</p>
-          <div className="flex gap-4">
-            <Link href="/privacy" className="text-brandTeal-700 dark:text-brandTeal-400 hover:underline">
-              Privacy Policy
-            </Link>
-            <Link href="/help" className="text-slate-600 dark:text-slate-400 hover:underline">
-              Safe Handover Guide
-            </Link>
-          </div>
-        </div>
-      </div>
+      </PageContainer>
     </div>
   );
 }

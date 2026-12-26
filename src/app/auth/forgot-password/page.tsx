@@ -6,7 +6,8 @@ import { useToast } from '@/context/ToastContext';
 import { AuthSplitShell } from '@/components/auth/AuthSplitShell';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
-import { ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react';
+import { InlineNotice } from '@/components/feedback/InlineNotice';
+import { ArrowLeft, CheckCircle2 } from 'lucide-react';
 
 export default function ForgotPasswordPage() {
   const { success, error } = useToast();
@@ -53,7 +54,7 @@ export default function ForgotPasswordPage() {
   return (
     <AuthSplitShell
       asideHeading="Back in quickly."
-      asideBody="Reset your password with a single-use recovery link. Previous active sessions are revoked automatically once you set a new password."
+      asideBody="Reset your password with a single-use recovery link. Previous active sessions are signed out automatically once you set a new password."
     >
       <div className="space-y-6">
         <div className="space-y-2">
@@ -67,12 +68,14 @@ export default function ForgotPasswordPage() {
 
         {isSent ? (
           <div className="p-5 rounded-2xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] space-y-3.5">
-            <div className="flex items-center gap-2.5 text-[#15803D] dark:text-[#4ADE80] font-display font-bold text-[16px]">
+            <div className="flex items-center gap-2.5 text-[var(--ll-success)] font-display font-bold text-[16px]">
               <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
               <span>Check your inbox</span>
             </div>
             <p className="text-[14px] text-[var(--ll-ink-muted)] leading-relaxed">
-              If an active LostLink account is registered to <strong className="text-[var(--ll-ink)]">{email}</strong>, a reset link expiring in 60 minutes has been sent.
+              If an active LostLink account is registered to{' '}
+              <strong className="text-[var(--ll-ink)]">{email}</strong>, a reset link expiring in
+              60 minutes has been sent.
             </p>
             <Button
               type="button"
@@ -91,22 +94,19 @@ export default function ForgotPasswordPage() {
             <Input
               label="Account email *"
               type="email"
-              placeholder="name@iilm.edu"
+              placeholder="name@university.edu"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (errorMessage) setErrorMessage(null);
+              }}
               required
               autoFocus
               autoComplete="email"
             />
 
             {errorMessage && (
-              <div
-                role="alert"
-                className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#B91C1C]/25 text-[13px] text-[#991B1B] dark:text-[#FCA5A5]"
-              >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>{errorMessage}</span>
-              </div>
+              <InlineNotice tone="danger">{errorMessage}</InlineNotice>
             )}
 
             <Button

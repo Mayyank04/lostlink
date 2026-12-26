@@ -33,6 +33,7 @@ function isSplitAuthRoute(pathname: string): boolean {
     pathname === '/login' ||
     pathname === '/register' ||
     pathname.startsWith('/auth/') ||
+    pathname.startsWith('/onboarding') ||
     pathname === '/college-admin/login' ||
     pathname === '/platform-admin/login'
   );
@@ -118,7 +119,7 @@ export const Navbar: React.FC = () => {
           label: 'How it works',
           description: 'Report, match, verify, and recover belongings',
           group: 'Explore',
-          href: '/#how-it-works',
+          href: '/how-it-works',
           icon: <Compass className="w-4 h-4" />,
         },
         {
@@ -245,7 +246,7 @@ export const Navbar: React.FC = () => {
   };
 
   const publicLinks: NavLinkItem[] = [
-    { label: 'How it works', href: '/#how-it-works' },
+    { label: 'How it works', href: '/how-it-works' },
     { label: 'Help & Safety', href: '/help' },
     ...(multiUniversityEnabled ? [{ label: 'Campuses', href: '/colleges' }] : []),
   ];

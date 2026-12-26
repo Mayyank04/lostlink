@@ -159,5 +159,46 @@ Canonical ledger of completed and review-ready phase reports in Master Controlle
 - **Visual evidence:** Inspected 8 rendered Light and Dark mode screenshots via `read_file` covering `/dev/design-system` (desktop `1440×900`, tablet `768×1024`, mobile `390×844` across tokens, restrained glass, cards/badges, notices, uploader, empty state, and sortable data table) and `/` (Light & Dark homepage with upgraded restrained-glass `Navbar`). Caught and resolved unauthenticated `ItemCard` RSC prefetching, sticky-jump `scroll-mt-32`, and adaptive primary swatch labeling, then re-verified zero console errors.
 - **Remaining limitations:** Downstream secondary app pages (onboarding, public pages, student dashboard, discover/report, matches, claims, messages, admin consoles) are scheduled to adopt these shared primitives progressively across Phases 04–12.
 - **External blockers:** Manual PR creation/merge (`gh` CLI unavailable).
+- **Merge status:** `READY_FOR_REVIEW` (`ebd0ab1`)
+- **Next eligible phase:** Phase 04 — Public Experience Redesign, Split-Screen Auth & 5-Step Student Onboarding (`final/04-public-auth-onboarding`).
+
+---
+
+### Phase 04 — Public Experience Redesign, Split-Screen Auth & 5-Step Student Onboarding (`final/04-public-auth-onboarding`)
+- **Phase name:** Phase 04 — Public Experience Redesign, Split-Screen Auth & 5-Step Student Onboarding (`final/04-public-auth-onboarding`)
+- **Branch:** `final/04-public-auth-onboarding` (stacked on `final/03-design-system-shell` `ebd0ab1` and cleanly merged with `origin/main` `a202c4e`, PRs #6–#8)
+- **Commit:** Recorded on `origin/final/04-public-auth-onboarding` (see push output)
+- **Pull request link:** https://github.com/Mayyank04/lostlink/pull/new/final/04-public-auth-onboarding
+- **Implementation summary:**
+  - Created `src/lib/navigation/safeRedirect.ts` (`sanitizeInternalPath`, `resolveStudentDestination`, `appendFlowParams`) to propagate `?intent=lost|found` and `?from=`/`?next=` safely across public CTAs, middleware, login, registration, OTP verification, and onboarding while blocking open redirects and auth loops.
+  - Refined `/` (`src/app/page.tsx`) for clean full-viewport above-the-fold framing (`"Lost doesn't mean gone."`, `"I lost something"`, `"I found something"`, editorial photography, clearly labeled illustrative reports, zero technical matching percentages on `/`) and created dedicated `/how-it-works` (`src/app/how-it-works/page.tsx`) wired into `Navbar`, `Footer`, `robots.ts`, and `sitemap.ts`.
+  - Redesigned `/about`, `/help`, `/faq` (with category `Tabs` and WAI-ARIA disclosures), `/contact` (plus fixed broken `/api/support/contact` payload contract), `/privacy` and `/terms` (editorial `Read`-mode columns with desktop sticky section indices and accurate 7-criterion matching & EXIF stripping disclosures), `/offline`, and `/colleges` `SingleUniversityNotice` onto LostLink 3.0 Warm Forest/Lime/Cream tokens with humanized copy.
+  - Built the unified 5-step split-screen desktop / single-column mobile registration & student onboarding flow (`AuthSplitShell` + new `RegistrationStepBar` + excluded `/onboarding` from workspace `Navbar`/`Footer`/`MobileBottomNav`):
+    1. Step 1 (`/register`): Campus email or `"No University Email"` verification method forwarding `intent`/`next` and showing friendly `ServiceStatusNotice` states.
+    2. Step 2 (`/auth/verify-college`): 6-slot `OtpInput` with clean unverified-session logout on `"Change email"` and forwarding both verified-domain and manual-review students into Step 3.
+    3. Step 3 (`/onboarding/student` + `/api/onboarding/student`): Removed fake pre-filled `'B.Tech Computer Science'` / `'School of Engineering & Technology'` / `'2023-2027'` defaults, pre-populated `studentIdNumber` from Step 1, and allowed `PENDING` manual-review students to save their academic profile without promoting `CollegeMembership.status`.
+    4. Step 4 (Membership Outcome): Explicit **Campus membership active**, **Profile saved · Awaiting campus review** (with live `"Check approval status"` refresh), and **Campus membership unavailable** states, plus a matching non-verified guard on `/dashboard`.
+    5. Step 5 (Redirect to Intended Workflow): Verified onboarded students continue straight to `/report/lost`, `/report/found`, validated `next`/`from`, or their campus dashboard.
+  - Fixed remaining hardcoded `name@iilm.edu` placeholder in `/auth/forgot-password`, enabled `showStrength` in `/auth/reset-password`, and repaired `POST /api/auth/login` redirect targets for unverified and pending students.
+- **Bugs fixed:**
+  - **`B-12` (HIGH):** Fixed completely broken `/contact` → `POST /api/support/contact` contract (frontend sent `category` and read `referenceId`, while backend required `topic` and returned `ticketId`, causing HTTP `400` on every submission) and added `TurnstileWidget` support.
+  - **`B-13` (HIGH):** Fixed `/onboarding/student` fake pre-filled academic defaults (`'B.Tech Computer Science'` etc.), mobile bottom-nav overlap on onboarding, `PENDING` student `403` dead-end trap after email verification, `POST /api/auth/login` bare `/auth/verify-college` redirect, `"Change email"` middleware loop for unverified sessions, and `/auth/forgot-password` `name@iilm.edu` placeholder.
+  - Fixed stale v2 copy on `/about`, `/faq`, and `/privacy` (`6-factor 25%/25%` → accurate 7-criterion `100 pts` linking `/help#matching`; `"No College Email?"` → `"No University Email"`).
+- **Actual test results (freshly executed `2026-12-26` on `final/04-public-auth-onboarding`):**
+  - `npm run typecheck`: PASS (`0` errors)
+  - `npm run lint`: PASS (`0` errors, `0` warnings in modified/added files)
+  - `npm run test` (CI-seeded PostgreSQL 16 `lostlink_ci_p4`): PASS — **`34/34` Vitest suites, `366/366` tests passed in `9.45s`** (including 8 new tests in `src/tests/phase04-public-auth-onboarding.test.ts` verifying open-redirect defense, `PENDING` non-promotion + `403` isolation on `/api/items`, `REJECTED` mutation block, login redirects, and `/api/support/contact`)
+  - `npm run build` (Next.js `15.5.29`, `ENABLE_MULTI_UNIVERSITY=false`): PASS (exit `0`, `102 kB` shared First Load JS, `40.8 kB` middleware)
+  - Production `next start` Playwright E2E (`e2e/lostlink.spec.ts`): PASS — **`18` active tests passed, `4` skipped (`9.5s`)**; `/api/auth/sandbox-status` verified `enabled: false`
+  - Sandbox `next dev` 5-step Playwright E2E (`e2e/lostlink.spec.ts -g "5-step student registration"`): PASS — **`2/2` passed (`26.2s`)** across Desktop (`1440×900`) and Mobile (`390×844`), verifying Steps 1–4 + real `/contact` ticket submission
+  - Verified University Email `?intent=lost` end-to-end Playwright flow: PASS — landed cleanly on `/report/lost` (`0` page errors)
+  - Multi-viewport Light & Dark automated audit (`13` routes × `5` viewport/theme combos = `65` runs across `1440×900`, `768×1024`, `390×844`): PASS (`0` console errors, `0` page errors, `0` horizontal overflow)
+  - Static copy/token audit + `impeccable detect`: `0` legacy `slate-*`/`brandTeal-*`/`brandBlue-*` classes, `0` hardcoded `name@iilm.edu`, `0` fake academic defaults, `0` static detector warnings
+- **Visual evidence:** Captured and compared 26 BEFORE screenshots against 40+ Light & Dark AFTER screenshots via `read_file` across `/`, `/how-it-works`, `/about`, `/faq`, `/contact`, `/privacy`, `/offline`, `/register`, `/auth/verify-college`, and `/onboarding/student` (Step 3 Profile, Step 4 Verified Outcome, Step 4 Pending Outcome). Visual critique caught and resolved right-edge clipping on the 5th `/faq` tab label, inconsistent Step 3 progress bar alignment above `<h1>`, and slightly truncated placeholders on `/onboarding/student`, then re-captured and re-verified visually.
+- **Remaining limitations:** Live external Resend OTP delivery (`mail.lostlink.cv` DNS + `RESEND_API_KEY`) and physical iPhone Safari / Android Chrome verification remain external gates; remaining student workspace & admin pages are scheduled for Phases 05–12.
+- **External blockers:** Manual PR creation/merge (`gh` CLI unavailable); operator Resend DNS, IILM written domain confirmation, and Vercel canonical host (`B-8`) in `OPERATOR_ACTIONS.md`.
+- **Merge status:** `READY_FOR_REVIEW`
+- **Next eligible phase:** Phase 05 / Phase 06 (Campus CRUD & Unified Student Dashboard).
+- **External blockers:** Manual PR creation/merge (`gh` CLI unavailable).
 - **Merge status:** `READY_FOR_REVIEW`
 - **Next eligible phase:** Phase 04 — IILM Campus Identity & Student Onboarding (`final/04-iilm-campus-onboarding`) once Phases 00–03 are reviewed/merged.

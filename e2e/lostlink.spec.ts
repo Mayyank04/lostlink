@@ -44,7 +44,16 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(err.message));
 
-    for (const route of ['/colleges', '/about', '/help', '/faq', '/privacy', '/terms', '/contact']) {
+    for (const route of [
+      '/how-it-works',
+      '/colleges',
+      '/about',
+      '/help',
+      '/faq',
+      '/privacy',
+      '/terms',
+      '/contact',
+    ]) {
       const res = await page.goto(route);
       expect(res?.status(), `Route ${route} should return 200`).toBe(200);
       await expect(page.locator('main, h1').first()).toBeVisible();
@@ -158,6 +167,73 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
 
     const convsRes = await request.get('/api/conversations');
     expect(convsRes.status()).toBe(401);
+  });
+
+  test('5-step student registration (No University Email), OTP verification, onboarding profile, and Contact form submission', async ({ page, request }) => {
+    const sandboxRes = await request.get('/api/auth/sandbox-status');
+    const sandbox = sandboxRes.ok() ? await sandboxRes.json() : { enabled: false };
+    test.skip(!sandbox.enabled, 'Runs end-to-end 5-step OTP onboarding when local sandbox auth is enabled');
+
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const uniqueEmail = `e2e.p4.${Date.now()}.${Math.floor(Math.random() * 10000)}@example.com`;
+    const enrollmentNo = `IILM-E2E-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    // Step 1: Register via "No University Email" with intent=lost
+    await page.goto('/register?intent=lost');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(/Create Student Account/i);
+    await page.getByRole('tab', { name: /No University Email/i }).click();
+
+    await page.getByLabel(/Full name \*/i).fill('Ananya Singh');
+    await page.getByLabel(/Personal email \*/i).fill(uniqueEmail);
+    await page.getByLabel(/Student Enrollment Number \*/i).fill(enrollmentNo);
+    await page.locator('#register-password').fill('CampusSafe2026!');
+    await page.locator('#register-confirm-password').fill('CampusSafe2026!');
+    await page.locator('input[type="checkbox"]').check();
+
+    const submitBtn = page.locator('main button[type="submit"]').first();
+    await expect(submitBtn).toBeEnabled();
+    await submitBtn.click();
+
+    // Step 2: Email OTP Verification
+    await page.waitForURL(/\/auth\/verify-college/, { timeout: 15000 });
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(/Verify your contact email/i);
+    const firstOtpSlot = page.locator('input[aria-label="Digit 1 of 6"]');
+    await firstOtpSlot.click();
+    await page.keyboard.type('123456');
+    await page.locator('main button[type="submit"]').first().click();
+
+    // Step 3: Student Profile Onboarding (verify NO fake B.Tech pre-fill & pre-populated Enrollment ID)
+    await page.waitForURL(/\/onboarding\/student/, { timeout: 15000 });
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(/Complete your student profile/i);
+    await expect(page.locator('#onboarding-student-id')).toHaveValue(enrollmentNo);
+    await expect(page.locator('#onboarding-course')).toHaveValue('');
+    await expect(page.locator('#onboarding-department')).toHaveValue('');
+    await expect(page.locator('#onboarding-batch')).toHaveValue('');
+
+    await page.locator('#onboarding-course').fill('BBA Honors');
+    await page.locator('#onboarding-department').fill('School of Management');
+    await page.locator('#onboarding-batch').fill('2024-2027');
+    await page.locator('main button[type="submit"]').first().click();
+
+    // Step 4: Membership Outcome (Pending Campus Administrator Approval)
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(/Awaiting campus review/i, {
+      timeout: 15000,
+    });
+    await expect(page.getByText(enrollmentNo)).toBeVisible();
+
+    // Public Contact form submission with real backend recording
+    await page.goto('/contact');
+    await page.getByLabel(/Full name \*/i).fill('Ananya Singh');
+    await page.getByLabel(/Email address \*/i).fill(uniqueEmail);
+    await page.getByLabel(/Message \*/i).fill('Testing real support ticket submission for Phase 04.');
+    await page.locator('main button[type="submit"]').first().click();
+    await expect(page.getByRole('heading', { name: /Support inquiry recorded/i })).toBeVisible({
+      timeout: 15000,
+    });
+
+    expect(pageErrors).toEqual([]);
   });
 
   test('Authenticated student login, dashboard, discover, and report form workflow', async ({ page }) => {

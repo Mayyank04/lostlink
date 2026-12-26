@@ -11,6 +11,7 @@ function isSplitAuthRoute(pathname: string): boolean {
     pathname === '/login' ||
     pathname === '/register' ||
     pathname.startsWith('/auth/') ||
+    pathname.startsWith('/onboarding') ||
     pathname === '/college-admin/login' ||
     pathname === '/platform-admin/login'
   );
@@ -58,7 +59,7 @@ export const Footer: React.FC = () => {
             <ul className="space-y-2.5">
               <li>
                 <Link
-                  href="/#how-it-works"
+                  href="/how-it-works"
                   className="hover:text-[#163D30] dark:hover:text-[#DAF69A] transition-colors"
                 >
                   How it works

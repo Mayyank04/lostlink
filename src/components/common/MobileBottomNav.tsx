@@ -29,6 +29,7 @@ export const MobileBottomNav: React.FC = () => {
     pathname.startsWith('/login') ||
     pathname.startsWith('/register') ||
     pathname.startsWith('/auth/') ||
+    pathname.startsWith('/onboarding') ||
     pathname.startsWith('/college-admin/login') ||
     pathname.startsWith('/platform-admin/login');
 

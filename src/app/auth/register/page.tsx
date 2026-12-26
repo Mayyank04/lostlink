@@ -6,7 +6,9 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { AuthSplitShell } from '@/components/auth/AuthSplitShell';
+import { RegistrationStepBar } from '@/components/auth/RegistrationStepBar';
 import { ServiceStatusNotice } from '@/components/feedback/ServiceStatusNotice';
+import { appendFlowParams } from '@/lib/navigation/safeRedirect';
 import { Input } from '@/components/ui/Input';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 import { Select } from '@/components/ui/Select';
@@ -127,6 +129,8 @@ function RegisterForm() {
   const isManualQuery = searchParams.get('manual') === 'true';
   const queryNotice = searchParams.get('notice') || '';
   const intent = searchParams.get('intent');
+  const nextParam = searchParams.get('next');
+  const fromParam = searchParams.get('from');
   const { register, allColleges } = useAuth();
   const { success, error } = useToast();
 
@@ -455,7 +459,12 @@ function RegisterForm() {
         )}&college=${encodeURIComponent(resolvedInstitutionId)}${
           mode === 'manual_review' ? '&mode=manual' : ''
         }`;
-        router.push(res.redirectTo || fallbackTarget);
+        const nextDestination = appendFlowParams(res.redirectTo || fallbackTarget, {
+          intent,
+          next: nextParam,
+          from: fromParam,
+        });
+        router.push(nextDestination);
       } else {
         setSubmitError(res.error || 'Could not complete registration.');
         error('Registration failed', res.error || 'Could not complete registration.');
@@ -489,14 +498,8 @@ function RegisterForm() {
         </p>
       </div>
 
-      {/* Step progress indicator */}
-      <ol className="flex items-center gap-2 text-[13px] text-[var(--ll-ink-subtle)] pb-4 border-b border-[var(--ll-border)]">
-        <li className="font-semibold text-[#163D30] dark:text-[#DAF69A]">1. Details</li>
-        <li aria-hidden="true">/</li>
-        <li>2. Verify email</li>
-        <li aria-hidden="true">/</li>
-        <li>3. Campus access</li>
-      </ol>
+      {/* 5-step onboarding progress indicator */}
+      <RegistrationStepBar currentStep={1} />
 
       {/* Calm, Student-Friendly Service Availability Container (Section 14) */}
       {configStatus === 'loading' && (
@@ -884,7 +887,7 @@ function RegisterForm() {
         <p className="text-[14px] text-[var(--ll-ink-muted)]">
           Already registered?{' '}
           <Link
-            href="/login"
+            href={appendFlowParams('/login', { intent, next: nextParam, from: fromParam })}
             className="font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
           >
             Sign in

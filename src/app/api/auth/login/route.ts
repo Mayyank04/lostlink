@@ -301,8 +301,20 @@ export async function POST(req: Request) {
     ) {
       redirectTo = '/college-admin';
     } else {
-      if (!user.emailVerified || !activeVerifiedMembership) {
-        redirectTo = '/auth/verify-college';
+      const primaryMembership = activeVerifiedMembership || user.memberships[0];
+      if (!user.emailVerified) {
+        const verifyParams = new URLSearchParams({
+          email: user.email,
+          ...(primaryMembership?.collegeId ? { college: primaryMembership.collegeId } : {}),
+          ...(primaryMembership?.verificationMethod === 'ADMIN_MANUAL_REVIEW'
+            ? { mode: 'manual' }
+            : {}),
+        });
+        redirectTo = `/auth/verify-college?${verifyParams.toString()}`;
+      } else if (!activeVerifiedMembership) {
+        // Email is verified, but campus membership is PENDING admin review (or DECLINED/SUSPENDED):
+        // route directly to /onboarding/student which displays Step 3 Profile or Step 4 Membership Outcome.
+        redirectTo = '/onboarding/student';
       } else if (!user.isOnboarded) {
         redirectTo = '/onboarding/student';
       } else if (activeVerifiedMembership.college.slug) {
