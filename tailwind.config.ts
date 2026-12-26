@@ -43,6 +43,18 @@ const config: Config = {
           hover: '#caee7d',
           ink: '#102f25',
         },
+        'lime-accent': {
+          DEFAULT: '#daf69a',
+          hover: '#caee7d',
+          ink: '#102f25',
+        },
+        surface: {
+          DEFAULT: 'var(--ll-surface)',
+          subtle: 'var(--ll-surface-subtle)',
+          muted: 'var(--ll-surface-subtle)',
+          elevated: 'var(--ll-surface-elevated)',
+        },
+        'border-strong': 'var(--ll-border-strong)',
         cream: {
           DEFAULT: '#f5f3eb',
           warm: '#eeeae0',

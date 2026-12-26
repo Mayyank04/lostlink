@@ -6,12 +6,13 @@
   /* Core Surfaces & Ink (Light Mode) */
   --ll-bg: #f5f3eb;              /* Warm cream canvas */
   --ll-surface: #ffffff;         /* Elevated card / form surface */
+  --ll-surface-elevated: #ffffff;/* Popover / toast / sheet surface */
   --ll-surface-subtle: #e8ede5;  /* Soft sage section / secondary surface */
   --ll-surface-hover: #dfe6dc;   /* Subtle interactive hover on sage */
 
   --ll-ink: #171c19;             /* Primary forest-charcoal ink */
   --ll-ink-muted: #4b5d53;       /* Secondary readable text (>= 6.1:1 on cream/white) */
-  --ll-ink-subtle: #53655a;      /* Tertiary captions & placeholders (>= 5.4:1 on cream/white) */
+  --ll-ink-subtle: #53655a;      /* Tertiary captions & placeholders (>= 5.1:1 on all light surfaces) */
 
   --ll-primary: #163d30;         /* Primary forest green */
   --ll-primary-hover: #102f25;   /* Deep forest hover */
@@ -25,7 +26,17 @@
   --ll-border-strong: #bcc8b8;   /* Hover / focused input border */
   --ll-ring: #163d30;            /* Keyboard focus ring */
 
+  /* Restrained Glassmorphism & Overlay Scrims (paired with solid fallbacks in globals.css) */
+  --ll-glass-nav: rgba(245, 243, 235, 0.86);
+  --ll-glass-surface: rgba(255, 255, 255, 0.88);
+  --ll-glass-border: rgba(22, 61, 48, 0.11);
+  --ll-overlay-scrim: rgba(17, 23, 19, 0.56);
+
   /* Semantic Statuses (always paired with text/icon) */
+  --ll-info: #163d30;
+  --ll-info-bg: #eef4f1;
+  --ll-info-border: #b3cdc1;
+
   --ll-success: #15803d;
   --ll-success-bg: #ecf9f0;
   --ll-success-border: #b8e6c6;
@@ -37,6 +48,17 @@
   --ll-danger: #b91c1c;
   --ll-danger-bg: #fdf0f0;
   --ll-danger-border: #f6c4c4;
+
+  /* Spacing, Layout, Radius & Motion Tokens */
+  --ll-nav-height: 4rem;
+  --ll-container-max: 82.5rem;
+  --ll-radius-sm: 0.5rem;
+  --ll-radius-md: 0.75rem;
+  --ll-radius-lg: 1rem;
+  --ll-radius-xl: 1.25rem;
+  --ll-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ll-duration-fast: 140ms;
+  --ll-duration-base: 220ms;
 
   /* HSL bridges for Tailwind semantic utilities */
   --background: 48 33% 94%;
@@ -65,6 +87,7 @@
   /* Core Surfaces & Ink (Deep Forest Night — never flat inverted black) */
   --ll-bg: #111713;
   --ll-surface: #1a231e;
+  --ll-surface-elevated: #202b25;
   --ll-surface-subtle: #212d26;
   --ll-surface-hover: #29382f;
 
@@ -83,6 +106,15 @@
   --ll-border: #2a3830;
   --ll-border-strong: #3a4e43;
   --ll-ring: #daf69a;
+
+  --ll-glass-nav: rgba(17, 23, 19, 0.86);
+  --ll-glass-surface: rgba(26, 35, 30, 0.90);
+  --ll-glass-border: rgba(238, 243, 236, 0.10);
+  --ll-overlay-scrim: rgba(7, 11, 9, 0.72);
+
+  --ll-info: #daf69a;
+  --ll-info-bg: #17251e;
+  --ll-info-border: #2d4538;
 
   --ll-success: #4ade80;
   --ll-success-bg: #12291c;

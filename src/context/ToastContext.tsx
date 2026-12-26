@@ -28,13 +28,40 @@ const ToastContext = createContext<ToastContextType | undefined>(undefined);
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const recentToastsRef = useRef<Map<string, number>>(new Map());
+  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   const removeToast = useCallback((id: string) => {
+    const existingTimer = timersRef.current.get(id);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      timersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const scheduleDismiss = useCallback(
+    (id: string, duration: number) => {
+      if (duration <= 0) return;
+      const existingTimer = timersRef.current.get(id);
+      if (existingTimer) clearTimeout(existingTimer);
+      const timer = setTimeout(() => {
+        removeToast(id);
+      }, duration);
+      timersRef.current.set(id, timer);
+    },
+    [removeToast]
+  );
+
+  const pauseDismiss = useCallback((id: string) => {
+    const existingTimer = timersRef.current.get(id);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      timersRef.current.delete(id);
+    }
+  }, []);
+
   const showToast = useCallback(
-    (type: ToastType, title: string, message?: string, duration = 4000) => {
+    (type: ToastType, title: string, message?: string, duration = 4500) => {
       const now = Date.now();
       const dedupKey = `${type}:${title}:${message || ''}`;
       const lastShown = recentToastsRef.current.get(dedupKey) || 0;
@@ -45,7 +72,6 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       recentToastsRef.current.set(dedupKey, now);
 
-      // Clean up old cooldown entries periodically
       if (recentToastsRef.current.size > 50) {
         for (const [key, timestamp] of recentToastsRef.current.entries()) {
           if (now - timestamp > 10000) {
@@ -58,58 +84,61 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const newToast: Toast = { id, type, title, message, duration };
 
       setToasts((prev) => {
-        // Also ensure not already present in the current visible list
         if (prev.some((t) => t.type === type && t.title === title && t.message === message)) {
           return prev;
         }
-        return [...prev, newToast];
+        return [...prev.slice(-3), newToast];
       });
 
-      if (duration > 0) {
-        setTimeout(() => {
-          removeToast(id);
-        }, duration);
-      }
+      scheduleDismiss(id, duration);
     },
-    [removeToast]
+    [scheduleDismiss]
   );
 
-  const success = useCallback((title: string, message?: string) => showToast('success', title, message), [showToast]);
-  const error = useCallback((title: string, message?: string) => showToast('error', title, message), [showToast]);
-  const info = useCallback((title: string, message?: string) => showToast('info', title, message), [showToast]);
-  const warning = useCallback((title: string, message?: string) => showToast('warning', title, message), [showToast]);
+  const success = useCallback(
+    (title: string, message?: string) => showToast('success', title, message),
+    [showToast]
+  );
+  const error = useCallback(
+    (title: string, message?: string) => showToast('error', title, message),
+    [showToast]
+  );
+  const info = useCallback(
+    (title: string, message?: string) => showToast('info', title, message),
+    [showToast]
+  );
+  const warning = useCallback(
+    (title: string, message?: string) => showToast('warning', title, message),
+    [showToast]
+  );
 
   return (
     <ToastContext.Provider
       value={{ toasts, showToast, removeToast, success, error, info, warning }}
     >
       {children}
-      {/* Toast container */}
+      {/* Toast container positioned safely above mobile bottom navigation */}
       <div
         aria-live="polite"
-        className="fixed bottom-4 right-4 z-50 flex flex-col space-y-2 max-w-md w-full pointer-events-none px-4"
+        className="fixed bottom-20 md:bottom-5 right-0 sm:right-5 z-50 flex flex-col gap-2.5 max-w-md w-full pointer-events-none px-4 sm:px-0"
       >
         {toasts.map((toast) => {
           const config = {
             success: {
-              icon: <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />,
-              border: 'border-emerald-200 dark:border-emerald-800',
-              bg: 'bg-white dark:bg-slate-900',
+              icon: <CheckCircle2 className="w-4 h-4 text-[var(--ll-success)] shrink-0" aria-hidden="true" />,
+              iconWrap: 'bg-[var(--ll-success-bg)] border-[var(--ll-success-border)]',
             },
             error: {
-              icon: <AlertCircle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0" />,
-              border: 'border-red-200 dark:border-red-800',
-              bg: 'bg-white dark:bg-slate-900',
+              icon: <AlertCircle className="w-4 h-4 text-[var(--ll-danger)] shrink-0" aria-hidden="true" />,
+              iconWrap: 'bg-[var(--ll-danger-bg)] border-[var(--ll-danger-border)]',
             },
             info: {
-              icon: <Info className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />,
-              border: 'border-blue-200 dark:border-blue-800',
-              bg: 'bg-white dark:bg-slate-900',
+              icon: <Info className="w-4 h-4 text-[var(--ll-info)] shrink-0" aria-hidden="true" />,
+              iconWrap: 'bg-[var(--ll-info-bg)] border-[var(--ll-info-border)]',
             },
             warning: {
-              icon: <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />,
-              border: 'border-amber-200 dark:border-amber-800',
-              bg: 'bg-white dark:bg-slate-900',
+              icon: <AlertTriangle className="w-4 h-4 text-[var(--ll-warning)] shrink-0" aria-hidden="true" />,
+              iconWrap: 'bg-[var(--ll-warning-bg)] border-[var(--ll-warning-border)]',
             },
           }[toast.type];
 
@@ -117,20 +146,29 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             <div
               key={toast.id}
               role="alert"
-              className={`pointer-events-auto flex items-start gap-3 p-4 rounded-xl border shadow-lg ${config.bg} ${config.border} transition-all animate-slide-down`}
+              onMouseEnter={() => pauseDismiss(toast.id)}
+              onMouseLeave={() => scheduleDismiss(toast.id, toast.duration ?? 4500)}
+              className="pointer-events-auto ll-glass-panel flex items-start gap-3 p-3.5 rounded-2xl border shadow-hover transition-all animate-slide-down"
             >
-              {config.icon}
+              <div
+                className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${config.iconWrap}`}
+              >
+                {config.icon}
+              </div>
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{toast.title}</p>
+                <p className="text-[14px] font-semibold text-[var(--ll-ink)] leading-snug">
+                  {toast.title}
+                </p>
                 {toast.message && (
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                  <p className="text-[13px] text-[var(--ll-ink-muted)] mt-0.5 leading-relaxed">
                     {toast.message}
                   </p>
                 )}
               </div>
               <button
+                type="button"
                 onClick={() => removeToast(toast.id)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 rounded focus:outline-none focus:ring-1 focus:ring-slate-400"
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors shrink-0"
                 aria-label="Close notification"
               >
                 <X className="w-4 h-4" />
@@ -150,4 +188,3 @@ export function useToast() {
   }
   return context;
 }
-

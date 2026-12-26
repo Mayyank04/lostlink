@@ -2,16 +2,56 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { ItemReport } from '@/types/report';
+import { ItemCategory, ItemReport } from '@/types/report';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { useAuth } from '@/context/AuthContext';
 import { CATEGORY_LABELS, formatDate } from '@/lib/utils';
-import { MapPin, Calendar, Building, ShieldCheck, ArrowRight, ImageOff } from 'lucide-react';
+import {
+  MapPin,
+  Calendar,
+  Building,
+  ShieldCheck,
+  ArrowRight,
+  Laptop,
+  Headphones,
+  Zap,
+  Backpack,
+  BookOpen,
+  Pencil,
+  Coffee,
+  Shirt,
+  Key,
+  Wallet,
+  CreditCard,
+  FileText,
+  Watch,
+  Trophy,
+  Package,
+} from 'lucide-react';
 
 interface ItemCardProps {
   item: ItemReport;
   layout?: 'grid' | 'list';
 }
+
+const CATEGORY_ICONS: Record<ItemCategory, React.ComponentType<{ className?: string }>> = {
+  electronics: Laptop,
+  earphones: Headphones,
+  chargers: Zap,
+  bags: Backpack,
+  books: BookOpen,
+  stationery: Pencil,
+  water_bottles: Coffee,
+  clothing: Shirt,
+  keys: Key,
+  wallets: Wallet,
+  student_id: CreditCard,
+  id_cards: CreditCard,
+  documents: FileText,
+  accessories: Watch,
+  sports: Trophy,
+  other: Package,
+};
 
 export const ItemCard: React.FC<ItemCardProps> = ({ item, layout = 'grid' }) => {
   const { allColleges, activeCollege } = useAuth();
@@ -19,158 +59,169 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, layout = 'grid' }) => 
     allColleges.find((c) => c.id === item.collegeId) ||
     (activeCollege?.id === item.collegeId ? activeCollege : undefined);
   const categoryInfo = CATEGORY_LABELS[item.category] || CATEGORY_LABELS.other;
+  const CategoryIcon = CATEGORY_ICONS[item.category] || Package;
   const collegeDisplayName = college?.shortName || college?.name || 'Verified Campus';
+
+  const mediaFallback = (
+    <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[var(--ll-surface-subtle)] text-[var(--ll-ink-muted)] px-4 text-center">
+      <div className="w-11 h-11 rounded-xl bg-[var(--ll-surface)] border border-[var(--ll-border)] flex items-center justify-center text-[#163D30] dark:text-[#DAF69A]">
+        <CategoryIcon className="w-5 h-5" aria-hidden="true" />
+      </div>
+      <span className="text-[12px] font-medium text-[var(--ll-ink-muted)] line-clamp-1">
+        {categoryInfo.label.split(' (')[0]}
+      </span>
+    </div>
+  );
 
   if (layout === 'list') {
     return (
-      <div className="flex flex-col sm:flex-row gap-4 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700 transition-colors">
-        <div className="relative w-full sm:w-44 h-36 shrink-0 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800">
+      <article className="group flex flex-col sm:flex-row gap-4 p-4 rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] hover:border-[var(--ll-border-strong)] hover:-translate-y-0.5 hover:shadow-card transition-all duration-200">
+        <div className="relative w-full sm:w-44 h-36 shrink-0 rounded-xl overflow-hidden bg-[var(--ll-surface-subtle)]">
           {item.images && item.images.length > 0 ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={item.images[0]}
               alt={item.title}
-              className="w-full h-full object-cover"
+              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
               loading="lazy"
             />
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-slate-400 text-xs">
-              <ImageOff className="w-5 h-5" />
-              <span>No photo</span>
-            </div>
+            mediaFallback
           )}
-          <div className="absolute top-2 left-2">
+          <div className="absolute top-2.5 left-2.5">
             <StatusBadge status={item.status} type={item.type} />
           </div>
         </div>
 
         <div className="flex-1 flex flex-col justify-between min-w-0">
           <div>
-            <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
-              <span className="font-semibold text-slate-700 dark:text-slate-300">
-                {categoryInfo.label}
+            <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--ll-ink-muted)] mb-1">
+              <span className="font-semibold text-[var(--ll-ink)]">
+                {categoryInfo.label.split(' (')[0]}
               </span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono text-[11px] text-slate-500">{item.referenceNumber}</span>
+              <span className="font-mono text-[12px] text-[var(--ll-ink-subtle)] tabular-nums">
+                {item.referenceNumber}
+              </span>
             </div>
 
-            <Link href={`/items/${item.id}`} className="group">
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 group-hover:text-brandTeal-700 dark:group-hover:text-brandTeal-400 transition-colors line-clamp-1">
+            <Link href={`/items/${item.id}`} prefetch={false} className="block">
+              <h3 className="font-display text-[16px] font-bold text-[var(--ll-ink)] group-hover:text-[#163D30] dark:group-hover:text-[#DAF69A] transition-colors line-clamp-1">
                 {item.title}
               </h3>
             </Link>
 
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">
+            <p className="text-[14px] text-[var(--ll-ink-muted)] mt-1 line-clamp-2 leading-relaxed">
               {item.publicDescription}
             </p>
           </div>
 
-          <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+          <div className="mt-3 pt-3 border-t border-[var(--ll-border)] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ll-ink-muted)]">
             <div className="flex flex-wrap items-center gap-3">
-              <span className="flex items-center gap-1 text-xs">
-                <Building className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="inline-flex items-center gap-1">
+                <Building className="w-3.5 h-3.5 text-[var(--ll-ink-subtle)] shrink-0" aria-hidden="true" />
                 <span className="truncate max-w-[160px]">{collegeDisplayName}</span>
               </span>
-              <span className="flex items-center gap-1 text-xs">
-                <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="truncate max-w-[140px]">{item.locationBuilding}</span>
+              <span className="inline-flex items-center gap-1">
+                <MapPin className="w-3.5 h-3.5 text-[var(--ll-ink-subtle)] shrink-0" aria-hidden="true" />
+                <span className="truncate max-w-[160px]">{item.locationBuilding}</span>
               </span>
-              <span className="flex items-center gap-1 text-xs">
-                <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="inline-flex items-center gap-1 tabular-nums">
+                <Calendar className="w-3.5 h-3.5 text-[var(--ll-ink-subtle)] shrink-0" aria-hidden="true" />
                 <span>{formatDate(item.dateOccurred)}</span>
               </span>
             </div>
 
             <Link
               href={`/items/${item.id}`}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-brandTeal-700 dark:text-brandTeal-400 hover:underline"
+              prefetch={false}
+              className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
             >
-              View Details <ArrowRight className="w-3.5 h-3.5" />
+              View details <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </Link>
           </div>
         </div>
-      </div>
+      </article>
     );
   }
 
   return (
-    <div className="group rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden hover:border-slate-300 dark:hover:border-slate-700 transition-colors flex flex-col justify-between">
+    <article className="group rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] overflow-hidden hover:border-[var(--ll-border-strong)] hover:-translate-y-0.5 hover:shadow-card transition-all duration-200 flex flex-col justify-between">
       <div>
-        <div className="relative h-48 w-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+        <div className="relative h-48 w-full bg-[var(--ll-surface-subtle)] overflow-hidden">
           {item.images && item.images.length > 0 ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={item.images[0]}
               alt={item.title}
-              className="w-full h-full object-cover"
+              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
               loading="lazy"
             />
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-slate-400 text-xs">
-              <ImageOff className="w-5 h-5" />
-              <span>No photo attached</span>
-            </div>
+            mediaFallback
           )}
 
-          <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+          <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
             <StatusBadge status={item.status} type={item.type} />
             {item.finderDepositedWithOffice && (
-              <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-900/90 text-white flex items-center gap-1">
-                <ShieldCheck className="w-3 h-3 text-teal-400" /> Desk Custody
+              <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[#111713]/85 text-[#EEF3EC] inline-flex items-center gap-1">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#DAF69A]" aria-hidden="true" />
+                Desk custody
               </span>
             )}
           </div>
 
-          <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-slate-900/85 text-[11px] font-mono text-white">
+          <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-[#111713]/85 text-[12px] font-mono text-[#EEF3EC] tabular-nums">
             {item.referenceNumber}
           </div>
         </div>
 
         <div className="p-4 space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span className="font-semibold text-brandTeal-700 dark:text-brandTeal-400">
-              {categoryInfo.label}
+          <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--ll-ink-muted)]">
+            <span className="font-semibold text-[#163D30] dark:text-[#DAF69A] truncate">
+              {categoryInfo.label.split(' (')[0]}
             </span>
-            <span className="flex items-center gap-1">
-              <Calendar className="w-3 h-3 text-slate-400" />
+            <span className="inline-flex items-center gap-1 shrink-0 tabular-nums">
+              <Calendar className="w-3.5 h-3.5 text-[var(--ll-ink-subtle)]" aria-hidden="true" />
               {formatDate(item.dateOccurred)}
             </span>
           </div>
 
-          <Link href={`/items/${item.id}`} className="block">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-brandTeal-700 dark:group-hover:text-brandTeal-400 transition-colors line-clamp-1">
+          <Link href={`/items/${item.id}`} prefetch={false} className="block">
+            <h3 className="font-display text-[16px] font-bold text-[var(--ll-ink)] group-hover:text-[#163D30] dark:group-hover:text-[#DAF69A] transition-colors line-clamp-1">
               {item.title}
             </h3>
           </Link>
 
-          <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
+          <p className="text-[13px] text-[var(--ll-ink-muted)] line-clamp-2 leading-relaxed">
             {item.publicDescription}
           </p>
 
-          <div className="pt-2 flex flex-col gap-1 text-xs text-slate-500">
-            <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-              <Building className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <div className="pt-1.5 flex flex-col gap-1 text-[12px] text-[var(--ll-ink-muted)]">
+            <div className="flex items-center gap-1.5 text-[var(--ll-ink)]">
+              <Building className="w-3.5 h-3.5 text-[var(--ll-ink-subtle)] shrink-0" aria-hidden="true" />
               <span className="font-medium truncate">{college?.name || collegeDisplayName}</span>
             </div>
-            <div className="flex items-center gap-1.5 text-slate-500">
-              <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <div className="flex items-center gap-1.5">
+              <MapPin className="w-3.5 h-3.5 text-[var(--ll-ink-subtle)] shrink-0" aria-hidden="true" />
               <span className="truncate">{item.locationBuilding}</span>
             </div>
           </div>
         </div>
       </div>
 
-      <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between">
-        <span className="text-xs text-slate-500">
-          Color: <span className="font-medium text-slate-700 dark:text-slate-300">{item.color}</span>
+      <div className="px-4 py-3 border-t border-[var(--ll-border)] flex items-center justify-between gap-2">
+        <span className="text-[12px] text-[var(--ll-ink-muted)] truncate">
+          Color: <span className="font-medium text-[var(--ll-ink)]">{item.color}</span>
         </span>
         <Link
           href={`/items/${item.id}`}
-          className="inline-flex items-center gap-1 text-xs font-semibold text-brandTeal-700 dark:text-brandTeal-400 hover:underline"
+          prefetch={false}
+          className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline shrink-0"
         >
-          View Details <ArrowRight className="w-3.5 h-3.5" />
+          View details <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
         </Link>
       </div>
-    </div>
+    </article>
   );
 };

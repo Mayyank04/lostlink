@@ -4,7 +4,7 @@ import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--ll-ring)] disabled:opacity-50 disabled:pointer-events-none select-none rounded-xl',
+  'inline-flex items-center justify-center font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--ll-bg)] focus-visible:ring-[var(--ll-ring)] disabled:opacity-50 disabled:pointer-events-none select-none rounded-xl',
   {
     variants: {
       variant: {
@@ -17,7 +17,7 @@ const buttonVariants = cva(
         navy:
           'bg-[#171C19] hover:bg-[#232B26] dark:bg-[#222E27] dark:hover:bg-[#2B3A31] text-white shadow-subtle active:scale-[0.98]',
         outline:
-          'border border-[var(--ll-border)] bg-[var(--ll-surface)] hover:bg-[var(--ll-surface-subtle)] text-[var(--ll-ink)] active:scale-[0.98]',
+          'border border-[var(--ll-border)] bg-[var(--ll-surface)] hover:border-[var(--ll-border-strong)] hover:bg-[var(--ll-surface-subtle)] text-[var(--ll-ink)] active:scale-[0.98]',
         ghost:
           'bg-transparent hover:bg-[var(--ll-surface-subtle)] text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)]',
         destructive:
@@ -26,10 +26,13 @@ const buttonVariants = cva(
           'bg-[#15803D] hover:bg-[#166534] text-white shadow-subtle active:scale-[0.98]',
       },
       size: {
-        sm: 'h-9 px-3.5 text-xs gap-1.5',
-        md: 'h-11 px-5 text-sm gap-2',
+        sm: 'h-9 px-3.5 text-[13px] gap-1.5',
+        md: 'h-11 px-5 text-[14px] gap-2',
         lg: 'h-12 px-6 text-[15px] gap-2.5',
         icon: 'h-10 w-10 p-0',
+      },
+      fullWidth: {
+        true: 'w-full',
       },
     },
     defaultVariants: {
@@ -43,19 +46,43 @@ export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
     VariantProps<typeof buttonVariants> {
   isLoading?: boolean;
+  leftIcon?: React.ReactNode;
+  rightIcon?: React.ReactNode;
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, isLoading, children, disabled, ...props }, ref) => {
+  (
+    {
+      className,
+      variant,
+      size,
+      fullWidth,
+      isLoading,
+      leftIcon,
+      rightIcon,
+      children,
+      disabled,
+      ...props
+    },
+    ref
+  ) => {
     return (
       <button
         ref={ref}
         disabled={disabled || isLoading}
-        className={cn(buttonVariants({ variant, size, className }))}
+        aria-busy={isLoading || undefined}
+        className={cn(buttonVariants({ variant, size, fullWidth, className }))}
         {...props}
       >
-        {isLoading && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
+        {isLoading ? (
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+        ) : (
+          leftIcon && <span className="shrink-0 inline-flex items-center">{leftIcon}</span>
+        )}
         {children}
+        {!isLoading && rightIcon && (
+          <span className="shrink-0 inline-flex items-center">{rightIcon}</span>
+        )}
       </button>
     );
   }
