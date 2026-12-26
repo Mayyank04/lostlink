@@ -84,12 +84,17 @@ export function classifyDatabaseError(err: unknown): {
       : '';
   const message = err instanceof Error ? err.message : String(err || '');
 
-  // Prisma P2021 (table does not exist) / P2022 (column does not exist) / Postgres 42P01
+  // Prisma P2021 (table does not exist) / P2022 (column does not exist) / Postgres 42P01, 42703, 42704
   if (
     code === 'P2021' ||
     code === 'P2022' ||
+    code === '42P01' ||
+    code === '42703' ||
+    code === '42704' ||
     /does not exist in the current database/i.test(message) ||
-    /relation .* does not exist/i.test(message)
+    /relation .* does not exist/i.test(message) ||
+    /column .* does not exist/i.test(message) ||
+    /type .* does not exist/i.test(message)
   ) {
     return { status: 'schema_not_migrated', code: code || 'SCHEMA_MISSING' };
   }

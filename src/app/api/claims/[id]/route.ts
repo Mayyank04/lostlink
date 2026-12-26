@@ -4,7 +4,8 @@ import { prisma } from '@/lib/db';
 import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
 import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
 import { generateOTP, generateQrToken, hashToken } from '@/lib/handover/crypto';
-import { ClaimStatus, HandoverStatus, ItemStatus } from '@prisma/client';
+import { ClaimStatus, HandoverStatus, ItemStatus, Prisma } from '@prisma/client';
+import { ConflictError } from '@/lib/errors';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -138,6 +139,12 @@ export async function GET(
       },
     });
   } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return NextResponse.json(
+        { error: 'Another claim for this item has already been approved for handover.' },
+        { status: 409 }
+      );
+    }
     return errorResponse(error);
   }
 }
@@ -192,9 +199,12 @@ export async function PATCH(
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      // Lock parent Item row to serialize concurrent claim reviews/approvals
+      await tx.$queryRaw`SELECT "id" FROM "Item" WHERE "id" = ${claim.itemId} FOR UPDATE`;
+
       const current = await tx.claim.findUnique({ where: { id } });
       if (!current || !ALLOWED_TRANSITIONS[current.status]?.includes(targetStatus)) {
-        throw new Error('Claim state changed concurrently. Please refresh and try again.');
+        throw new ConflictError('Claim state changed concurrently. Please refresh and try again.');
       }
 
       let generatedOtp: string | undefined;
@@ -202,17 +212,26 @@ export async function PATCH(
         claim.item.campus?.lostFoundDeskRoom || 'Main Campus Security / Custody Desk';
 
       if (status === 'APPROVED') {
-        // Ensure no other claim on the same item is already in HANDOVER_PENDING or RETURNED
+        // Ensure no other claim on the same item is already in APPROVED, HANDOVER_PENDING, RETURNED, or COMPLETED
         const conflictingApproved = await tx.claim.findFirst({
           where: {
             itemId: claim.itemId,
             id: { not: claim.id },
-            status: { in: [ClaimStatus.APPROVED, ClaimStatus.HANDOVER_PENDING, ClaimStatus.RETURNED] },
+            status: {
+              in: [
+                ClaimStatus.APPROVED,
+                ClaimStatus.HANDOVER_PENDING,
+                ClaimStatus.RETURNED,
+                ClaimStatus.COMPLETED,
+              ],
+            },
           },
           select: { id: true },
         });
         if (conflictingApproved) {
-          throw new Error('Another claim for this item has already been approved for handover.');
+          throw new ConflictError(
+            'Another claim for this item has already been approved for handover.'
+          );
         }
 
         // Automatically create a single-use, 24h handover verification challenge upon approval
@@ -352,6 +371,12 @@ export async function PATCH(
       },
     });
   } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return NextResponse.json(
+        { error: 'Another claim for this item has already been approved for handover.' },
+        { status: 409 }
+      );
+    }
     return errorResponse(error);
   }
 }

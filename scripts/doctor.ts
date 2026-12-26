@@ -12,7 +12,7 @@ const { loadedFiles } = loadCliEnv();
 import fs from 'fs';
 import path from 'path';
 import { PrismaClient, CollegeStatus, DomainStatus, UserRole, UserStatus } from '@prisma/client';
-import { normalizeDatabaseUrl } from '../src/lib/db';
+import { inspectDatabaseConnectionConfig, normalizeDatabaseUrl } from '../src/lib/db';
 import { isWeakOrPlaceholderSecret } from '../src/lib/config/env';
 import {
   getDefaultInstitutionSlug,
@@ -141,15 +141,27 @@ async function runDoctor() {
 
   // 6. Email Provider Configuration
   const emailProvider = (process.env.EMAIL_PROVIDER || '').toLowerCase();
-  const resendReady = emailProvider === 'resend' && Boolean(process.env.RESEND_API_KEY?.trim());
+  const resendReady =
+    emailProvider === 'resend' &&
+    Boolean(process.env.RESEND_API_KEY?.trim()) &&
+    !isWeakOrPlaceholderSecret(process.env.RESEND_API_KEY, 12);
   const smtpReady =
     emailProvider === 'smtp' &&
     Boolean(process.env.SMTP_HOST?.trim() && process.env.SMTP_USER?.trim() && process.env.SMTP_PASSWORD?.trim());
-  const emailFrom = process.env.EMAIL_FROM || '(default)';
+  const emailFrom = (process.env.EMAIL_FROM || 'LostLink <noreply@mail.lostlink.cv>').trim();
+  const emailFromLower = emailFrom.toLowerCase();
+  const senderDomainOk =
+    emailFrom.includes('@') &&
+    (!isProdTarget ||
+      (!emailFromLower.includes('.local') &&
+        !emailFromLower.includes('@example.com') &&
+        !emailFromLower.includes('@localhost')));
   record(
     'Email Provider',
-    resendReady || smtpReady ? 'PASS' : isProdTarget ? 'FAIL' : 'WARN',
-    resendReady
+    (resendReady || smtpReady) && senderDomainOk ? 'PASS' : isProdTarget ? 'FAIL' : 'WARN',
+    !senderDomainOk
+      ? `EMAIL_FROM="${emailFrom}" uses a non-routable/local domain — configure a verified production sender`
+      : resendReady
       ? `resend configured (from: ${emailFrom})`
       : smtpReady
       ? `smtp configured (from: ${emailFrom})`
@@ -184,20 +196,37 @@ async function runDoctor() {
       : 'Not configured (rate limits active; configure both keys for production bot protection)'
   );
 
-  // 9. Database Connectivity, Migrations, IILM Config & Admin Accounts
+  // 9. Database Connectivity, Pooling Topology, Migrations, RLS, IILM Config & Admin Accounts
   const rawDbUrl = process.env.DATABASE_URL;
   const rawDirectUrl = process.env.DIRECT_URL;
   const isRedactedPlaceholder = (v?: string) => !v || v.trim() === '[SENSITIVE]';
+  const dbTopology = inspectDatabaseConnectionConfig(rawDbUrl, rawDirectUrl);
 
   record(
     'Direct Migration URL',
-    !isRedactedPlaceholder(rawDirectUrl) ? 'PASS' : isProdTarget ? 'WARN' : 'WARN',
-    !isRedactedPlaceholder(rawDirectUrl)
+    !isRedactedPlaceholder(rawDirectUrl) && !dbTopology.directUsesPooler
+      ? 'PASS'
+      : dbTopology.directUsesPooler && isProdTarget
+      ? 'FAIL'
+      : 'WARN',
+    dbTopology.directUsesPooler
+      ? `DIRECT_URL (${describeDatabaseTarget(rawDirectUrl)}) points to transaction pooler (:6543/pgbouncer) — use direct port 5432 for migrations and backups`
+      : !isRedactedPlaceholder(rawDirectUrl)
       ? `DIRECT_URL set (${describeDatabaseTarget(rawDirectUrl)})`
       : rawDirectUrl === '[SENSITIVE]'
       ? 'DIRECT_URL is redacted ("[SENSITIVE]" from vercel pull) — supply real DIRECT_URL locally for migrations'
       : 'DIRECT_URL not set — required for running "npm run db:migrate:deploy" against Supabase/Neon'
   );
+
+  if (dbTopology.warnings.length > 0 && !dbTopology.directUsesPooler) {
+    record('Database Pooling Topology', 'WARN', dbTopology.warnings.join(' | '));
+  } else if (dbTopology.hasDatabaseUrl) {
+    record(
+      'Database Pooling Topology',
+      'PASS',
+      `DATABASE_URL pooler=${dbTopology.databaseUsesPooler}, pgbouncer=${dbTopology.pgbouncerEnabled}, DIRECT_URL direct=${!dbTopology.directUsesPooler}`
+    );
+  }
 
   if (!rawDbUrl) {
     record('Database Connectivity', 'FAIL', 'DATABASE_URL is not set');
@@ -255,6 +284,25 @@ async function runDoctor() {
           'FAIL',
           '_prisma_migrations table missing — run "npm run db:migrate:deploy"'
         );
+      }
+
+      // Row-Level Security (RLS) coverage check across public schema tables
+      try {
+        const rlsRows = await prisma.$queryRaw<
+          Array<{ tablename: string; rowsecurity: boolean }>
+        >`SELECT tablename, rowsecurity FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename ASC`;
+        const unprotected = rlsRows.filter((r) => !r.rowsecurity).map((r) => r.tablename);
+        record(
+          'Row-Level Security (RLS)',
+          rlsRows.length > 0 && unprotected.length === 0 ? 'PASS' : isProdTarget ? 'FAIL' : 'WARN',
+          unprotected.length === 0
+            ? `Enabled on all ${rlsRows.length}/${rlsRows.length} public tables`
+            : `${unprotected.length}/${rlsRows.length} table(s) missing RLS: ${unprotected.slice(0, 6).join(', ')}${
+                unprotected.length > 6 ? '...' : ''
+              } — run migrations or prisma/supabase-rls.sql`
+        );
+      } catch {
+        record('Row-Level Security (RLS)', 'WARN', 'Unable to inspect pg_tables rowsecurity metadata');
       }
 
       // Registration setting

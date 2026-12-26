@@ -67,4 +67,36 @@ Canonical ledger of completed and review-ready phase reports in Master Controlle
 - **Remaining limitations:** Automated tests do not cover currently broken UI screens (`A-1`, `A-2`, `A-3`, `A-4`, `A-11`) or authenticated student browser E2E (`E2E_STUDENT_EMAIL` unset); live Resend OTP delivery and physical iOS/Android testing remain unverified.
 - **External blockers:** `gh` CLI unavailable locally for automated PR creation; production Supabase migrations/RLS (`503 schema_not_migrated` live), Vercel canonical domain alignment (`B-8`), Resend `mail.lostlink.cv` DNS records, and written IILM University approvals remain external operator steps (`OPERATOR_ACTIONS.md`).
 - **Merge status:** `READY_FOR_REVIEW`
-- **Next eligible phase:** Phase 01 — Remaining Architecture Cleanup (`final/01-architecture-cleanup`), or authorized review/merge of existing Phase 03 branch `origin/upgrade/03-auth-otp` (`b40f443`), after `final/00-baseline-audit` PR is merged into `main`.
+- **Next eligible phase:** Phase 01 — Database, Readiness Contract & Infrastructure Layer Repair (`final/01-database-infrastructure`).
+
+---
+
+### Phase 01 — Database, Readiness Contract & Infrastructure Layer Repair (`final/01-database-infrastructure`)
+- **Phase name:** Phase 01 — Database, Readiness Contract & Infrastructure Layer Repair (`final/01-database-infrastructure`)
+- **Branch:** `final/01-database-infrastructure` (stacked on `final/00-baseline-audit` `4491bb5`)
+- **Commit:** Recorded on `origin/final/01-database-infrastructure` (see push output)
+- **Pull request link:** https://github.com/Mayyank04/lostlink/pull/new/final/01-database-infrastructure
+- **Implementation summary:**
+  - Repaired the readiness contract across `src/lib/api/serviceStatus.ts`, `src/lib/config/institution.ts`, `src/app/api/config/public/route.ts`, `src/app/api/health/ready/route.ts`, and `src/app/auth/register/page.tsx`: explicitly distinguishes `database_unavailable`, `schema_not_migrated`, `institution_not_initialized`, `registration_closed`, `verification_unavailable`, and genuine `ready` (`registrationReady`, `emailConfigured`, `storageConfigured`, `verificationAvailable`, `verificationMethods`) without ever leaking secrets or raw database errors.
+  - Added strictly additive, idempotent forward migration `prisma/migrations/20261226000000_phase01_db_integrity_indexes_rls_sync/migration.sql` syncing `prisma/schema.prisma` (`A-16`), adding 6 missing FK/query/expiry indexes, 2 partial unique claim concurrency indexes (`Claim_one_open_claim_per_user_item_idx`, `Claim_one_active_approval_per_item_idx`), 3 domain CHECK constraints, and automatic Row-Level Security lockdown across all 34 Prisma models + `_prisma_migrations` (`35` tables, closing `C-3`). Updated `prisma/supabase-rls.sql` to match 100%.
+  - Hardened connection pooling & topology inspection (`src/lib/db.ts`), aligned `src/lib/config/env.ts` with `.env.example`, updated `prisma/init-production.ts` (`#163D30` brand color & detailed counts), added `FOR UPDATE` row locking + `P2002` conflict handling in `src/server/services/claim.service.ts` and `src/app/api/claims/[id]/route.ts`, added `Item.expiresAt` & invitation expiry to `/api/cron/maintenance`, upgraded `scripts/doctor.ts` with pooler topology, sender domain, and `pg_tables` RLS checks, and upgraded `scripts/backup-database.sh` + `scripts/restore-test.sh` (`npm run db:backup` / `npm run db:restore:verify`) for `DIRECT_URL` / `DATABASE_URL`.
+  - Added `src/tests/phase01-database-infrastructure.test.ts` (12 integration & concurrency tests).
+- **Bugs & security findings fixed:** `C-3` (full 35-table RLS coverage including `OutboxEvent`), `A-16` (schema index & `domainVerificationStatus` default sync), `H-5` database layer (partial unique claim indexes + `FOR UPDATE` row locks), `B-10` item 4 (cron `Item.expiresAt` closure), and public readiness contract email/storage gap.
+- **Actual test results (freshly executed `2026-12-26` on `final/01-database-infrastructure`):**
+  - `npm run prisma:validate`: PASS (`prisma/schema.prisma` valid)
+  - `npm run db:migrate:deploy` & `npm run db:migrate:status` (isolated staging PostgreSQL 16 `lostlink_staging`): PASS (`4/4` migrations up to date)
+  - `INIT_COLLEGES="iilm" npm run db:init` (run twice on `lostlink_staging`): PASS (idempotent; `campuses=1, locations=10`)
+  - Live PostgreSQL `anon` role RLS check: PASS (`anon` denied on `"User"` & `"OutboxEvent"`; `35/35` public tables `rowsecurity=true`)
+  - `npm run doctor -- --prod`: Incomplete env exited `1` cleanly with 0 secrets exposed; complete staging-prod profile exited `0` (`16 passed, 3 warnings, 0 failures`)
+  - `npm run db:backup` & `npm run db:restore:verify` on `lostlink_staging`: PASS (`11K` archive `gzip -t` valid; restored to isolated `lostlink_restore_test` with `Colleges: 1, Users: 1, Migrations: 4` and cleaned up)
+  - `npm run typecheck`: PASS (`0` errors)
+  - `npm run lint`: PASS (`0` errors, `0` warnings in changed/added files)
+  - `npm run test` (isolated PostgreSQL 16 `lostlink_test`): PASS — **`31/31` Vitest suites, `347/347` tests passed in `6.92s`**
+  - `npm run build` (Next.js `15.5.29`): PASS (`compiled in 4.8s`, `40/40` static pages)
+  - Playwright E2E (`e2e/lostlink.spec.ts` against `next start` + `lostlink_e2e`): PASS — **`18` active tests passed, `2` skipped (`E2E_STUDENT_EMAIL` unset) in `7.4s`**
+  - Production-server contract probe (`next start` without `RESEND_API_KEY`): `/api/health/ready` → `503` `verification_unavailable`; `/api/config/public` → `200` `verification_unavailable`, `registrationReady: false`
+- **Visual evidence:** Inspected 4 rendered desktop (`1440×900`) and mobile (`390×844`) screenshots of `/register` in both `verification_unavailable` and `ready` states via `read_file` — `0` console errors, `0` page errors, `0` horizontal overflow, calm student-facing copy with Retry button and `Ref:` ID.
+- **Remaining limitations:** Live production Supabase migrations, live production `pg_dump` backup, Resend DNS (`mail.lostlink.cv`), and Vercel canonical domain alignment (`B-8`) require operator access; remaining UI/API phases (`02`–`15`) still pending.
+- **External blockers:** Operator access for production Supabase/Vercel/Resend/IILM approvals (`OPERATOR_ACTIONS.md`) and manual PR creation/merge (`gh` CLI unavailable).
+- **Merge status:** `READY_FOR_REVIEW`
+- **Next eligible phase:** Phase 02 — Shared App Shell & Component Library Completion (`final/02-design-system-shell`) or Phase 03 Auth Hardening (`final/03-auth-otp-security` reusing staged `origin/upgrade/03-auth-otp` `b40f443`) once Phases 00–01 are merged.

@@ -7,10 +7,14 @@ import {
   resolveDefaultInstitutionStatus,
 } from '@/lib/config/institution';
 import { getTurnstileConfigState } from '@/lib/security/turnstile';
+import { isSandboxModeEnabled } from '@/lib/auth/sandbox';
 import { DEFAULT_TIMEZONE } from '@/lib/utils/datetime';
 import { logger } from '@/lib/logger';
 import {
+  evaluateVerificationReadiness,
   generateRequestId,
+  getEmailProviderReadiness,
+  getStorageReadiness,
   getStudentFriendlyStatusMessage,
   type PublicServiceStatus,
 } from '@/lib/api/serviceStatus';
@@ -22,8 +26,14 @@ export type PublicConfigStatus = PublicServiceStatus;
 
 /**
  * Safe public bootstrap configuration for university-first launch.
- * Distinguishes database unavailability, unmigrated schemas, missing institution
- * records, and paused registrations without ever exposing secrets or student PII.
+ * Explicitly distinguishes:
+ *  - database_unavailable (503)
+ *  - schema_not_migrated (503)
+ *  - institution_not_initialized (200)
+ *  - registration_closed (200)
+ *  - verification_unavailable (200 — DB & institution ready, but email verification delivery unconfigured)
+ *  - ready (200 — genuine registration readiness)
+ * Never exposes secrets, database URLs, API keys, or student PII.
  */
 export async function GET() {
   const requestId = generateRequestId();
@@ -34,11 +44,21 @@ export async function GET() {
     process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()
   );
   const webPushEnabled = Boolean(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim());
+  const emailReadiness = getEmailProviderReadiness();
+  const storageReadiness = getStorageReadiness();
+  const sandboxEnabled = isSandboxModeEnabled();
 
   const headers = {
     'Cache-Control': 'no-store, no-cache, must-revalidate',
     'X-Request-Id': requestId,
   };
+
+  const baseVerification = evaluateVerificationReadiness({
+    emailConfigured: emailReadiness.configured,
+    sandboxEnabled,
+    googleOAuthEnabled,
+    approvedDomainsCount: 0,
+  });
 
   try {
     // 1. Check registration availability from PlatformSetting
@@ -71,6 +91,11 @@ export async function GET() {
           multiUniversityEnabled,
           configuredInstitutionSlug,
           registrationOpen: false,
+          registrationReady: false,
+          emailConfigured: emailReadiness.configured,
+          storageConfigured: storageReadiness.configured,
+          verificationAvailable: baseVerification.verificationAvailable,
+          verificationMethods: baseVerification.verificationMethods,
           timezone: DEFAULT_TIMEZONE,
           googleOAuthEnabled,
           turnstileEnabled: turnstileState.enabled,
@@ -107,6 +132,11 @@ export async function GET() {
           multiUniversityEnabled,
           configuredInstitutionSlug,
           registrationOpen: false,
+          registrationReady: false,
+          emailConfigured: emailReadiness.configured,
+          storageConfigured: storageReadiness.configured,
+          verificationAvailable: baseVerification.verificationAvailable,
+          verificationMethods: baseVerification.verificationMethods,
           timezone: DEFAULT_TIMEZONE,
           googleOAuthEnabled,
           turnstileEnabled: turnstileState.enabled,
@@ -129,6 +159,11 @@ export async function GET() {
           multiUniversityEnabled,
           configuredInstitutionSlug,
           registrationOpen: false,
+          registrationReady: false,
+          emailConfigured: emailReadiness.configured,
+          storageConfigured: storageReadiness.configured,
+          verificationAvailable: baseVerification.verificationAvailable,
+          verificationMethods: baseVerification.verificationMethods,
           timezone: DEFAULT_TIMEZONE,
           googleOAuthEnabled,
           turnstileEnabled: turnstileState.enabled,
@@ -140,23 +175,44 @@ export async function GET() {
       );
     }
 
+    const inst = instResolution.institution;
+    const verification = evaluateVerificationReadiness({
+      emailConfigured: emailReadiness.configured,
+      sandboxEnabled,
+      googleOAuthEnabled,
+      approvedDomainsCount: inst?.verifiedDomains.length ?? 0,
+    });
+
+    // 3. Distinguish paused registration vs unavailable verification methods vs genuine readiness
     const overallStatus: PublicConfigStatus = !registrationOpen
       ? 'registration_closed'
+      : !verification.registrationFormReady
+      ? 'verification_unavailable'
       : 'ready';
 
-    const statusMessage = getStudentFriendlyStatusMessage(overallStatus);
+    const userMessage = getStudentFriendlyStatusMessage(overallStatus);
+    const statusMessage =
+      overallStatus === 'verification_unavailable'
+        ? 'Email verification delivery is not configured.'
+        : userMessage;
 
-    const inst = instResolution.institution;
+    const registrationReady =
+      overallStatus === 'ready' && !turnstileState.misconfigured;
 
     return NextResponse.json(
       {
         requestId,
         status: overallStatus,
-        userMessage: statusMessage,
+        userMessage,
         statusMessage,
         multiUniversityEnabled,
         configuredInstitutionSlug,
         registrationOpen,
+        registrationReady,
+        emailConfigured: emailReadiness.configured,
+        storageConfigured: storageReadiness.configured,
+        verificationAvailable: verification.verificationAvailable,
+        verificationMethods: verification.verificationMethods,
         timezone: DEFAULT_TIMEZONE,
         googleOAuthEnabled,
         turnstileEnabled: turnstileState.enabled,
@@ -181,18 +237,27 @@ export async function GET() {
     );
   } catch (err) {
     const classified = classifyDatabaseError(err);
+    const status = classified.status as PublicConfigStatus;
     logger.error('[PublicConfig] Unexpected error serving public config', {
-      status: classified.status,
+      requestId,
+      status,
       code: classified.code,
     });
     return NextResponse.json(
       {
-        status: classified.status as PublicConfigStatus,
+        requestId,
+        status,
+        userMessage: getStudentFriendlyStatusMessage(status),
         statusMessage:
           'LostLink is temporarily unable to load campus configuration. Please retry in a moment.',
         multiUniversityEnabled,
         configuredInstitutionSlug,
         registrationOpen: false,
+        registrationReady: false,
+        emailConfigured: emailReadiness.configured,
+        storageConfigured: storageReadiness.configured,
+        verificationAvailable: baseVerification.verificationAvailable,
+        verificationMethods: baseVerification.verificationMethods,
         timezone: DEFAULT_TIMEZONE,
         googleOAuthEnabled: false,
         turnstileEnabled: turnstileState.enabled,

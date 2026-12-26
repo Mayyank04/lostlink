@@ -13,22 +13,25 @@ Live read-only diagnostics (`2026-12-26`) confirmed:
 Run from a trusted terminal with your **production** `DATABASE_URL` (pooler `:6543`, `pgbouncer=true&sslmode=require`) and `DIRECT_URL` (direct `:5432`, `sslmode=require`) exported:
 
 ```bash
-# 1. Read-only connectivity & schema check
-npm run doctor -- --json
+# 1. Read-only connectivity, pooling topology, RLS & production env check
+npm run doctor -- --prod
 
-# 2. Apply all forward Prisma migrations safely (NEVER use prisma db push or migrate reset)
+# 2. Take a non-destructive backup before applying migrations (requires DIRECT_URL on port 5432)
+npm run db:backup
+
+# 3. Apply all forward Prisma migrations safely (includes automatic 35-table RLS lockdown; NEVER use db push or reset)
 npm run db:migrate:deploy
+npm run db:migrate:status
 
-# 3. Lock down PostgREST access via Row-Level Security
-#    (Note: Phase 13 will also add "OutboxEvent" for C-3; re-run after Phase 13 merges)
+# 4. (Optional defense-in-depth) Re-run standalone Supabase RLS SQL
 psql "$DIRECT_URL" -f prisma/supabase-rls.sql
 
-# 4. Idempotently initialize IILM University, Greater Noida + platform settings
+# 5. Idempotently initialize IILM University, Greater Noida + platform settings
 DEFAULT_INSTITUTION_SLUG=iilm-greater-noida \
 ENABLE_MULTI_UNIVERSITY=false \
 npm run db:repair-iilm
 
-# 5. Bootstrap your first Platform Administrator (interactive masked password)
+# 6. Bootstrap your first Platform Administrator (interactive masked password)
 npm run admin:bootstrap
 ```
 

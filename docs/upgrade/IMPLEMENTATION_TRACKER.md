@@ -4,7 +4,7 @@
 - **Live Deployments Verified (`2026-12-26`):** `https://lostlink.cv` (`308` → `https://www.lostlink.cv/`) and `https://lostlink-virid.vercel.app`
 - **Launch Institution:** IILM University, Greater Noida, Uttar Pradesh, India
 - **Approved Integration Baseline (`origin/main`):** `6ff886ded3831581c579ab62baebcbd4b009da1d` (Merged PRs #1–#5; GitHub Actions CI: **SUCCESS**)
-- **Active Phase Branch:** `final/00-baseline-audit` (branched directly from `origin/main` `6ff886d`)
+- **Active Phase Branch:** `final/01-database-infrastructure` (stacked on `final/00-baseline-audit` `4491bb5`)
 - **Allowed Status Values:** `PENDING` | `IN_PROGRESS` | `AUDITING` | `TESTING` | `BLOCKED` | `READY_FOR_REVIEW` | `COMPLETE`
 
 ---
@@ -45,8 +45,8 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 
 | Phase ID | Branch Name | Status | Commit Hash | Pull Request URL |
 | --- | --- | --- | --- | --- |
-| **Phase 00** | `final/00-baseline-audit` | `READY_FOR_REVIEW` | Branch HEAD (`final/00-baseline-audit`) | https://github.com/Mayyank04/lostlink/pull/new/final/00-baseline-audit |
-| **Phase 01** | `final/01-architecture-cleanup` | `PENDING` | — | Pending Phase 00 merge |
+| **Phase 00** | `final/00-baseline-audit` | `READY_FOR_REVIEW` | `4491bb5` | https://github.com/Mayyank04/lostlink/pull/new/final/00-baseline-audit |
+| **Phase 01** | `final/01-database-infrastructure` | `READY_FOR_REVIEW` | Branch HEAD (`final/01-database-infrastructure`) | https://github.com/Mayyank04/lostlink/pull/new/final/01-database-infrastructure |
 | **Phase 02** | `final/02-design-system-shell` | `PENDING` | — | Pending Phase 01 merge |
 | **Phase 03** | `final/03-auth-otp-security` | `PENDING` | *(Reuses/integrates `b40f443`)* | Pending Phase 02 merge |
 | **Phase 04** | `final/04-iilm-campus-onboarding` | `PENDING` | — | Pending Phase 03 merge |
@@ -83,20 +83,20 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 
 ---
 
-### Phase 01 — Remaining Architecture Cleanup & Dead-Code Removal
+### Phase 01 — Database, Readiness Contract & Infrastructure Layer Repair (`final/01-database-infrastructure`)
 - **Phase ID:** `Phase 01`
-- **Branch Name:** `final/01-architecture-cleanup`
-- **Objective:** Finish uncompleted Phase 01 items without duplicating PR #3 (`ef3ec86`): remove remaining verified dead files (`Pagination.tsx`, `Badge.tsx`, `Card.tsx`, `lib/services/index.ts`, `analytics.client.ts`, `server/repositories/*`, `server/services/{index,handover.service}.ts`), decouple top-level `src/data/*` mock bundle imports (`A-14`), evaluate/remove unused `recharts`/`react-hook-form` if unneeded, and modernize deprecated Zod v3 `.nativeEnum()`/`.flatten()` call sites.
-- **Dependencies:** Phase 00 (`final/00-baseline-audit`) merged.
-- **Implementation Requirements:** Delete confirmed dead modules; ensure zero broken imports; reduce client bundle bloat; preserve all existing route URLs.
-- **Acceptance Criteria:** `typecheck`, `lint`, full Vitest suite, and `next build` pass with measurable First Load JS reduction and zero regressions.
-- **Test Results:** Pending execution.
-- **Security Findings:** Reduces attack surface and removes client-side demo data fallbacks (`A-14`, `A-15`).
-- **Completion Status:** `PENDING`
-- **Commit Hash:** —
-- **Pull Request URL:** —
-- **Remaining Blockers:** Waiting for Phase 00 merge.
-- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+- **Branch Name:** `final/01-database-infrastructure`
+- **Objective:** Audit and repair Supabase PostgreSQL pooling/direct URL topology, Prisma schema/migration sync (`A-16`), missing FK/expiry indexes & CHECK constraints, partial unique concurrency indexes & `FOR UPDATE` claim transaction locking (`H-5` DB layer), 100% Row-Level Security coverage including `OutboxEvent` & `_prisma_migrations` (`C-3`), the `/api/config/public` + `/api/health/ready` + `/register` readiness contract (`verification_unavailable`, `emailConfigured`, `storageConfigured`, `verificationMethods`, `registrationReady`), cron `Item.expiresAt` & invitation expiry (`B-10`), `scripts/doctor.ts` topology/RLS checks, and non-destructive `db:backup` / `db:restore:verify` scripts. *(Remaining UI dead-code cleanup folded cleanly into Phase 02.)*
+- **Dependencies:** Phase 00 (`final/00-baseline-audit`, `4491bb5`).
+- **Implementation Requirements:** Add additive forward migration `20261226000000_phase01_db_integrity_indexes_rls_sync`; update `schema.prisma`, `supabase-rls.sql`, `init-production.ts`, `src/lib/db.ts`, `src/lib/config/env.ts`, `.env.example`, `src/lib/config/institution.ts`, `src/lib/api/serviceStatus.ts`, `/api/config/public`, `/api/health/ready`, `/auth/register`, `claim.service.ts`, `/api/claims/[id]`, `/api/cron/maintenance`, `scripts/doctor.ts`, `scripts/backup-database.sh`, `scripts/restore-test.sh`, and `src/tests/phase01-database-infrastructure.test.ts`.
+- **Acceptance Criteria:** Staging PostgreSQL connects; all 4 migrations apply cleanly (`db:migrate:status`); IILM init verified idempotently; `doctor -- --prod` passes on complete staging profile and fails cleanly on incomplete env without leaking secrets; non-destructive backup & restore drill passes; all 31 Vitest suites, `typecheck`, `lint`, `next build`, Playwright E2E, and `/register` visual inspection pass.
+- **Test Results:** Freshly executed `2026-12-26`: `prisma:validate` PASS; `db:migrate:deploy` & `db:migrate:status` PASS (`4/4` migrations); idempotent `db:init` PASS (2×); live `anon` RLS denial PASS on `"User"` & `"OutboxEvent"`; `doctor -- --prod` PASS (`16 passed, 3 warnings, 0 failures`, `35/35` public tables RLS enabled) & incomplete-env check exits `1`; `db:backup` (`11K`, `gzip -t` valid) & `db:restore:verify` PASS (`Colleges: 1, Users: 1, Migrations: 4`); `typecheck` PASS (`0` errors); `lint` PASS (`0` errors, `0` warnings in changed files); Vitest **`31/31` suites (`347/347` tests in `6.92s`)**; `next build` PASS (`40/40` static pages, `4.8s`); Playwright E2E **`18` active passed / `2` skipped (`7.4s`)**; 4 desktop/mobile `/register` screenshots inspected (`verification_unavailable` & `ready`) with `0` console/page errors and `0` overflow.
+- **Security Findings:** Closes **`C-3`** (35/35 public tables including `OutboxEvent` & `_prisma_migrations` protected by RLS with automated parity test), enforces **`H-5`** DB-level partial unique claim indexes + `FOR UPDATE` row locks, hardens `EMAIL_FROM` & pooling checks in `validateProductionEnv`/`doctor.ts`, and prevents unconfigured verification paths from masquerading as `ready`.
+- **Completion Status:** `READY_FOR_REVIEW`
+- **Commit Hash:** Recorded on `origin/final/01-database-infrastructure` (see final push output)
+- **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/01-database-infrastructure
+- **Remaining Blockers:** Manual PR creation/merge (`gh` CLI unavailable); live production Supabase `db:migrate:deploy` + `db:repair-iilm`, Resend `mail.lostlink.cv` DNS + `RESEND_API_KEY`, Vercel canonical domain alignment (`B-8`), and live Supabase `pg_dump` backup require operator access (`OPERATOR_ACTIONS.md`).
+- **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>`; migration `20261226000000` is strictly additive (zero dropped tables/columns) and reversible via `DROP INDEX IF EXISTS` / `DROP CONSTRAINT IF EXISTS` without data loss.
 
 ---
 

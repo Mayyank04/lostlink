@@ -28,12 +28,11 @@
 - **Proposed Resolution:** Add institution-scoped `role` onto `CollegeMembership` via forward migration, authorize college staff strictly from the membership row, block mutations on `PLATFORM_ADMIN`/`COLLEGE_ADMIN`/self, and revoke user sessions upon `SUSPENDED`/`REJECTED`.
 - **Assigned Phase:** Phase 11 / 13
 
-### C-3. Missing Row-Level Security (RLS) on `OutboxEvent` Table in Supabase SQL — `PENDING`
-- **Severity:** CRITICAL
-- **Files:** `prisma/supabase-rls.sql:23-58`, `prisma/schema.prisma:532-546`
-- **Evidence:** `"OutboxEvent"` exists in `prisma/schema.prisma` and migrations but is omitted from `sensitive_tables[]` in `prisma/supabase-rls.sql`, exposing it via PostgREST if a Supabase publishable key is enabled.
-- **Proposed Resolution:** Add `'OutboxEvent'` (and any newly added models) to `sensitive_tables[]` in `prisma/supabase-rls.sql` and add a Vitest parity test verifying every Prisma `model` is covered by RLS.
-- **Assigned Phase:** Phase 13
+### C-3. Missing Row-Level Security (RLS) on `OutboxEvent` Table in Supabase SQL — `READY_FOR_REVIEW` (`final/01-database-infrastructure`)
+- **Severity:** CRITICAL (Remediated & regression-tested on `final/01-database-infrastructure`)
+- **Files:** `prisma/supabase-rls.sql`, `prisma/migrations/20261226000000_phase01_db_integrity_indexes_rls_sync/migration.sql`, `scripts/doctor.ts`, `src/tests/phase01-database-infrastructure.test.ts`
+- **Verification Evidence:** Added `'OutboxEvent'` and `'_prisma_migrations'` so all `34` Prisma models + `_prisma_migrations` (`35` tables) have RLS enabled and `anon`/`authenticated` privileges revoked both in `supabase-rls.sql` and automatically during `prisma migrate deploy`; added automated schema-vs-RLS parity test, live PostgreSQL `anon` denial test, and `pg_tables` RLS check in `scripts/doctor.ts`.
+- **Assigned Phase:** Phase 01 (`READY_FOR_REVIEW`; operator must apply migration to production Supabase)
 
 ---
 
