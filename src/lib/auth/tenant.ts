@@ -17,6 +17,30 @@ export class AuthError extends Error {
 }
 
 /**
+ * Returns true when mandatory TOTP MFA enforcement is active for PLATFORM_ADMIN and COLLEGE_ADMIN.
+ * Enabled by default in production (`NODE_ENV === 'production'` unless `REQUIRE_ADMIN_MFA=false`),
+ * and opt-in in test/development via `REQUIRE_ADMIN_MFA=true` (H-4).
+ */
+export function isAdminMfaRequired(): boolean {
+  if (process.env.REQUIRE_ADMIN_MFA === 'true') return true;
+  if (process.env.REQUIRE_ADMIN_MFA === 'false') return false;
+  return process.env.NODE_ENV === 'production';
+}
+
+function assertAdminMfaIfRequired(user: AuthenticatedUser): void {
+  if (
+    isAdminMfaRequired() &&
+    (user.role === UserRole.PLATFORM_ADMIN || user.role === UserRole.COLLEGE_ADMIN) &&
+    !user.mfaEnabled
+  ) {
+    throw new AuthError(
+      'Multi-factor authentication (MFA) must be enabled on administrator accounts before accessing administrative controls. Complete MFA setup in Account Settings (/profile).',
+      403
+    );
+  }
+}
+
+/**
  * True if a membership is VERIFIED and its parent institution is ACTIVE and not archived.
  */
 export function isActiveVerifiedMembership(
@@ -188,6 +212,7 @@ export function requireCollegeAdmin(
   if (user.status !== UserStatus.ACTIVE) {
     throw new AuthError('Account is suspended or inactive. Access denied.', 403);
   }
+  assertAdminMfaIfRequired(user);
   if (user.role === UserRole.PLATFORM_ADMIN) return true;
 
   if (user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR) {
@@ -242,6 +267,7 @@ export function requirePlatformAdmin(user: AuthenticatedUser): boolean {
   if (user.role !== UserRole.PLATFORM_ADMIN) {
     throw new AuthError('Platform administrator privileges required.', 403);
   }
+  assertAdminMfaIfRequired(user);
   return true;
 }
 

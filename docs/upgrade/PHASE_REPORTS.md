@@ -45,7 +45,7 @@ Canonical ledger of completed and review-ready phase reports in Master Controlle
 ### Phase 00 — Reconciled Baseline Audit (`final/00-baseline-audit`)
 - **Phase name:** Phase 00 — Reconciled Baseline Audit (`final/00-baseline-audit`)
 - **Branch:** `final/00-baseline-audit` (branched directly from `origin/main` `6ff886ded3831581c579ab62baebcbd4b009da1d`)
-- **Commit:** Recorded on `origin/final/00-baseline-audit` (see push output)
+- **Commit:** `4491bb5` (pushed to `origin/final/00-baseline-audit`)
 - **Pull request link:** https://github.com/Mayyank04/lostlink/pull/new/final/00-baseline-audit
 - **Implementation summary:**
   - Synchronized local `main` with `origin/main` (`6ff886d`) and verified all 5 merged PRs (`PR #1`–`PR #5`) plus unmerged remote branch `origin/upgrade/03-auth-otp` (`b40f443`) so no completed work is repeated.
@@ -74,7 +74,7 @@ Canonical ledger of completed and review-ready phase reports in Master Controlle
 ### Phase 01 — Database, Readiness Contract & Infrastructure Layer Repair (`final/01-database-infrastructure`)
 - **Phase name:** Phase 01 — Database, Readiness Contract & Infrastructure Layer Repair (`final/01-database-infrastructure`)
 - **Branch:** `final/01-database-infrastructure` (stacked on `final/00-baseline-audit` `4491bb5`)
-- **Commit:** Recorded on `origin/final/01-database-infrastructure` (see push output)
+- **Commit:** `e1de574` (pushed to `origin/final/01-database-infrastructure`)
 - **Pull request link:** https://github.com/Mayyank04/lostlink/pull/new/final/01-database-infrastructure
 - **Implementation summary:**
   - Repaired the readiness contract across `src/lib/api/serviceStatus.ts`, `src/lib/config/institution.ts`, `src/app/api/config/public/route.ts`, `src/app/api/health/ready/route.ts`, and `src/app/auth/register/page.tsx`: explicitly distinguishes `database_unavailable`, `schema_not_migrated`, `institution_not_initialized`, `registration_closed`, `verification_unavailable`, and genuine `ready` (`registrationReady`, `emailConfigured`, `storageConfigured`, `verificationAvailable`, `verificationMethods`) without ever leaking secrets or raw database errors.
@@ -99,4 +99,31 @@ Canonical ledger of completed and review-ready phase reports in Master Controlle
 - **Remaining limitations:** Live production Supabase migrations, live production `pg_dump` backup, Resend DNS (`mail.lostlink.cv`), and Vercel canonical domain alignment (`B-8`) require operator access; remaining UI/API phases (`02`–`15`) still pending.
 - **External blockers:** Operator access for production Supabase/Vercel/Resend/IILM approvals (`OPERATOR_ACTIONS.md`) and manual PR creation/merge (`gh` CLI unavailable).
 - **Merge status:** `READY_FOR_REVIEW`
-- **Next eligible phase:** Phase 02 — Shared App Shell & Component Library Completion (`final/02-design-system-shell`) or Phase 03 Auth Hardening (`final/03-auth-otp-security` reusing staged `origin/upgrade/03-auth-otp` `b40f443`) once Phases 00–01 are merged.
+- **Next eligible phase:** Phase 02 — Authentication, MFA, OAuth, Invitations & Institutional Verification Hardening (`final/02-auth-institutional-verification`).
+
+---
+
+### Phase 02 — Authentication, MFA, OAuth, Invitations & Institutional Verification (`final/02-auth-institutional-verification`)
+- **Phase name:** Phase 02 — Authentication, MFA, OAuth, Invitations & Institutional Verification (`final/02-auth-institutional-verification`)
+- **Branch:** `final/02-auth-institutional-verification` (stacked on `final/01-database-infrastructure` `e1de574`)
+- **Commit:** Recorded on `origin/final/02-auth-institutional-verification` (see push output)
+- **Pull request link:** https://github.com/Mayyank04/lostlink/pull/new/final/02-auth-institutional-verification
+- **Implementation summary:**
+  - Preserved already-merged OTP protections (`H-1`, `H-2`, `H-7`, `M-2`) and strengthened strict institution binding in `src/lib/auth/emailVerification.ts` (rejecting omitted or mismatched `collegeId` on college-bound OTPs), blocked `SUSPENDED`/`REJECTED` memberships on `src/app/api/auth/send-otp/route.ts`, added standalone per-IP & per-email distributed rate limits (`M-3`) on `register`, `resend-otp`, and `verify-college`, and aligned `src/lib/email/provider.ts` default sender (`LostLink <noreply@mail.lostlink.cv>`) and HTML templates to LostLink 3.0 Warm Forest (`#163D30` / `#E8EDE5`).
+  - Hardened institutional domain UX so unconfirmed `iilm.edu` is never assumed approved: updated `src/app/auth/register/page.tsx` to auto-default to `"No University Email"` (`manual_review`) when `approvedDomainsCount === 0`, show an actionable unconfirmed-domain notice on the `"University Email"` tab, and replace hardcoded `name@iilm.edu` placeholders across `/register` and `/login` (`StudentLoginForm.tsx`).
+  - Created `src/lib/auth/mfaGuard.ts` (`M-10` monotonic TOTP time-step anti-replay + PostgreSQL advisory-locked atomic recovery-code consumption) and `src/lib/auth/invitation.ts` (`M-7` SHA-256 invitation token hashing).
+  - Enforced `H-3` (`409 MFA_ALREADY_ENABLED` in `mfa/setup`), `H-4` (`isAdminMfaRequired()` in `requirePlatformAdmin`/`requireCollegeAdmin`, `403 ADMIN_MFA_MANDATORY` in `mfa/disable`, top MFA setup callout banners on `/platform-admin` & `/college-admin`, and blocking all non-`STUDENT` accounts from Google OAuth), `M-7` (SHA-256 hashed tokens across all 3 invitation-creation endpoints + active-college/suspended-user/`PLATFORM_ADMIN`-preservation/session-revocation guards in `accept-invite`), `M-8` (`PlatformSetting.openRegistration` in Google OAuth), `M-9` (fail-closed production CSRF without `Origin`/`Referer` + `x-forwarded-host` gating), `M-4`/`C-2` (upload membership `403` guards + immediate session revocation & staff mutation block on `college-admin/students/[id]`), `L-2` (session rotation on login/OTP/register/OAuth, sibling session revocation on MFA enable/disable, `mustChangePassword` redirect to `/profile?passwordChangeRequired=1`), `L-1` (middleware 8-fragment secret check & `/\` open-redirect guard), and `B-7` (distinct OAuth alert messages on `/login`).
+  - Added comprehensive 7-case regression suite `src/tests/phase02-auth-institutional-verification.test.ts`.
+- **Bugs & security findings fixed:** `H-3`, `H-4` (complete), `M-3` (standalone rate limits), `M-4` (upload gating & immediate suspension session revocation), `M-7`, `M-8`, `M-9`, `M-10`, `L-1`, `L-2` (session rotation, MFA sibling revocation, `mustChangePassword`), `B-7`, immediate `C-2` guard on `college-admin/students/[id]`, and unconfirmed-domain `/register` & `/login` placeholder UX.
+- **Actual test results (freshly executed `2026-12-26` on `final/02-auth-institutional-verification`):**
+  - `npm run typecheck`: PASS (`0` errors)
+  - `npm run lint`: PASS (`0` errors, `0` warnings in modified/added files)
+  - `npm run test` (isolated PostgreSQL 16 `lostlink_test`, 4 migrations + seed): PASS — **`32/32` Vitest suites, `354/354` tests passed**
+  - `npm run build` (Next.js `15.5.29`): PASS (exit `0`, `40/40` static pages, middleware `40.2 kB`)
+  - Playwright E2E (`e2e/lostlink.spec.ts` against `next start` + `lostlink_e2e` across desktop & mobile Chromium): PASS — **`18` active tests passed, `2` skipped (`E2E_STUDENT_EMAIL` unset) in `6.9s`**
+  - Staging unapproved-domain contract check (`next start` + `lostlink_e2e_unapproved` with `INIT_COLLEGES="iilm"`, no `APPROVE_IILM_DOMAINS`): `GET /api/config/public` returned `approvedDomainsCount: 0`, `universityEmailAutoVerify: false`, `manualStudentIdReview: true`.
+- **Visual evidence:** Inspected rendered desktop (`1440×900`) and mobile (`390×844`) screenshots of `/register` (default `"No University Email"` mode + `"University Email"` unconfirmed-domain notice) and `/login?error=membership_declined` via `read_file` — caught and fixed two remaining hardcoded `name@iilm.edu` placeholders in `StudentLoginForm.tsx`, re-verified with `0` console/page errors and `0` horizontal overflow.
+- **Remaining limitations:** Real external email delivery via Resend to an authorized mailbox could not be executed from this workspace because no local `RESEND_API_KEY`/`SMTP_HOST` credentials exist and live `dig` (`2026-12-26`) confirmed `mail.lostlink.cv` has zero SPF/DKIM/DMARC records yet. External email delivery was NOT simulated as real production delivery.
+- **External blockers:** Operator Resend API key & `mail.lostlink.cv` DNS verification (`OPERATOR_ACTIONS.md` Section 4), IILM IT written confirmation of official student email domain(s), live admin MFA enrollment before setting `REQUIRE_ADMIN_MFA=true` in Vercel Production, and manual PR creation/merge (`gh` CLI unavailable).
+- **Merge status:** `READY_FOR_REVIEW`
+- **Next eligible phase:** Phase 03 — Shared App Shell & Component Library Completion (`final/03-design-system-shell`) once Phases 00–02 are reviewed/merged.

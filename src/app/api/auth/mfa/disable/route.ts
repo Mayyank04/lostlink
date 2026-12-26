@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import { requireAuth, isAdminMfaRequired, errorResponse } from '@/lib/auth/tenant';
+import { revokeOtherUserSessions } from '@/lib/auth/session';
+import { UserRole } from '@prisma/client';
 import { verifyPassword } from '@/lib/auth/password';
 import { verifyTotp, verifyRecoveryCode } from '@/lib/auth/mfa';
 import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
@@ -18,6 +20,21 @@ const disableSchema = z.object({
 export async function POST(req: Request) {
   try {
     const user = await requireAuth(req);
+
+    // Security fix (H-4): Prevent administrators from disabling mandatory MFA in production
+    if (
+      isAdminMfaRequired() &&
+      (user.role === UserRole.PLATFORM_ADMIN || user.role === UserRole.COLLEGE_ADMIN)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'Multi-factor authentication is mandatory for administrator accounts and cannot be disabled.',
+          code: 'ADMIN_MFA_MANDATORY',
+        },
+        { status: 403 }
+      );
+    }
     const rate = await checkDistributedRateLimit(`mfa-disable:${user.id}`, 6, 15 * 60 * 1000);
     if (!rate.allowed) {
       return NextResponse.json(
@@ -71,6 +88,9 @@ export async function POST(req: Request) {
         mfaRecoveryCodes: [],
       },
     });
+
+    // Security fix (L-2): Revoke sibling sessions on other devices when MFA is disabled
+    await revokeOtherUserSessions(user.id, req).catch(() => {});
 
     await prisma.auditLog.create({
       data: {

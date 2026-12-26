@@ -5,6 +5,7 @@ import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/ten
 import { PUBLIC_EMAIL_PROVIDERS } from '@/lib/college/resolve-college';
 import { getAppBaseUrl } from '@/lib/config/env';
 import { sendAdminInvitationEmail } from '@/lib/email/provider';
+import { hashInvitationToken } from '@/lib/auth/invitation';
 import { logger } from '@/lib/logger';
 import { CollegeStatus, UserRole, MembershipStatus, DomainStatus } from '@prisma/client';
 import { z } from 'zod';
@@ -319,19 +320,19 @@ export async function POST(req: NextRequest) {
 
           assignedAdmin = { id: targetUser.id, email: targetUser.email, name: targetUser.name };
         } else {
-          const token = `inv_${crypto.randomBytes(24).toString('hex')}`;
+          const rawToken = `inv_${crypto.randomBytes(24).toString('hex')}`;
           await tx.collegeAdminInvitation.create({
             data: {
               collegeId: college.id,
               email: adminEmail,
-              token,
+              token: hashInvitationToken(rawToken),
               role: UserRole.COLLEGE_ADMIN,
               invitedBy: user.email,
               status: 'PENDING',
               expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
             },
           });
-          createdInvitation = { email: adminEmail, token, role: UserRole.COLLEGE_ADMIN };
+          createdInvitation = { email: adminEmail, token: rawToken, role: UserRole.COLLEGE_ADMIN };
         }
       }
 

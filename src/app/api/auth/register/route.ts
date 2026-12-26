@@ -2,7 +2,12 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { hashPassword, verifyPassword } from '@/lib/auth/password';
-import { createSession, getSessionCookieOptions, SESSION_COOKIE_NAME } from '@/lib/auth/session';
+import {
+  createSession,
+  destroyRequestSessionRecord,
+  getSessionCookieOptions,
+  SESSION_COOKIE_NAME,
+} from '@/lib/auth/session';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import {
   createEmailVerificationOTP,
@@ -88,6 +93,19 @@ export async function POST(req: Request) {
       verificationNotes,
       turnstileToken,
     } = result.data;
+
+    // Standalone per-email rate limit (M-3) preventing distributed registration spam against one address
+    const emailRate = await checkDistributedRateLimit(`register:email:${email}`, 5, 15 * 60 * 1000);
+    if (!emailRate.allowed) {
+      return NextResponse.json(
+        {
+          error: emailRate.unavailable
+            ? 'Registration service is temporarily unavailable. Please try again shortly.'
+            : 'Too many registration attempts for this email. Please wait a few minutes.',
+        },
+        { status: emailRate.unavailable ? 503 : 429 }
+      );
+    }
 
     // Resolve explicit mode — NEVER silently override manual_review into university_email mode
     const isManualMode =
@@ -207,6 +225,7 @@ export async function POST(req: Request) {
             });
           }
 
+          await destroyRequestSessionRecord(req);
           const { token, expiresAt } = await createSession(existingUser.id, req);
           const verifyParams = new URLSearchParams({
             email: existingUser.email,
@@ -512,6 +531,7 @@ export async function POST(req: Request) {
       }
     }
 
+    await destroyRequestSessionRecord(req);
     const { token, expiresAt } = await createSession(newUser.id, req);
 
     const verifyParams = new URLSearchParams({

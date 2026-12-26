@@ -2,9 +2,15 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { hashPassword } from '@/lib/auth/password';
-import { createSession, getSessionCookieOptions, SESSION_COOKIE_NAME } from '@/lib/auth/session';
+import {
+  createSession,
+  destroyRequestSessionRecord,
+  getSessionCookieOptions,
+  SESSION_COOKIE_NAME,
+} from '@/lib/auth/session';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
-import { MembershipStatus, UserStatus } from '@prisma/client';
+import { hashInvitationToken } from '@/lib/auth/invitation';
+import { CollegeStatus, MembershipStatus, UserRole, UserStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,16 +40,35 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: 'Invitation token is required' }, { status: 400 });
     }
 
-    const invitation = await prisma.collegeAdminInvitation.findUnique({
-      where: { token },
+    const tokenHash = hashInvitationToken(token);
+    const invitation = await prisma.collegeAdminInvitation.findFirst({
+      where: {
+        OR: [{ token: tokenHash }, { token }],
+      },
       include: {
-        college: { select: { id: true, name: true, slug: true, city: true, state: true, status: true } },
+        college: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            city: true,
+            state: true,
+            status: true,
+            isArchived: true,
+          },
+        },
       },
     });
 
-    if (!invitation || invitation.status !== 'PENDING' || invitation.expiresAt < new Date()) {
+    if (
+      !invitation ||
+      invitation.status !== 'PENDING' ||
+      invitation.expiresAt < new Date() ||
+      invitation.college.status !== CollegeStatus.ACTIVE ||
+      invitation.college.isArchived
+    ) {
       return NextResponse.json(
-        { error: 'This invitation link is invalid, expired, or has already been used.' },
+        { error: 'This invitation link is invalid, expired, or the institution is inactive.' },
         { status: 400 }
       );
     }
@@ -91,22 +116,40 @@ export async function POST(req: Request) {
 
     const { token, name, password } = parsed.data;
 
-    const invitation = await prisma.collegeAdminInvitation.findUnique({
-      where: { token },
+    const tokenHash = hashInvitationToken(token);
+    const invitation = await prisma.collegeAdminInvitation.findFirst({
+      where: {
+        OR: [{ token: tokenHash }, { token }],
+      },
       include: { college: true },
     });
 
-    if (!invitation || invitation.status !== 'PENDING' || invitation.expiresAt < new Date()) {
+    if (
+      !invitation ||
+      invitation.status !== 'PENDING' ||
+      invitation.expiresAt < new Date() ||
+      invitation.college.status !== CollegeStatus.ACTIVE ||
+      invitation.college.isArchived
+    ) {
       return NextResponse.json(
-        { error: 'This invitation link is invalid, expired, or has already been accepted.' },
+        { error: 'This invitation link is invalid, expired, or the institution is inactive.' },
         { status: 400 }
       );
     }
 
     const passwordHash = await hashPassword(password);
 
-    const adminUser = await prisma.$transaction(async (tx) => {
-      // Atomic claim prevents concurrent acceptance replay
+    const txResult = await prisma.$transaction(async (tx) => {
+      const existingUser = await tx.user.findUnique({
+        where: { email: invitation.email },
+      });
+
+      // Security fix (M-7): Never reactivate a suspended user via an invitation link
+      if (existingUser && existingUser.status === UserStatus.SUSPENDED) {
+        return { kind: 'SUSPENDED' as const };
+      }
+
+      // Atomic claim prevents concurrent acceptance replay & scrubs any legacy unhashed token
       const claimed = await tx.collegeAdminInvitation.updateMany({
         where: {
           id: invitation.id,
@@ -116,16 +159,19 @@ export async function POST(req: Request) {
         data: {
           status: 'ACCEPTED',
           acceptedAt: new Date(),
+          token: tokenHash,
         },
       });
 
       if (claimed.count === 0) {
-        return null;
+        return { kind: 'ALREADY_CLAIMED' as const };
       }
 
-      const existingUser = await tx.user.findUnique({
-        where: { email: invitation.email },
-      });
+      // Never demote an existing PLATFORM_ADMIN when accepting a college invitation
+      const resolvedRole =
+        existingUser?.role === UserRole.PLATFORM_ADMIN
+          ? UserRole.PLATFORM_ADMIN
+          : invitation.role;
 
       const userRecord = existingUser
         ? await tx.user.update({
@@ -133,7 +179,7 @@ export async function POST(req: Request) {
             data: {
               name,
               passwordHash,
-              role: invitation.role,
+              role: resolvedRole,
               status: UserStatus.ACTIVE,
               emailVerified: existingUser.emailVerified || new Date(),
               isOnboarded: true,
@@ -145,13 +191,18 @@ export async function POST(req: Request) {
               name,
               email: invitation.email,
               passwordHash,
-              role: invitation.role,
+              role: resolvedRole,
               status: UserStatus.ACTIVE,
               emailVerified: new Date(),
               isOnboarded: true,
               lastLoginAt: new Date(),
             },
           });
+
+      // Revoke all prior sessions when elevating role & setting password
+      await tx.session.deleteMany({
+        where: { userId: userRecord.id },
+      });
 
       await tx.collegeMembership.upsert({
         where: {
@@ -185,22 +236,31 @@ export async function POST(req: Request) {
           resourceId: invitation.id,
           ipAddress: ip,
           metadata: JSON.stringify({
-            role: invitation.role,
+            role: resolvedRole,
             collegeSlug: invitation.college.slug,
           }),
         },
       });
 
-      return userRecord;
+      return { kind: 'OK' as const, user: userRecord };
     });
 
-    if (!adminUser) {
+    if (txResult.kind === 'SUSPENDED') {
+      return NextResponse.json(
+        { error: 'Suspended accounts cannot accept administrator invitations.' },
+        { status: 403 }
+      );
+    }
+
+    if (txResult.kind !== 'OK') {
       return NextResponse.json(
         { error: 'This invitation has already been accepted or expired.' },
         { status: 400 }
       );
     }
 
+    const adminUser = txResult.user;
+    await destroyRequestSessionRecord(req);
     const session = await createSession(adminUser.id, req);
     const response = NextResponse.json({
       success: true,

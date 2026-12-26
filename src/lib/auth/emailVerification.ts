@@ -237,7 +237,7 @@ export async function verifyEmailVerificationOTP(
       };
     }
 
-    if (collegeId && activeRecord.collegeId && activeRecord.collegeId !== collegeId) {
+    if (activeRecord.collegeId && (!collegeId || activeRecord.collegeId !== collegeId)) {
       return {
         success: false,
         error: 'Verification code does not belong to the selected institution.',

@@ -359,6 +359,61 @@ export async function destroySession(req?: Request) {
 }
 
 /**
+ * Destroys ONLY the database session record associated with the incoming request
+ * without throwing when called outside a Next.js cookies() request context.
+ * Used for session rotation before issuing a new session on login / OAuth / invite accept (L-2).
+ */
+export async function destroyRequestSessionRecord(req?: Request): Promise<void> {
+  if (!req) return;
+  const token = await extractTokenFromRequest(req);
+  if (!token) return;
+  try {
+    const secret = getSecretKey();
+    const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] });
+    const sessionToken = (payload as Record<string, unknown>).sessionToken;
+    if (typeof sessionToken === 'string' && sessionToken) {
+      await prisma.session.deleteMany({ where: { sessionToken } }).catch(() => {});
+    }
+  } catch {
+    // Ignore expired or invalid prior token
+  }
+}
+
+/**
+ * Revokes all active sessions for `userId` EXCEPT the current request's active session.
+ * Used when enabling or disabling MFA so stolen sibling device sessions are invalidated immediately (L-2).
+ */
+export async function revokeOtherUserSessions(
+  userId: string,
+  req?: Request
+): Promise<number> {
+  let currentSessionToken: string | null = null;
+  if (req) {
+    const token = await extractTokenFromRequest(req);
+    if (token) {
+      try {
+        const secret = getSecretKey();
+        const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] });
+        const st = (payload as Record<string, unknown>).sessionToken;
+        if (typeof st === 'string' && st) {
+          currentSessionToken = st;
+        }
+      } catch {
+        // Ignore invalid token
+      }
+    }
+  }
+
+  const result = await prisma.session.deleteMany({
+    where: {
+      userId,
+      ...(currentSessionToken ? { sessionToken: { not: currentSessionToken } } : {}),
+    },
+  });
+  return result.count;
+}
+
+/**
  * Revokes all active sessions for a user (used on account suspension, password reset, or deletion).
  */
 export async function revokeAllUserSessions(userId: string): Promise<number> {

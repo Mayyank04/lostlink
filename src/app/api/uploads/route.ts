@@ -46,6 +46,12 @@ export async function POST(req: Request) {
     }
 
     const verifiedColleges = getVerifiedCollegeIds(user);
+    if (user.role !== 'PLATFORM_ADMIN' && verifiedColleges.length === 0) {
+      return NextResponse.json(
+        { error: 'Active verified campus membership is required before uploading files.' },
+        { status: 403 }
+      );
+    }
     let scopedCollegeId: string | null = verifiedColleges[0] || null;
     if (requestedCollegeId) {
       if (user.role !== 'PLATFORM_ADMIN' && !verifiedColleges.includes(requestedCollegeId)) {

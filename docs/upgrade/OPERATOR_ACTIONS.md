@@ -66,7 +66,7 @@ In **Vercel Project Settings → Environment Variables (Production)**, verify ev
 | `OTP_HMAC_SECRET` | 32+ random bytes (distinct from `AUTH_SECRET`) |
 | `EVIDENCE_ENCRYPTION_KEY` | 64-char hex / 32+ random bytes (do NOT rotate without re-encrypting stored evidence) |
 | `CRON_SECRET` | 32+ random bytes for `/api/cron/maintenance` |
-| `REQUIRE_ADMIN_MFA` | `true` (enforced after Phase 03 merges) |
+| `REQUIRE_ADMIN_MFA` | `true` (implemented in Phase 02 `final/02-auth-institutional-verification` — **enroll TOTP MFA on `/profile` BEFORE setting `true`** so admin API routes do not reject your bootstrap session) |
 | `AUTH_SANDBOX_MODE` / `NEXT_PUBLIC_AUTH_SANDBOX_MODE` / `NEXT_PUBLIC_DEMO_MODE` | `false` |
 | `EMAIL_PROVIDER` | `resend` |
 | `RESEND_API_KEY` | Live Resend sending API key |
@@ -84,7 +84,7 @@ Live `dig` (`2026-12-26`) confirmed **zero** SPF, DKIM, or DMARC DNS records exi
 1. Add sending subdomain `mail.lostlink.cv` in your Resend dashboard.
 2. Add ONLY the exact SPF (`TXT`/`MX`), DKIM (`TXT`), and DMARC (`TXT _dmarc.mail.lostlink.cv`) records displayed by Resend in your `hola.cv` DNS panel — **do not overwrite** existing `A` (`216.198.79.1`) or `www` `CNAME` records.
 3. Confirm Resend shows `mail.lostlink.cv` as **Verified**.
-4. Send a real registration/login OTP to an authorized test mailbox and confirm zero OTP plaintext appears in Vercel logs.
+4. Send a real registration/login OTP to an authorized test mailbox (`EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `EMAIL_FROM="LostLink <noreply@mail.lostlink.cv>"`), complete OTP entry + expiry/resend verification, and confirm zero OTP plaintext appears in Vercel logs.
 
 ---
 

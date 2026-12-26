@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
+import { hashInvitationToken } from '@/lib/auth/invitation';
 import { PUBLIC_EMAIL_PROVIDERS } from '@/lib/college/resolve-college';
 import { getAppBaseUrl } from '@/lib/config/env';
 import {
@@ -207,12 +208,12 @@ export async function PATCH(
         },
       });
 
-      const token = `inv_${crypto.randomBytes(24).toString('hex')}`;
+      const rawToken = `inv_${crypto.randomBytes(24).toString('hex')}`;
       const invitation = await tx.collegeAdminInvitation.create({
         data: {
           collegeId: college.id,
           email: application.applicantEmail.toLowerCase(),
-          token,
+          token: hashInvitationToken(rawToken),
           role: UserRole.COLLEGE_ADMIN,
           invitedBy: user.email,
           status: 'PENDING',
@@ -246,12 +247,12 @@ export async function PATCH(
         },
       });
 
-      return { college, campus, invitation, application: updatedApp };
+      return { college, campus, invitation, rawToken, application: updatedApp };
     });
 
     let emailDispatched = false;
     try {
-      const inviteUrl = `${baseUrl}/auth/accept-invite?token=${encodeURIComponent(result.invitation.token)}`;
+      const inviteUrl = `${baseUrl}/auth/accept-invite?token=${encodeURIComponent(result.rawToken)}`;
       await sendAdminInvitationEmail({
         to: result.invitation.email,
         collegeName: result.college.name,

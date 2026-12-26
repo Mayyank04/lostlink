@@ -57,7 +57,7 @@ export function getEmailProviderStatus(): {
   fromAddress: string;
 } {
   const provider = getEmailProvider();
-  const fromAddress = process.env.EMAIL_FROM || 'LostLink <noreply@lostlink.org>';
+  const fromAddress = process.env.EMAIL_FROM || 'LostLink <noreply@mail.lostlink.cv>';
 
   if (provider === 'resend') {
     return {
@@ -101,8 +101,8 @@ function wrapEmailLayout(title: string, bodyHtml: string): string {
 </head>
 <body style="margin:0;padding:24px;background-color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0F172A;">
   <div style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;overflow:hidden;">
-    <div style="background:#0F766E;padding:20px 28px;color:#FFFFFF;">
-      <div style="font-size:18px;font-weight:700;letter-spacing:-0.01em;">LostLink</div>
+    <div style="background:#163D30;padding:20px 28px;color:#FFFFFF;">
+      <div style="font-size:18px;font-weight:700;letter-spacing:-0.01em;">lostlink.</div>
       <div style="font-size:12px;opacity:0.9;margin-top:2px;">Campus Lost &amp; Found Custody Network</div>
     </div>
     <div style="padding:28px;">
@@ -122,7 +122,7 @@ function wrapEmailLayout(title: string, bodyHtml: string): string {
  */
 export async function sendTransactionalEmail(input: SendEmailInput): Promise<SendEmailResult> {
   const provider = getEmailProvider();
-  const from = process.env.EMAIL_FROM || 'LostLink <noreply@lostlink.org>';
+  const from = process.env.EMAIL_FROM || 'LostLink <noreply@mail.lostlink.cv>';
 
   if (process.env.NODE_ENV === 'production' && provider === 'test') {
     throw new EmailDeliveryError(
@@ -283,8 +283,8 @@ export async function sendVerificationOtpEmail(params: {
     <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#334155;">
       Use the single-use verification code below to complete your ${escapeHtml(purposeLabel)}${escapeHtml(collegeText)}.
     </p>
-    <div style="background:#F0FDFA;border:1px solid #99F6E4;border-radius:10px;padding:18px;text-align:center;margin:0 0 20px;">
-      <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:32px;font-weight:700;letter-spacing:0.25em;color:#0F766E;">
+    <div style="background:#E8EDE5;border:1px solid #C6D5C4;border-radius:10px;padding:18px;text-align:center;margin:0 0 20px;">
+      <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:32px;font-weight:700;letter-spacing:0.25em;color:#163D30;">
         ${escapeHtml(params.otp)}
       </div>
     </div>
@@ -323,7 +323,7 @@ export async function sendPasswordResetEmail(params: {
       We received a request to reset the password for your LostLink account. Select the button below to choose a new password.
     </p>
     <div style="margin:24px 0;">
-      <a href="${escapeHtml(params.resetUrl)}" style="display:inline-block;background:#0F766E;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:14px;padding:12px 24px;border-radius:8px;">
+      <a href="${escapeHtml(params.resetUrl)}" style="display:inline-block;background:#163D30;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:14px;padding:12px 24px;border-radius:8px;">
         Reset Password
       </a>
     </div>
@@ -370,7 +370,7 @@ export async function sendAdminInvitationEmail(params: {
       You have been invited as a <strong>${escapeHtml(roleLabel)}</strong> for <strong>${escapeHtml(params.collegeName)}</strong> on LostLink.
     </p>
     <div style="margin:24px 0;">
-      <a href="${escapeHtml(params.inviteUrl)}" style="display:inline-block;background:#0F766E;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:14px;padding:12px 24px;border-radius:8px;">
+      <a href="${escapeHtml(params.inviteUrl)}" style="display:inline-block;background:#163D30;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:14px;padding:12px 24px;border-radius:8px;">
         Accept Administrator Invitation
       </a>
     </div>

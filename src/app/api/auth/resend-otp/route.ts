@@ -27,7 +27,32 @@ export async function POST(req: NextRequest) {
 
     const { email } = result.data;
 
-    // Distributed rate limit: max 3 resends per 5 minutes per IP + email
+    // Standalone per-IP and per-email distributed rate limits (M-3)
+    const ipRate = await checkDistributedRateLimit(`resend-otp:ip:${ip}`, 10, 10 * 60 * 1000);
+    if (!ipRate.allowed) {
+      return NextResponse.json(
+        {
+          error: ipRate.unavailable
+            ? 'Verification service temporarily unavailable. Please try again shortly.'
+            : 'Too many verification code requests from this network. Please wait a few minutes.',
+        },
+        { status: ipRate.unavailable ? 503 : 429 }
+      );
+    }
+
+    const emailRate = await checkDistributedRateLimit(`resend-otp:email:${email}`, 3, 5 * 60 * 1000);
+    if (!emailRate.allowed) {
+      return NextResponse.json(
+        {
+          error: emailRate.unavailable
+            ? 'Verification service temporarily unavailable. Please try again shortly.'
+            : 'Too many verification code requests for this email. Please wait a few minutes.',
+        },
+        { status: emailRate.unavailable ? 503 : 429 }
+      );
+    }
+
+    // Composite IP + email rate limit
     const rate = await checkDistributedRateLimit(`resend-otp:${ip}:${email}`, 3, 5 * 60 * 1000);
     if (!rate.allowed) {
       return NextResponse.json(
