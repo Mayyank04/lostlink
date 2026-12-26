@@ -10,7 +10,8 @@ import { invalidateSyncTags } from '@/lib/sync/clientSync';
 import { useCampusSync } from '@/hooks/useCampusSync';
 import { PageContainer } from '@/components/ui/PageShell';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/Tabs';
-import { Button } from '@/components/ui/Button';
+import { Button, buttonVariants } from '@/components/ui/Button';
+import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/Input';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 import { Select } from '@/components/ui/Select';
@@ -79,6 +80,11 @@ function ProfileContent() {
   // Account capability flags fetched from GET /api/users/me
   const [hasPassword, setHasPassword] = useState(true);
   const [mustChangePassword, setMustChangePassword] = useState(passwordChangeRequiredParam);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.avatarUrl]);
 
   // Password Change State
   const [currentPassword, setCurrentPassword] = useState('');
@@ -561,9 +567,16 @@ function ProfileContent() {
       <div className="rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] p-6 sm:p-7 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
         <div className="flex items-center gap-4 min-w-0">
           <div className="w-16 h-16 rounded-2xl bg-[#163D30] text-[#DAF69A] flex items-center justify-center font-display font-extrabold text-[26px] overflow-hidden shrink-0">
-            {user?.avatarUrl ? (
+            {user?.avatarUrl && !avatarFailed ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={user.avatarUrl} alt={user.name} className="w-full h-full object-cover" />
+              <img
+                src={user.avatarUrl}
+                alt={user.name}
+                loading="lazy"
+                decoding="async"
+                onError={() => setAvatarFailed(true)}
+                className="w-full h-full object-cover"
+              />
             ) : (
               user?.name?.charAt(0).toUpperCase() || 'U'
             )}
@@ -592,10 +605,11 @@ function ProfileContent() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-          <Link href="/dashboard" className="flex-1 sm:flex-none">
-            <Button type="button" size="sm" variant="outline" className="w-full">
-              Dashboard
-            </Button>
+          <Link
+            href="/dashboard"
+            className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'flex-1 sm:flex-none')}
+          >
+            Dashboard
           </Link>
           <Button
             type="button"

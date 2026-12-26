@@ -136,7 +136,7 @@ export function StudentsSection({ mfaEnabled = false }: { mfaEnabled?: boolean }
           <p className="font-semibold text-[var(--ll-ink)] flex items-center gap-1.5">
             <span>{u.name}</span>
             {currentUser?.id === u.id && (
-              <span className="px-1.5 py-0.5 rounded-md text-[11px] font-semibold bg-[#163D30]/10 text-[#163D30] dark:bg-[#DAF69A]/15 dark:text-[#DAF69A]">
+              <span className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#163D30]/10 text-[#163D30] dark:bg-[#DAF69A]/15 dark:text-[#DAF69A]">
                 You
               </span>
             )}

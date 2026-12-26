@@ -1,21 +1,24 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { AuthSplitShell } from '@/components/auth/AuthSplitShell';
 import { Input } from '@/components/ui/Input';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 import { Button } from '@/components/ui/Button';
+import { InlineNotice } from '@/components/feedback/InlineNotice';
 import { TurnstileWidget } from '@/components/security/TurnstileWidget';
 import { ShieldCheck, ArrowRight, AlertTriangle } from 'lucide-react';
 
-export default function CollegeAdminLoginPage() {
+function CollegeAdminLoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { user, serverAuthenticated, login, logout } = useAuth();
   const { success, error } = useToast();
+  const sessionExpired = searchParams.get('reason') === 'session_expired';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -106,6 +109,12 @@ export default function CollegeAdminLoginPage() {
             For authorized university administrators, moderators, and campus desk staff.
           </p>
         </div>
+
+        {sessionExpired && (
+          <InlineNotice tone="info" title="Session ended">
+            Your session ended. Sign in again to continue.
+          </InlineNotice>
+        )}
 
         {roleError && (
           <div
@@ -204,5 +213,13 @@ export default function CollegeAdminLoginPage() {
         </div>
       </div>
     </AuthSplitShell>
+  );
+}
+
+export default function CollegeAdminLoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[var(--ll-bg)]" />}>
+      <CollegeAdminLoginContent />
+    </Suspense>
   );
 }

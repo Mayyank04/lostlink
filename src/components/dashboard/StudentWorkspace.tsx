@@ -12,7 +12,7 @@ import { ReportService, MatchingService, ClaimService } from '@/lib/services/api
 import { useCampusSync } from '@/hooks/useCampusSync';
 import { PageContainer } from '@/components/ui/PageShell';
 import { SearchInput } from '@/components/ui/SearchInput';
-import { Button } from '@/components/ui/Button';
+import { Button, buttonVariants } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { ItemCard, CategoryVisualFallback } from '@/components/items/ItemCard';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -20,7 +20,7 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { ItemCardSkeleton } from '@/components/common/LoadingSkeleton';
 import { InlineNotice } from '@/components/feedback/InlineNotice';
-import { formatDate } from '@/lib/utils';
+import { cn, formatDate } from '@/lib/utils';
 import {
   ArrowRight,
   Clock,
@@ -290,10 +290,11 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({ collegeOverr
               </p>
             </div>
           </div>
-          <Link href="/onboarding/student" className="shrink-0">
-            <Button type="button" size="sm" variant="primary">
-              Complete profile <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </Button>
+          <Link
+            href="/onboarding/student"
+            className={cn(buttonVariants({ variant: 'primary', size: 'sm' }), 'shrink-0')}
+          >
+            Complete profile <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
           </Link>
         </div>
       )}
@@ -328,22 +329,25 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({ collegeOverr
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
-            <Link href="/report/lost" className="flex-1 sm:flex-none">
-              <Button type="button" variant="primary" size="md" className="w-full">
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                I lost something
-              </Button>
+            <Link
+              href="/report/lost"
+              className={cn(
+                buttonVariants({ variant: 'primary', size: 'md' }),
+                'flex-1 sm:flex-none'
+              )}
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              I lost something
             </Link>
-            <Link href="/report/found" className="flex-1 sm:flex-none">
-              <Button
-                type="button"
-                variant="accent"
-                size="md"
-                className="w-full dark:bg-[#212D26] dark:text-[#DAF69A] dark:border dark:border-[#DAF69A]/35 dark:hover:bg-[#2A3830]"
-              >
-                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                I found something
-              </Button>
+            <Link
+              href="/report/found"
+              className={cn(
+                buttonVariants({ variant: 'accent', size: 'md' }),
+                'flex-1 sm:flex-none dark:bg-[#212D26] dark:text-[#DAF69A] dark:border dark:border-[#DAF69A]/35 dark:hover:bg-[#2A3830]'
+              )}
+            >
+              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+              I found something
             </Link>
           </div>
         </div>
@@ -442,6 +446,8 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({ collegeOverr
                       <img
                         src={counterpart.images[0]}
                         alt={counterpart.title}
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover"
                       />
                     ) : (
@@ -467,10 +473,11 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({ collegeOverr
                     </p>
                   </div>
 
-                  <Link href={`/items/${counterpart.id}`} className="shrink-0">
-                    <Button type="button" size="sm" variant="outline">
-                      Inspect
-                    </Button>
+                  <Link
+                    href={`/items/${counterpart.id}`}
+                    className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'shrink-0')}
+                  >
+                    Inspect
                   </Link>
                 </div>
               );
@@ -491,10 +498,11 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({ collegeOverr
                 </p>
               </div>
             </div>
-            <Link href="/discover" className="shrink-0">
-              <Button type="button" size="sm" variant="outline">
-                Browse campus items
-              </Button>
+            <Link
+              href="/discover"
+              className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'shrink-0')}
+            >
+              Browse campus items
             </Link>
           </div>
         )}
@@ -592,6 +600,8 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({ collegeOverr
                           <img
                             src={report.images[0]}
                             alt={report.title}
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover"
                           />
                         ) : (
@@ -622,17 +632,19 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({ collegeOverr
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <Link href={`/items/${report.id}`}>
-                        <Button type="button" size="sm" variant="ghost">
-                          View
-                        </Button>
+                      <Link
+                        href={`/items/${report.id}`}
+                        className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+                      >
+                        View
                       </Link>
                       {report.status !== 'returned' && report.status !== 'closed' && (
-                        <Link href={`/items/${report.id}?edit=1`}>
-                          <Button type="button" size="sm" variant="outline">
-                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                            Edit
-                          </Button>
+                        <Link
+                          href={`/items/${report.id}?edit=1`}
+                          className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                        >
+                          <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                          Edit
                         </Link>
                       )}
                       {canClose && (

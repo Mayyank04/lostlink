@@ -349,6 +349,8 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
             <img
               src={img}
               alt={`Uploaded image ${index + 1}`}
+              loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover"
             />
             <button

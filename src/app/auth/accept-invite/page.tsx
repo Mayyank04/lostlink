@@ -8,7 +8,7 @@ import { useToast } from '@/context/ToastContext';
 import { AuthSplitShell } from '@/components/auth/AuthSplitShell';
 import { Input } from '@/components/ui/Input';
 import { PasswordInput } from '@/components/ui/PasswordInput';
-import { Button } from '@/components/ui/Button';
+import { Button, buttonVariants } from '@/components/ui/Button';
 import { AlertCircle, Building2, CheckCircle2 } from 'lucide-react';
 
 interface InviteDetails {
@@ -127,10 +127,11 @@ function AcceptInviteContent() {
         <p className="text-[14px] text-[var(--ll-ink-muted)] leading-relaxed">
           {inviteError || 'This invitation link is no longer valid.'}
         </p>
-        <Link href="/college-admin/login">
-          <Button type="button" variant="outline" size="md">
-            Go to university admin sign in
-          </Button>
+        <Link
+          href="/college-admin/login"
+          className={buttonVariants({ variant: 'outline', size: 'md' })}
+        >
+          Go to university admin sign in
         </Link>
       </div>
     );

@@ -380,5 +380,36 @@ Canonical ledger of completed and review-ready phase reports in Master Controlle
   - Live local security headers & CSRF check (`http://localhost:3000`): **PASS** (strict CSP/XFO/nosniff/Referrer/Permissions headers, `0` CORS wildcard, `0` `X-Powered-By`, cross-origin `POST /api/items` -> `403`)
   - `npx playwright test` (Desktop `1440×900` & Mobile `390×844` on local production `next start`): **PASS (`28/28` active passed: `14/14` Desktop + `14/14` Mobile, `2` sandbox-only skipped)**
 - **Remaining Limitations & External Blockers:** Automated tests and static audits do not guarantee zero defects in perpetuity; live production deployment still requires operator execution of [`OPERATOR_ACTIONS.md`](./OPERATOR_ACTIONS.md) (PR merges #4–#10, live Supabase `prisma migrate deploy`, Resend `mail.lostlink.cv` DNS + `RESEND_API_KEY`, live admin TOTP MFA enrollment + `REQUIRE_ADMIN_MFA=true`, Vercel canonical domain alignment `B-8`, live `pg_dump` backup, and written IILM University domain & launch approval).
-- **Merge Status:** `READY_FOR_REVIEW` (pushed to `origin/final/10-security-audit`; manual PR creation & merge required because `gh` CLI is not installed locally).
-- **Next Eligible Phase:** Controlled operator production rollout / final launch cutover once PRs are merged and external IILM + infrastructure prerequisites are signed off.
+- **Merge Status:** `READY_FOR_REVIEW` (`59a156a`, pushed to `origin/final/10-security-audit`; manual PR creation & merge required because `gh` CLI is not installed locally).
+- **Next Eligible Phase:** Phase 11 — Comprehensive Final Quality Assurance Cycle (`final/11-final-qa`).
+
+---
+
+## Phase 11 — Comprehensive Final Quality Assurance Cycle (`final/11-final-qa`)
+
+- **Phase Name:** Phase 11 — Comprehensive Final Quality Assurance Cycle (Functional, Visual, Performance & Accessibility Verification)
+- **Branch:** `final/11-final-qa` (stacked cleanly on `final/10-security-audit` `59a156a`)
+- **Commit:** Recorded on `origin/final/11-final-qa`
+- **Pull Request Link:** https://github.com/Mayyank04/lostlink/pull/new/final/11-final-qa
+- **Implementation Summary:**
+  - Executed the complete Phase 11 QA repair loop under **Node.js `v24.24.0`** (`package.json` `"engines": { "node": "24.x" }`) without adding unnecessary features or dependencies, producing [`PHASE11_FINAL_QA_REPORT.md`](./PHASE11_FINAL_QA_REPORT.md).
+  - **Session Expiry Sync (`QA-01`):** Added `inspectSessionState` in `src/lib/auth/session.ts`, auto-expired invalid/revoked/forged `lostlink_session` cookies in `GET /api/auth/me` (while preserving cookies during transient DB failures), wired `notifySessionExpired()` & protected-route redirects in `clientSync.ts` / `AuthContext.tsx`, and added `?reason=session_expired` `InlineNotice` banners on `/login`, `/college-admin/login`, and `/platform-admin/login` (with `<Suspense>` boundaries).
+  - **WCAG 2.2 AA & Visual Consistency (`QA-02`, `QA-03`, `QA-04`, `QA-07`, `QA-08`):** Removed all nested `<Link><Button>` (`<a><button>`) violations across 10 files via `buttonVariants`; redesigned `error.tsx`, `not-found.tsx`, `global-error.tsx`, and token-aligned `colleges/*` + `CollegeSwitcher` while removing dead `src/components/analytics/StatCard.tsx`; replaced blunt `0.01ms` reduced-motion CSS in `globals.css` with intentional rules preserving `[aria-busy="true"]` loading feedback; fixed dark-mode skip-link contrast in `layout.tsx`; promoted meaningful `text-[11px]` badges/labels to `text-[12px]`; fixed `/profile` avatar `onError` fallback + removed CSP-blocked `unsplash.com` seed avatar URLs; and fixed `StatusBadge.tsx` (`normalizeStatusKey`) so uppercase Prisma `ItemStatus`/`ClaimStatus` enums render accurate `Returned`/`Closed`/`Disputed`/`Ready for handover` labels instead of falling back to `Active`.
+  - **Performance & Core Web Vitals (`QA-05`, `QA-09`):** Added `defaultInstitution.campuses` to `GET /api/config/public`, parallelized `/api/config/public` + `/api/auth/me` and eliminated redundant `/api/colleges` fetches in single-university mode (`0` redundant calls across all 114 checks), dynamically gated `CollegeSwitcher` in `Navbar.tsx`, set `preload: false` on `geistMono`, added `decoding="async"` / `loading="lazy"` across 11 `<img>` files, and added `min-h-[calc(100vh-4rem)]` on `<main id="main-content">` reducing footer-driven CLS up to 50× (`0.804 → 0.104` on `/claims/[id]`, `0.214 → 0.004` on `/notifications`, `0.148 → 0.004` on `/messages`, `0.000` on `/` and `/not-found`).
+  - **Regression & Multi-Project E2E Reliability (`QA-06`):** Added `src/tests/phase11-final-qa.test.ts` (`7` tests) and upgraded `e2e/lostlink.spec.ts` with stateless `fetch` + per-run `ppid` session reuse (eliminating `15/min` rate-limit collisions without weakening production rate limits) plus Tablet (`768×1024`), expired-session, unauthorized admin, 404, and keyboard/reduced-motion E2E coverage.
+- **Bugs Fixed:** `QA-01` through `QA-09` (all documented with root causes and retest evidence in [`PHASE11_FINAL_QA_REPORT.md`](./PHASE11_FINAL_QA_REPORT.md) and [`BUG_TRACKER.md`](./BUG_TRACKER.md)).
+- **Actual Test Results (Freshly Executed `2026-12-26` on Node `v24.24.0` + Isolated PostgreSQL 16):**
+  - `npm ci`: **PASS (`512` packages, `0 vulnerabilities`)**
+  - `npm run prisma:generate`, `npm run prisma:validate`, `prisma migrate deploy`, `db:migrate:status`: **PASS (`7/7` migrations)**
+  - `npm run typecheck`: **PASS (`0` errors)**
+  - `npm run lint`: **PASS (`✔ No ESLint warnings or errors`)**
+  - `npm run test`: **PASS (`41/41` suites, `418/418` tests, `0` failed, `0` skipped)**
+  - `npm run test:integration`: **PASS (`40/40` suites, `410/410` tests, `0` failed, `0` skipped)**
+  - `NODE_ENV=production npm run build`: **PASS (`102 kB` shared First Load JS, `40.6 kB` middleware)**
+  - `npm run test:e2e`: **PASS (`30/30` active passed across Desktop & Mobile + Tablet checks, `2` sandbox-only skipped, `0` failed)**
+  - `impeccable detect --json` across modified UI files: **PASS (`[]` — `0` findings)**
+  - Live API latencies: `4.9 ms`–`14.8 ms` across all 9 core endpoints; local CWV TTFB `4–25 ms`, FCP `24–108 ms`, LCP `24–192 ms`, CLS `0.000–0.089` across 18/19 surfaces (`0.104` on `/claims/[id]`).
+- **Visual Evidence:** `114/114` rendered surface × viewport (`1440×900`, `768×1024`, `390×844`) × theme (Light/Dark) checks + `16/16` extra `1280×800`/`360×800` checks passed with `0` horizontal overflow, `0` console/page/5xx errors, `0` nested interactive controls, and `0` unlabeled controls; `26` rendered PNG screenshots visually inspected via `read_file` before and after polish fixes.
+- **Remaining Limitations & External Blockers:** Live mailbox OTP delivery via Resend remains gated on operator DNS setup (`mail.lostlink.cv` SPF/DKIM/DMARC) and live `RESEND_API_KEY`; live Supabase migrations, live admin MFA enrollment, Vercel canonical domain alignment (`B-8`), physical device pilot, and written IILM University approvals remain operator actions in [`OPERATOR_ACTIONS.md`](./OPERATOR_ACTIONS.md). Automated QA does not guarantee zero defects across all real-world devices or network conditions.
+- **Merge Status:** `READY_FOR_REVIEW` (pushed to `origin/final/11-final-qa`; manual PR creation & merge required because `gh` CLI is not installed locally).
+- **Next Eligible Phase:** Controlled operator production rollout, live Resend/Supabase/Vercel cutover, and campus pilot sign-off per [`OPERATOR_ACTIONS.md`](./OPERATOR_ACTIONS.md).

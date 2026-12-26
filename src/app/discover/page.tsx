@@ -15,7 +15,8 @@ import { PageContainer } from '@/components/ui/PageShell';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Select } from '@/components/ui/Select';
 import { Input } from '@/components/ui/Input';
-import { Button } from '@/components/ui/Button';
+import { Button, buttonVariants } from '@/components/ui/Button';
+import { cn } from '@/lib/utils';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { ITEM_CATEGORIES, ITEM_CATEGORY_MAP } from '@/lib/constants/categories';
 import {
@@ -485,21 +486,21 @@ function DiscoverContent() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <Link href="/report/lost">
-            <Button type="button" size="sm" variant="primary">
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              Report lost
-            </Button>
+          <Link
+            href="/report/lost"
+            className={buttonVariants({ variant: 'primary', size: 'sm' })}
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            Report lost
           </Link>
-          <Link href="/report/found">
-            <Button
-              type="button"
-              size="sm"
-              variant="accent"
-              className="dark:bg-[#212D26] dark:text-[#DAF69A] dark:border dark:border-[#DAF69A]/35 dark:hover:bg-[#2A3830]"
-            >
-              Report found
-            </Button>
+          <Link
+            href="/report/found"
+            className={cn(
+              buttonVariants({ variant: 'accent', size: 'sm' }),
+              'dark:bg-[#212D26] dark:text-[#DAF69A] dark:border dark:border-[#DAF69A]/35 dark:hover:bg-[#2A3830]'
+            )}
+          >
+            Report found
           </Link>
         </div>
       </div>
@@ -534,7 +535,7 @@ function DiscoverContent() {
               <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
               Filters
               {advancedFilterCount > 0 && (
-                <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-[#163D30] text-white dark:bg-[#DAF69A] dark:text-[#102F25] text-[11px] font-mono tabular-nums">
+                <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-[#163D30] text-white dark:bg-[#DAF69A] dark:text-[#102F25] text-[12px] font-mono tabular-nums">
                   {advancedFilterCount}
                 </span>
               )}

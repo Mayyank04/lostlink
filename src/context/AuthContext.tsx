@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { User, UserRole } from '@/types/user';
 import { College, Campus } from '@/types/college';
 import {
@@ -16,6 +16,7 @@ import {
 import {
   setSyncUserScope,
   purgeAllClientUserState,
+  notifySessionExpired,
   subscribeSyncEvents,
 } from '@/lib/sync/clientSync';
 
@@ -139,110 +140,168 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [institutionStatus, setInstitutionStatus] = useState<'loading' | 'ready' | 'unavailable'>(
     'loading'
   );
+  const wasAuthenticatedRef = useRef(false);
+  const sessionExpiredRedirectedRef = useRef(false);
+  const defaultCollegeRef = useRef<College | null>(null);
 
-  const checkServerSession = useCallback(async (knownColleges?: College[]): Promise<boolean> => {
-    try {
-      const res = await fetch('/api/auth/me', { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.user) {
-          const u = data.user;
-          const verifiedMemberships: Array<{ status: string; role?: string | null; college?: any; collegeId?: string; studentIdentifier?: string | null }> =
-            (u.memberships || []).filter((m: { status: string }) => m.status === 'VERIFIED');
-          const staffMembership =
-            verifiedMemberships.find((m) => m.role === 'COLLEGE_ADMIN') ||
-            verifiedMemberships.find((m) => m.role === 'COLLEGE_MODERATOR') ||
-            verifiedMemberships.find((m) => m.role === 'CAMPUS_SECURITY');
-          const verifiedMembership = staffMembership || verifiedMemberships[0] || u.memberships?.[0];
-          const effectiveRawRole =
-            u.role === 'PLATFORM_ADMIN'
-              ? 'PLATFORM_ADMIN'
-              : staffMembership?.role || u.role;
-          const membershipCollege = verifiedMembership?.college;
-          const catalog = knownColleges || [];
-
-          let foundCollege: College = EMPTY_COLLEGE;
-          if (membershipCollege) {
-            const enrichedFromCatalog = catalog.find((c) => c.id === membershipCollege.id);
-            const resolvedCampuses: Campus[] =
-              membershipCollege.campuses?.length > 0
-                ? membershipCollege.campuses
-                : enrichedFromCatalog?.campuses || [];
-
-            foundCollege = {
-              id: membershipCollege.id,
-              name: membershipCollege.name,
-              shortName: membershipCollege.shortName || membershipCollege.name,
-              slug: membershipCollege.slug,
-              domain: membershipCollege.emailDomains?.[0] || membershipCollege.domain || '',
-              logoUrl: membershipCollege.logoUrl,
-              city: membershipCollege.city || '',
-              state: membershipCollege.state || '',
-              country: membershipCollege.country || '',
-              campuses: resolvedCampuses,
-            };
-          } else if (catalog.length > 0) {
-            foundCollege =
-              catalog.find((c) => c.id === verifiedMembership?.collegeId) || catalog[0];
-          }
-
-          setSyncUserScope(u.id);
-          setCurrentUser({
-            id: u.id,
-            name: u.name,
-            email: u.email,
-            avatarUrl: u.image || u.avatarUrl || u.studentProfile?.avatarUrl || undefined,
-            role: (effectiveRawRole === 'PLATFORM_ADMIN'
-              ? 'platform_admin'
-              : effectiveRawRole === 'COLLEGE_ADMIN'
-              ? 'college_admin'
-              : effectiveRawRole === 'COLLEGE_MODERATOR'
-              ? 'college_moderator'
-              : effectiveRawRole === 'CAMPUS_SECURITY'
-              ? 'campus_security'
-              : 'student') as UserRole,
-            mfaEnabled: Boolean(u.mfaEnabled),
-            collegeId: foundCollege.id,
-            campusId: foundCollege.campuses[0]?.id,
-            studentIdNumber:
-              u.studentProfile?.studentIdNumber ||
-              verifiedMembership?.studentIdentifier ||
-              undefined,
-            department: u.studentProfile?.department || u.department || undefined,
-            graduationYear: u.studentProfile
-              ? u.studentProfile.admissionYear + 4
-              : u.gradYear || undefined,
-            phone: u.studentProfile?.phoneNumber || u.phone || undefined,
-            isVerified: Boolean(u.emailVerified),
-            membershipStatus: verifiedMembership?.status as
-              | 'VERIFIED'
-              | 'PENDING'
-              | 'REJECTED'
-              | 'SUSPENDED'
-              | undefined,
-            isOnboarded: Boolean(u.isOnboarded || u.studentProfile?.isOnboardingDone),
-            studentProfile: u.studentProfile || null,
-            joinedAt: u.createdAt || new Date().toISOString(),
-          });
-          setActiveCollege(foundCollege);
-          setActiveCampus(foundCollege.campuses[0] || null);
-          setIsDemoMode(false);
-          setServerAuthenticated(true);
-          return true;
-        }
-        setSyncUserScope(null);
-        setCurrentUser(null);
-      }
-      if (res.status === 401 || res.status === 403) {
-        setSyncUserScope(null);
-        setCurrentUser(null);
-      }
-    } catch {
-      // Session unauthenticated or transient network issue
+  const redirectToExpiredLogin = useCallback(() => {
+    if (typeof window === 'undefined' || sessionExpiredRedirectedRef.current) return;
+    const path = window.location.pathname;
+    if (
+      !PROTECTED_PREFIXES.some((prefix) => path.startsWith(prefix)) ||
+      path.endsWith('/login')
+    ) {
+      return;
     }
-    setServerAuthenticated(false);
-    return false;
+    sessionExpiredRedirectedRef.current = true;
+    if (path.startsWith('/platform-admin')) {
+      window.location.href = '/platform-admin/login?reason=session_expired';
+    } else if (path.startsWith('/college-admin') || path.startsWith('/admin')) {
+      window.location.href = '/college-admin/login?reason=session_expired';
+    } else {
+      const fromTarget = `${path}${window.location.search || ''}`;
+      window.location.href = `/login?reason=session_expired&from=${encodeURIComponent(fromTarget)}`;
+    }
   }, []);
+
+  const applyAuthenticatedUser = useCallback(
+    (u: any, knownColleges?: College[], fallbackCollege?: College | null) => {
+      const verifiedMemberships: Array<{
+        status: string;
+        role?: string | null;
+        college?: any;
+        collegeId?: string;
+        studentIdentifier?: string | null;
+      }> = (u.memberships || []).filter((m: { status: string }) => m.status === 'VERIFIED');
+      const staffMembership =
+        verifiedMemberships.find((m) => m.role === 'COLLEGE_ADMIN') ||
+        verifiedMemberships.find((m) => m.role === 'COLLEGE_MODERATOR') ||
+        verifiedMemberships.find((m) => m.role === 'CAMPUS_SECURITY');
+      const verifiedMembership = staffMembership || verifiedMemberships[0] || u.memberships?.[0];
+      const membershipCollege = verifiedMembership?.college;
+      const effectiveRawRole =
+        u.role === 'PLATFORM_ADMIN'
+          ? 'PLATFORM_ADMIN'
+          : staffMembership?.role || u.role;
+      const catalog = knownColleges || [];
+      const fallback = fallbackCollege ?? defaultCollegeRef.current;
+
+      let foundCollege: College = EMPTY_COLLEGE;
+      if (membershipCollege) {
+        const enrichedFromCatalog =
+          catalog.find((c) => c.id === membershipCollege.id) ||
+          (fallback && fallback.id === membershipCollege.id ? fallback : null);
+        const resolvedCampuses: Campus[] =
+          membershipCollege.campuses?.length > 0
+            ? membershipCollege.campuses
+            : enrichedFromCatalog?.campuses || [];
+
+        foundCollege = {
+          id: membershipCollege.id,
+          name: membershipCollege.name,
+          shortName: membershipCollege.shortName || membershipCollege.name,
+          slug: membershipCollege.slug,
+          domain: membershipCollege.emailDomains?.[0] || membershipCollege.domain || '',
+          logoUrl: membershipCollege.logoUrl,
+          city: membershipCollege.city || '',
+          state: membershipCollege.state || '',
+          country: membershipCollege.country || '',
+          campuses: resolvedCampuses,
+        };
+      } else if (catalog.length > 0) {
+        foundCollege =
+          catalog.find((c) => c.id === verifiedMembership?.collegeId) || catalog[0];
+      } else if (fallback) {
+        foundCollege = fallback;
+      }
+
+      wasAuthenticatedRef.current = true;
+      sessionExpiredRedirectedRef.current = false;
+      setSyncUserScope(u.id);
+      setCurrentUser({
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        avatarUrl: u.image || u.avatarUrl || u.studentProfile?.avatarUrl || undefined,
+        role: (effectiveRawRole === 'PLATFORM_ADMIN'
+          ? 'platform_admin'
+          : effectiveRawRole === 'COLLEGE_ADMIN'
+          ? 'college_admin'
+          : effectiveRawRole === 'COLLEGE_MODERATOR'
+          ? 'college_moderator'
+          : effectiveRawRole === 'CAMPUS_SECURITY'
+          ? 'campus_security'
+          : 'student') as UserRole,
+        mfaEnabled: Boolean(u.mfaEnabled),
+        collegeId: foundCollege.id,
+        campusId: foundCollege.campuses[0]?.id,
+        studentIdNumber:
+          u.studentProfile?.studentIdNumber ||
+          verifiedMembership?.studentIdentifier ||
+          undefined,
+        department: u.studentProfile?.department || u.department || undefined,
+        graduationYear: u.studentProfile
+          ? u.studentProfile.admissionYear + 4
+          : u.gradYear || undefined,
+        phone: u.studentProfile?.phoneNumber || u.phone || undefined,
+        isVerified: Boolean(u.emailVerified),
+        membershipStatus: verifiedMembership?.status as
+          | 'VERIFIED'
+          | 'PENDING'
+          | 'REJECTED'
+          | 'SUSPENDED'
+          | undefined,
+        isOnboarded: Boolean(u.isOnboarded || u.studentProfile?.isOnboardingDone),
+        studentProfile: u.studentProfile || null,
+        joinedAt: u.createdAt || new Date().toISOString(),
+      });
+      setActiveCollege(foundCollege);
+      setActiveCampus(foundCollege.campuses[0] || null);
+      setIsDemoMode(false);
+      setServerAuthenticated(true);
+    },
+    []
+  );
+
+  const checkServerSession = useCallback(
+    async (knownColleges?: College[], fallbackCollege?: College | null): Promise<boolean> => {
+      try {
+        const res = await fetch('/api/auth/me', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.user) {
+            applyAuthenticatedUser(data.user, knownColleges, fallbackCollege);
+            return true;
+          }
+          setSyncUserScope(null);
+          setCurrentUser(null);
+          setServerAuthenticated(false);
+          if (wasAuthenticatedRef.current) {
+            wasAuthenticatedRef.current = false;
+            notifySessionExpired();
+            redirectToExpiredLogin();
+          }
+          return false;
+        }
+        if (res.status === 401 || res.status === 403) {
+          setSyncUserScope(null);
+          setCurrentUser(null);
+          setServerAuthenticated(false);
+          if (wasAuthenticatedRef.current) {
+            wasAuthenticatedRef.current = false;
+            notifySessionExpired();
+            redirectToExpiredLogin();
+          }
+          return false;
+        }
+      } catch {
+        // Session unauthenticated or transient network issue
+      }
+      setServerAuthenticated(false);
+      return false;
+    },
+    [applyAuthenticatedUser, redirectToExpiredLogin]
+  );
 
   useEffect(() => {
     let active = true;
@@ -283,11 +342,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const bootstrap = async () => {
       let loadedColleges: College[] = [];
       let publicDefaultCollege: College | null = null;
+      let hasServerSession = false;
+      const multiUniversity = process.env.NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY === 'true';
 
       try {
-        const [colRes, cfgRes] = await Promise.all([
-          fetch('/api/colleges', { cache: 'no-store' }).catch(() => null),
+        const [cfgRes, meRes, colRes] = await Promise.all([
           fetch('/api/config/public', { cache: 'no-store' }).catch(() => null),
+          fetch('/api/auth/me', { cache: 'no-store' }).catch(() => null),
+          multiUniversity
+            ? fetch('/api/colleges', { cache: 'no-store' }).catch(() => null)
+            : Promise.resolve(null),
         ]);
 
         if (colRes && colRes.ok) {
@@ -304,6 +368,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const cfg = await cfgRes.json().catch(() => null);
           if (cfg?.defaultInstitution?.id) {
             const matchedFromList = loadedColleges.find((c) => c.id === cfg.defaultInstitution.id);
+            const rawCampuses: Campus[] = Array.isArray(cfg.defaultInstitution.campuses)
+              ? cfg.defaultInstitution.campuses.map((camp: any) => ({
+                  id: camp.id,
+                  name: camp.name,
+                  code: camp.code || '',
+                  lostFoundDeskRoom: camp.lostFoundDeskRoom || '',
+                  operatingHours: camp.operatingHours || '',
+                  locations: [],
+                }))
+              : [];
             publicDefaultCollege = matchedFromList || {
               id: cfg.defaultInstitution.id,
               name: cfg.defaultInstitution.name,
@@ -313,15 +387,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               city: cfg.defaultInstitution.city || '',
               state: cfg.defaultInstitution.state || '',
               country: cfg.defaultInstitution.country || '',
-              campuses: [],
+              campuses: rawCampuses,
             };
+            defaultCollegeRef.current = publicDefaultCollege;
+            if (!multiUniversity && loadedColleges.length === 0) {
+              loadedColleges = [publicDefaultCollege];
+              if (active) {
+                setCollegesList(loadedColleges);
+              }
+            }
+          }
+        }
+
+        if (meRes && meRes.ok) {
+          const meData = await meRes.json().catch(() => null);
+          if (meData?.user && active) {
+            applyAuthenticatedUser(meData.user, loadedColleges, publicDefaultCollege);
+            hasServerSession = true;
           }
         }
       } catch {
         // Handled explicitly via institutionStatus below
       }
 
-      const hasServerSession = await checkServerSession(loadedColleges);
       if (!active) return;
 
       if (!hasServerSession) {
@@ -384,6 +472,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       },
       onLogout: () => {
+        wasAuthenticatedRef.current = false;
         setCurrentUser(null);
         setServerAuthenticated(false);
         setIsDemoMode(false);
@@ -396,6 +485,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             window.location.href = '/login';
           }
         }
+      },
+      onSessionExpired: () => {
+        setCurrentUser(null);
+        setServerAuthenticated(false);
+        setIsDemoMode(false);
+        redirectToExpiredLogin();
       },
     });
 
@@ -417,7 +512,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [checkServerSession]);
+  }, [applyAuthenticatedUser, checkServerSession, redirectToExpiredLogin]);
 
   const switchUser = async (userId: string) => {
     if (!IS_DEMO_ALLOWED) return;
@@ -601,6 +696,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async (options?: { redirectTo?: string | null }) => {
+    wasAuthenticatedRef.current = false;
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
     } catch {

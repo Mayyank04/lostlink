@@ -135,8 +135,8 @@ export const TurnstileWidget: React.FC<TurnstileWidgetProps> = ({
         <div ref={containerRef} aria-label="Human verification check" />
       </div>
       {statusNote && (
-        <p className="flex items-center justify-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-400">
-          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+        <p className="flex items-center justify-center gap-1.5 text-[12px] text-[var(--ll-warning)]">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>{statusNote}</span>
         </p>
       )}

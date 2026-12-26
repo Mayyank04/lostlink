@@ -790,7 +790,7 @@ export function InstitutionalDomainsSection({
                     <td className="px-5 py-3.5 font-mono font-semibold text-[var(--ll-ink)]">
                       @{d.domain}
                       {d.isPrimary && (
-                        <span className="ml-2 px-1.5 py-0.5 rounded text-[11px] font-sans font-medium bg-[var(--ll-surface-subtle)] text-[var(--ll-ink-muted)]">
+                        <span className="ml-2 px-1.5 py-0.5 rounded text-[12px] font-sans font-medium bg-[var(--ll-surface-subtle)] text-[var(--ll-ink-muted)]">
                           Primary
                         </span>
                       )}

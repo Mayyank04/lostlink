@@ -285,21 +285,40 @@
   }
 }
 
-/* Respect Reduced Motion Preferences */
+/* Respect Reduced Motion Preferences — eliminate spatial movement while preserving state feedback */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
+
+  .ll-enter,
+  .ll-dialog-enter,
+  .ll-drawer-right-enter,
+  .ll-drawer-left-enter,
+  .ll-sheet-enter {
+    animation: none !important;
+  }
+
   .ll-skeleton {
-    animation: none;
+    animation: none !important;
     background: var(--ll-surface-subtle);
   }
+
+  .animate-spin,
+  .animate-pulse {
+    animation: none !important;
+  }
+
+  [aria-busy='true'] {
+    opacity: 0.78;
+    cursor: progress;
+  }
+
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+    transition-property: color, background-color, border-color, opacity, box-shadow !important;
+    transition-duration: 120ms !important;
   }
 }

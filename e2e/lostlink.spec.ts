@@ -1,4 +1,81 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type BrowserContext } from '@playwright/test';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
+const SESSION_CACHE_FILE = path.join(os.tmpdir(), `lostlink-e2e-sessions-${process.ppid}.json`);
+
+function readSessionCache(): Record<string, string> {
+  try {
+    if (fs.existsSync(SESSION_CACHE_FILE)) {
+      return JSON.parse(fs.readFileSync(SESSION_CACHE_FILE, 'utf8')) as Record<string, string>;
+    }
+  } catch {
+    // Ignore cache read failures
+  }
+  return {};
+}
+
+function writeSessionCache(email: string, token: string): void {
+  try {
+    const cache = readSessionCache();
+    cache[email.trim().toLowerCase()] = token;
+    fs.writeFileSync(SESSION_CACHE_FILE, JSON.stringify(cache), 'utf8');
+  } catch {
+    // Ignore cache write failures
+  }
+}
+
+async function getCachedSessionToken(
+  baseURL: string,
+  email: string,
+  password: string,
+  forceFresh = false
+): Promise<string> {
+  const key = email.trim().toLowerCase();
+  if (!forceFresh) {
+    const cached = readSessionCache()[key];
+    if (cached) return cached;
+  }
+  const origin = new URL(baseURL || 'http://localhost:3000').origin;
+  // Stateless fetch ensures no prior role's cookie is forwarded to /api/auth/login (preventing L-2 rotation of another role's session)
+  const res = await fetch(`${origin}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: origin },
+    body: JSON.stringify({ email: key, password }),
+  });
+  expect(res.status, `Login API for ${key} should succeed`).toBe(200);
+  const setCookie = res.headers.get('set-cookie') || '';
+  const match = setCookie.match(/lostlink_session=([^;]+)/);
+  expect(match?.[1], `Expected lostlink_session cookie for ${key}`).toBeTruthy();
+  const token = match![1];
+  if (!forceFresh) {
+    writeSessionCache(key, token);
+  }
+  return token;
+}
+
+async function applyRoleSession(
+  context: BrowserContext,
+  baseURL: string,
+  email: string,
+  password: string,
+  forceFresh = false
+): Promise<void> {
+  const token = await getCachedSessionToken(baseURL, email, password, forceFresh);
+  const originUrl = new URL(baseURL || 'http://localhost:3000');
+  await context.addCookies([
+    {
+      name: 'lostlink_session',
+      value: token,
+      domain: originUrl.hostname,
+      path: '/',
+      httpOnly: true,
+      sameSite: 'Lax',
+      secure: originUrl.protocol === 'https:',
+    },
+  ]);
+}
 
 test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', () => {
   test('Public landing page loads cleanly without exposing private student reports', async ({ page }) => {
@@ -277,8 +354,12 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
     // 1. Verify unified student dashboard workspace
     await page.goto('/dashboard');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    await expect(page.getByRole('button', { name: /I lost something/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /I found something/i })).toBeVisible();
+    await expect(
+      page.locator('main#main-content').getByRole('link', { name: /I lost something/i })
+    ).toBeVisible();
+    await expect(
+      page.locator('main#main-content').getByRole('link', { name: /I found something/i })
+    ).toBeVisible();
 
     // Verify campus-slugged dashboard also works cleanly
     await page.goto('/campus/iilm-greater-noida/dashboard');
@@ -387,6 +468,8 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
 
   test('Multi-account core recovery lifecycle: Lost → Found → Match (compare/dismiss/restore) → Claim → Evidence → Approval → Handover OTP → Returned', async ({
     browser,
+    request,
+    baseURL,
   }, testInfo) => {
     test.setTimeout(90000);
     const ownerEmail = process.env.E2E_STUDENT_EMAIL;
@@ -410,27 +493,13 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
     ownerPage.on('pageerror', (err) => ownerErrors.push(err.message));
     finderPage.on('pageerror', (err) => finderErrors.push(err.message));
 
-    const signIn = async (p: typeof ownerPage, email: string, password: string) => {
-      await p.goto('/login');
-      const passwordTab = p.getByRole('tab', { name: /password/i }).first();
-      if (await passwordTab.isVisible()) {
-        await passwordTab.click();
-      }
-      await p.locator('input[type="email"]').first().fill(email);
-      await p.locator('input[type="password"]').first().fill(password);
-      await p.locator('main button[type="submit"]').first().click();
-      await p.waitForURL(/\/(dashboard|campus\/[^/]+\/dashboard|onboarding\/student)/, {
-        timeout: 15000,
-      });
-    };
-
     const suffix = `${testInfo.project.name.slice(0, 3).toUpperCase()}-${Date.now().toString().slice(-4)}`;
     const lostTitle = `Sony WF-1000XM5 Emerald Earbuds ${suffix}`;
     const foundTitle = `Sony Emerald Wireless Earbuds ${suffix}`;
 
     try {
-      await signIn(ownerPage, ownerEmail!, ownerPassword!);
-      await signIn(finderPage, finderEmail!, finderPassword!);
+      await applyRoleSession(ownerContext, baseURL || 'http://localhost:3000', ownerEmail!, ownerPassword!);
+      await applyRoleSession(finderContext, baseURL || 'http://localhost:3000', finderEmail!, finderPassword!);
 
       // Step 1: Student A (Owner) submits Lost report via 5-step wizard
       await ownerPage.goto('/report/lost');
@@ -629,6 +698,8 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
 
   test('Phase 07 multi-account messaging, failed-send retry, read sync, reporting, blocking & notifications work on desktop and mobile', async ({
     browser,
+    request,
+    baseURL,
   }, testInfo) => {
     test.setTimeout(120000);
     const ownerEmail = process.env.E2E_STUDENT_EMAIL;
@@ -652,24 +723,10 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
     senderPage.on('pageerror', (err) => senderErrors.push(err.message));
     recipientPage.on('pageerror', (err) => recipientErrors.push(err.message));
 
-    const signIn = async (p: typeof senderPage, email: string, password: string) => {
-      await p.goto('/login');
-      const passwordTab = p.getByRole('tab', { name: /password/i }).first();
-      if (await passwordTab.isVisible()) {
-        await passwordTab.click();
-      }
-      await p.locator('input[type="email"]').first().fill(email);
-      await p.locator('input[type="password"]').first().fill(password);
-      await p.locator('main button[type="submit"]').first().click();
-      await p.waitForURL(/\/(dashboard|campus\/[^/]+\/dashboard|onboarding\/student)/, {
-        timeout: 15000,
-      });
-    };
-
     try {
       // Sign in Student B (sender / Diya) and Student A (recipient / Aarav)
-      await signIn(senderPage, finderEmail!, finderPassword!);
-      await signIn(recipientPage, ownerEmail!, ownerPassword!);
+      await applyRoleSession(senderContext, baseURL || 'http://localhost:3000', finderEmail!, finderPassword!);
+      await applyRoleSession(recipientContext, baseURL || 'http://localhost:3000', ownerEmail!, ownerPassword!);
 
       const meRes = await senderPage.request.get('/api/users/me');
       expect(meRes.status()).toBe(200);
@@ -825,6 +882,8 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
 
   test('Phase 08 dedicated university admin and platform governance portals work end-to-end on desktop and mobile', async ({
     browser,
+    request,
+    baseURL,
   }, testInfo) => {
     test.setTimeout(90000);
     const collegeAdminEmail = process.env.E2E_COLLEGE_ADMIN_EMAIL;
@@ -881,11 +940,25 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
 
     try {
       // 1. University Administrator Console (/college-admin)
-      await collegePage.goto('/college-admin/login');
-      await collegePage.locator('input[type="email"]').first().fill(collegeAdminEmail!);
-      await collegePage.locator('input[type="password"]').first().fill(collegeAdminPassword!);
-      await collegePage.locator('main button[type="submit"]').first().click();
-      await collegePage.waitForURL(/\/college-admin$/, { timeout: 15000 });
+      if (!readSessionCache()[collegeAdminEmail!.trim().toLowerCase()]) {
+        await collegePage.goto('/college-admin/login');
+        await collegePage.locator('input[type="email"]').first().fill(collegeAdminEmail!);
+        await collegePage.locator('input[type="password"]').first().fill(collegeAdminPassword!);
+        await collegePage.locator('main button[type="submit"]').first().click();
+        await collegePage.waitForURL(/\/college-admin$/, { timeout: 15000 });
+        const collegeCookie = (await collegeCtx.cookies()).find((c) => c.name === 'lostlink_session');
+        if (collegeCookie?.value) {
+          writeSessionCache(collegeAdminEmail!, collegeCookie.value);
+        }
+      } else {
+        await applyRoleSession(
+          collegeCtx,
+          baseURL || 'http://localhost:3000',
+          collegeAdminEmail!,
+          collegeAdminPassword!
+        );
+        await collegePage.goto('/college-admin');
+      }
 
       // Dedicated operational shell — student marketplace header & bottom bar must be absent
       await expect(collegePage.locator('nav[aria-label="Mobile bottom navigation"]')).toHaveCount(0);
@@ -918,11 +991,25 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
       });
 
       // 2. Platform Governance Console (/platform-admin)
-      await platformPage.goto('/platform-admin/login');
-      await platformPage.locator('input[type="email"]').first().fill(platformAdminEmail!);
-      await platformPage.locator('input[type="password"]').first().fill(platformAdminPassword!);
-      await platformPage.locator('main button[type="submit"]').first().click();
-      await platformPage.waitForURL(/\/platform-admin$/, { timeout: 15000 });
+      if (!readSessionCache()[platformAdminEmail!.trim().toLowerCase()]) {
+        await platformPage.goto('/platform-admin/login');
+        await platformPage.locator('input[type="email"]').first().fill(platformAdminEmail!);
+        await platformPage.locator('input[type="password"]').first().fill(platformAdminPassword!);
+        await platformPage.locator('main button[type="submit"]').first().click();
+        await platformPage.waitForURL(/\/platform-admin$/, { timeout: 15000 });
+        const platformCookie = (await platformCtx.cookies()).find((c) => c.name === 'lostlink_session');
+        if (platformCookie?.value) {
+          writeSessionCache(platformAdminEmail!, platformCookie.value);
+        }
+      } else {
+        await applyRoleSession(
+          platformCtx,
+          baseURL || 'http://localhost:3000',
+          platformAdminEmail!,
+          platformAdminPassword!
+        );
+        await platformPage.goto('/platform-admin');
+      }
 
       await expect(platformPage.locator('nav[aria-label="Mobile bottom navigation"]')).toHaveCount(0);
       await expect(platformPage.getByRole('heading', { level: 1, name: /Platform operations overview/i })).toBeVisible({
@@ -979,6 +1066,8 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
 
   test('Phase 09 simultaneous two-device sync, offline SW fallback (A-11), mobile touch/font ergonomics & logout privacy purge', async ({
     browser,
+    request,
+    baseURL,
   }) => {
     test.setTimeout(90000);
     const studentEmail = process.env.E2E_STUDENT_EMAIL;
@@ -1001,20 +1090,10 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
     desktopPage.on('pageerror', (e) => errors.push(`desktop: ${e.message}`));
     mobilePage.on('pageerror', (e) => errors.push(`mobile: ${e.message}`));
 
-    const signIn = async (p: typeof desktopPage) => {
-      await p.goto('/login');
-      const passwordTab = p.getByRole('tab', { name: /password/i }).first();
-      if (await passwordTab.isVisible()) await passwordTab.click();
-      await p.locator('input[type="email"]').first().fill(studentEmail!);
-      await p.locator('input[type="password"]').first().fill(studentPassword!);
-      await p.locator('main button[type="submit"]').first().click();
-      await p.waitForURL(/\/(dashboard|campus\/[^/]+\/dashboard|onboarding\/student)/, {
-        timeout: 15000,
-      });
-    };
-
     try {
-      await Promise.all([signIn(desktopPage), signIn(mobilePage)]);
+      await applyRoleSession(desktopCtx, baseURL || 'http://localhost:3000', studentEmail!, studentPassword!);
+      // Disposable session for mobile so Step 4 logout revokes only mobile's DB session
+      await applyRoleSession(mobileCtx, baseURL || 'http://localhost:3000', studentEmail!, studentPassword!, true);
 
       // 1. Mobile ergonomics check at 390px: input font >= 16px (prevents iOS Safari auto-zoom) & touch targets >= 44px
       await mobilePage.goto('/report/lost');
@@ -1118,6 +1197,111 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
     } finally {
       await desktopCtx.close();
       await mobileCtx.close();
+    }
+  });
+
+  test('Phase 11 tablet viewport, expired session recovery, unauthorized route protection, 404 page & WCAG keyboard/reduced-motion checks', async ({
+    browser,
+    request,
+    baseURL,
+  }) => {
+    test.setTimeout(90000);
+    const origin = baseURL || 'http://localhost:3000';
+    const originUrl = new URL(origin);
+
+    // 1. Expired / forged session cookie clears cleanly on /api/auth/me without redirect loops & shows calm session_expired notice
+    const expiredCtx = await browser.newContext({ viewport: { width: 768, height: 1024 } });
+    try {
+      await expiredCtx.addCookies([
+        {
+          name: 'lostlink_session',
+          value: 'eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjF9.invalid_signature',
+          domain: originUrl.hostname,
+          path: '/',
+          httpOnly: true,
+          sameSite: 'Lax',
+        },
+      ]);
+      const expiredPage = await expiredCtx.newPage();
+      const meRes = await expiredPage.request.get('/api/auth/me');
+      expect(meRes.status()).toBe(200);
+      expect(meRes.headers()['set-cookie'] || '').toContain('Max-Age=0');
+
+      for (const loginPath of [
+        '/login?reason=session_expired',
+        '/college-admin/login?reason=session_expired',
+        '/platform-admin/login?reason=session_expired',
+      ]) {
+        const res = await expiredPage.goto(loginPath);
+        expect(res?.status()).toBe(200);
+        await expect(expiredPage.getByText(/Your session ended\. Sign in again to continue\./i)).toBeVisible();
+      }
+
+      // 2. Verify LostLink 3.0 404 Not Found boundary has zero nested interactive elements and zero horizontal overflow
+      const notFoundRes = await expiredPage.goto('/non-existent-campus-page-qa11');
+      expect(notFoundRes?.status()).toBe(404);
+      await expect(expiredPage.getByRole('heading', { level: 1, name: /Page not located/i })).toBeVisible();
+      const notFoundCheck = await expiredPage.evaluate(() => ({
+        nested: document.querySelectorAll('a button, button a').length,
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 2,
+      }));
+      expect(notFoundCheck.nested).toBe(0);
+      expect(notFoundCheck.overflow).toBe(false);
+
+      // 3. Keyboard skip-to-content link & reduced-motion media preference
+      await expiredPage.emulateMedia({ reducedMotion: 'reduce' });
+      await expiredPage.goto('/');
+      await expiredPage.keyboard.press('Tab');
+      const skipFocused = await expiredPage.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        return {
+          text: el?.textContent?.trim() || '',
+          href: el?.getAttribute('href') || '',
+        };
+      });
+      expect(skipFocused.text).toContain('Skip to main content');
+      expect(skipFocused.href).toBe('#main-content');
+    } finally {
+      await expiredCtx.close();
+    }
+
+    // 4. Authenticated student tablet (768x1024) layout, unauthorized admin rejection & zero nested controls
+    const studentEmail = process.env.E2E_STUDENT_EMAIL;
+    const studentPassword = process.env.E2E_STUDENT_PASSWORD;
+    test.skip(
+      !studentEmail || !studentPassword,
+      'Set E2E_STUDENT_EMAIL and E2E_STUDENT_PASSWORD to verify authenticated tablet & unauthorized guards'
+    );
+
+    const tabletCtx = await browser.newContext({ viewport: { width: 768, height: 1024 } });
+    try {
+      await applyRoleSession(tabletCtx, origin, studentEmail!, studentPassword!);
+      const tabletPage = await tabletCtx.newPage();
+
+      // Unauthorized access: student blocked from admin APIs (403) and redirected from admin UI
+      const colAdminApi = await tabletPage.request.get('/api/college-admin/overview');
+      expect(colAdminApi.status()).toBe(403);
+      const platAdminApi = await tabletPage.request.get('/api/platform-admin/overview');
+      expect(platAdminApi.status()).toBe(403);
+
+      await tabletPage.goto('/platform-admin');
+      await expect(tabletPage).toHaveURL(/\/(dashboard|onboarding)/, { timeout: 10000 });
+      await tabletPage.goto('/college-admin');
+      await expect(tabletPage).toHaveURL(/\/(dashboard|onboarding)/, { timeout: 10000 });
+
+      // Tablet sweep of core student routes: zero overflow and zero nested <a><button>
+      for (const route of ['/dashboard', '/discover', '/report/lost', '/matches', '/claims', '/messages', '/notifications', '/profile']) {
+        await tabletPage.goto(route);
+        await expect(tabletPage.locator('main#main-content h1').first()).toBeVisible({ timeout: 15000 });
+        const check = await tabletPage.evaluate(() => ({
+          nested: document.querySelectorAll('a button, button a').length,
+          overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 2,
+        }));
+        expect(check.nested, `Route ${route} must have zero nested interactive controls`).toBe(0);
+        expect(check.overflow, `Route ${route} at 768x1024 must have zero horizontal overflow`).toBe(false);
+      }
+    } finally {
+      await tabletCtx.close();
     }
   });
 });

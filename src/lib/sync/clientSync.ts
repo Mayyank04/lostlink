@@ -36,6 +36,7 @@ const BROADCAST_CHANNEL_NAME = 'lostlink_sync_v3';
 const SYNC_EVENT_NAME = 'll:sync-invalidate';
 const COUNTS_EVENT_NAME = 'll:counts-updated';
 const LOGOUT_EVENT_NAME = 'll:auth-logout';
+const SESSION_EXPIRED_EVENT_NAME = 'll:session-expired';
 const SESSION_UID_KEY = 'lostlink_session_uid';
 
 const PRESERVED_LOCAL_KEYS = new Set([
@@ -314,11 +315,32 @@ export function purgeAllClientUserState(options?: { broadcastLogout?: boolean })
 }
 
 /**
+ * Clears volatile query state after a server session expires or is revoked, while leaving
+ * unsaved local form drafts intact so the user can sign back in without data loss.
+ */
+export function notifySessionExpired(): void {
+  memoryCache.clear();
+  inflightRequests.clear();
+  currentScopeUserId = null;
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(SESSION_UID_KEY);
+    } catch {
+      // Ignore sessionStorage restrictions
+    }
+    requestServiceWorkerCachePurge();
+    window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT_NAME));
+  }
+}
+
+/**
  * Subscribes to intra-tab and cross-tab sync invalidations and logout broadcasts.
  */
 export function subscribeSyncEvents(handlers: {
   onInvalidate?: (tags: SyncResourceTag[]) => void;
   onLogout?: () => void;
+  onSessionExpired?: () => void;
 }): () => void {
   if (typeof window === 'undefined') {
     return () => {};
@@ -335,8 +357,13 @@ export function subscribeSyncEvents(handlers: {
     handlers.onLogout?.();
   };
 
+  const handleSessionExpired = () => {
+    handlers.onSessionExpired?.();
+  };
+
   window.addEventListener(SYNC_EVENT_NAME, handleLocalInvalidate);
   window.addEventListener(LOGOUT_EVENT_NAME, handleLocalLogout);
+  window.addEventListener(SESSION_EXPIRED_EVENT_NAME, handleSessionExpired);
 
   let localChannel: BroadcastChannel | null = null;
   const handleChannelMessage = (event: MessageEvent<SyncChannelPayload>) => {
@@ -369,6 +396,7 @@ export function subscribeSyncEvents(handlers: {
   return () => {
     window.removeEventListener(SYNC_EVENT_NAME, handleLocalInvalidate);
     window.removeEventListener(LOGOUT_EVENT_NAME, handleLocalLogout);
+    window.removeEventListener(SESSION_EXPIRED_EVENT_NAME, handleSessionExpired);
     if (localChannel) {
       localChannel.removeEventListener('message', handleChannelMessage);
       try {

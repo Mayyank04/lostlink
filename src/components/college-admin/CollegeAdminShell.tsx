@@ -100,7 +100,7 @@ export function CollegeAdminShell<T extends string>({
                 </span>
                 {typeof item.badge === 'number' && item.badge > 0 && (
                   <span
-                    className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold tabular-nums shrink-0 ${
+                    className={`px-1.5 py-0.5 rounded-md text-[12px] font-bold tabular-nums shrink-0 ${
                       isActive
                         ? 'bg-white/20 text-white dark:bg-[#102F25]/15 dark:text-[#102F25]'
                         : 'bg-[var(--ll-warning-bg)] text-[var(--ll-warning)]'

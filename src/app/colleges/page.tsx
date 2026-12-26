@@ -20,7 +20,8 @@ import {
   HelpCircle,
   PlusCircle,
 } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
+import { Button, buttonVariants } from '@/components/ui/Button';
+import { cn } from '@/lib/utils';
 import { Modal } from '@/components/ui/Modal';
 import Link from 'next/link';
 
@@ -257,82 +258,86 @@ function CollegesPageContent() {
   const activeFiltersCount = [country, state, city].filter(Boolean).length;
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 py-8 px-4 sm:px-6">
+    <div className="min-h-screen bg-[var(--ll-bg)] text-[var(--ll-ink)] py-8 px-4 sm:px-6">
       <div className="container mx-auto max-w-7xl space-y-6">
         {/* Top Header */}
         <div className="space-y-2 py-2">
-          <h1 className="font-display text-3xl sm:text-4xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Find Your College
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold text-[var(--ll-ink)] tracking-[-0.025em]">
+            Find your college
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
+          <p className="text-[15px] text-[var(--ll-ink-muted)] max-w-2xl">
             Search participating colleges and universities or submit a request to onboard your campus security desk.
           </p>
         </div>
 
         {/* Registration Flow Banner */}
         {flow === 'register' && (
-          <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 text-white shadow-sm flex items-center justify-between">
+          <div className="rounded-2xl bg-[#163D30] border border-[#163D30] p-4 text-white flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-white/20 backdrop-blur-sm flex items-center justify-center font-bold">
-                <School className="w-5 h-5 text-white" />
+              <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center font-bold shrink-0">
+                <School className="w-5 h-5 text-[#DAF69A]" aria-hidden="true" />
               </div>
               <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-teal-100">Student Registration Step 1</p>
-                <p className="text-sm font-semibold">Select your enrolled college to continue account registration</p>
+                <p className="text-[12px] font-semibold text-[#DAF69A]">Student registration · Step 1</p>
+                <p className="text-[14px] font-semibold">Select your enrolled college to continue account registration</p>
               </div>
             </div>
             <Link
               href="/auth/register"
-              className="text-xs font-bold px-3 py-1.5 rounded-lg bg-white text-teal-900 hover:bg-teal-50 transition-colors shrink-0"
+              className="text-[13px] font-semibold px-3.5 py-2 rounded-xl bg-[#DAF69A] text-[#102F25] hover:bg-[#C8EC79] transition-colors shrink-0"
             >
-              Back to Form
+              Back to form
             </Link>
           </div>
         )}
 
         {/* Search Bar & Mobile Filter Trigger */}
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-card flex flex-col sm:flex-row gap-2 items-center">
+        <div className="rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] p-3 flex flex-col sm:flex-row gap-2 items-center">
           <div className="relative flex-1 w-full">
-            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--ll-ink-subtle)]" aria-hidden="true" />
             <input
               type="text"
+              aria-label="Search participating colleges"
               placeholder="Search by college name, abbreviation (e.g. 'IILM', 'MIT', 'Sharda'), or city..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-10 pr-9 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-900 dark:text-white placeholder:text-slate-400 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-brandTeal-500 transition-all"
+              className="w-full min-h-[44px] pl-10 pr-9 py-2.5 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-bg)] text-[var(--ll-ink)] placeholder:text-[var(--ll-ink-subtle)] text-[14px] focus:outline-none focus:ring-2 focus:ring-[var(--ll-ring)] transition-colors"
             />
             {searchTerm && (
               <button
+                type="button"
                 onClick={() => setSearchTerm('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] p-1"
                 aria-label="Clear search input"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             )}
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
             <button
+              type="button"
               onClick={() => setShowMobileFilters(!showMobileFilters)}
-              className={`sm:hidden flex items-center gap-1.5 px-3 py-2.5 rounded-xl border text-xs font-semibold ${
+              className={`sm:hidden flex items-center gap-1.5 px-3 py-2.5 rounded-xl border text-[13px] font-semibold ${
                 activeFiltersCount > 0
-                  ? 'border-brandTeal-500 bg-brandTeal-50 dark:bg-brandTeal-950 text-brandTeal-700 dark:text-brandTeal-300'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  ? 'border-[#163D30] dark:border-[#DAF69A] bg-[var(--ll-info-bg)] text-[var(--ll-info)]'
+                  : 'border-[var(--ll-border)] text-[var(--ll-ink)]'
               }`}
             >
-              <Filter className="w-3.5 h-3.5" />
+              <Filter className="w-3.5 h-3.5" aria-hidden="true" />
               Filters {activeFiltersCount > 0 ? `(${activeFiltersCount})` : ''}
             </button>
 
             <Button
+              type="button"
               size="sm"
               variant="outline"
               onClick={() => setRequestModalOpen(true)}
-              className="text-xs shrink-0 whitespace-nowrap"
+              className="shrink-0 whitespace-nowrap"
             >
-              <PlusCircle className="w-3.5 h-3.5 mr-1" />
-              Request College
+              <PlusCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              Request college
             </Button>
           </div>
         </div>
@@ -361,39 +366,59 @@ function CollegesPageContent() {
 
         {/* Active Filter Pills Bar */}
         {(debouncedQ || country || state || city) && (
-          <div className="flex items-center gap-2 flex-wrap text-xs">
-            <span className="text-slate-400 text-[11px] uppercase tracking-wider font-bold">
-              Active Filters:
+          <div className="flex items-center gap-2 flex-wrap text-[12px]">
+            <span className="text-[var(--ll-ink-subtle)] font-semibold">
+              Active filters:
             </span>
             {debouncedQ && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] text-[var(--ll-ink)]">
                 Keyword: &ldquo;{debouncedQ}&rdquo;
-                <button onClick={() => setSearchTerm('')} className="hover:text-rose-500 ml-1">
-                  <X className="w-3 h-3" />
+                <button
+                  type="button"
+                  aria-label="Clear keyword filter"
+                  onClick={() => setSearchTerm('')}
+                  className="hover:text-[var(--ll-danger)] ml-1"
+                >
+                  <X className="w-3 h-3" aria-hidden="true" />
                 </button>
               </span>
             )}
             {country && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-brandTeal-100 dark:bg-brandTeal-950 text-brandTeal-800 dark:text-brandTeal-300">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--ll-info-bg)] border border-[var(--ll-info-border)] text-[var(--ll-info)]">
                 Country: {country}
-                <button onClick={() => handleCountryChange('')} className="hover:text-rose-500 ml-1">
-                  <X className="w-3 h-3" />
+                <button
+                  type="button"
+                  aria-label="Clear country filter"
+                  onClick={() => handleCountryChange('')}
+                  className="hover:text-[var(--ll-danger)] ml-1"
+                >
+                  <X className="w-3 h-3" aria-hidden="true" />
                 </button>
               </span>
             )}
             {state && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] text-[var(--ll-ink)]">
                 State: {state}
-                <button onClick={() => handleStateChange('')} className="hover:text-rose-500 ml-1">
-                  <X className="w-3 h-3" />
+                <button
+                  type="button"
+                  aria-label="Clear state filter"
+                  onClick={() => handleStateChange('')}
+                  className="hover:text-[var(--ll-danger)] ml-1"
+                >
+                  <X className="w-3 h-3" aria-hidden="true" />
                 </button>
               </span>
             )}
             {city && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-purple-100 dark:bg-purple-950 text-purple-800 dark:text-purple-300">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] text-[var(--ll-ink)]">
                 City: {city}
-                <button onClick={() => handleCityChange('')} className="hover:text-rose-500 ml-1">
-                  <X className="w-3 h-3" />
+                <button
+                  type="button"
+                  aria-label="Clear city filter"
+                  onClick={() => handleCityChange('')}
+                  className="hover:text-[var(--ll-danger)] ml-1"
+                >
+                  <X className="w-3 h-3" aria-hidden="true" />
                 </button>
               </span>
             )}
@@ -401,19 +426,20 @@ function CollegesPageContent() {
         )}
 
         {/* Results Count & Meta */}
-        <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+        <div className="flex items-center justify-between text-[13px] text-[var(--ll-ink-muted)] px-1">
           <span>
             {isLoading ? (
               'Searching institutions...'
             ) : (
               <>
-                Showing <strong>{colleges.length}</strong> of <strong>{totalCount}</strong> institutions
+                Showing <strong className="text-[var(--ll-ink)]">{colleges.length}</strong> of{' '}
+                <strong className="text-[var(--ll-ink)]">{totalCount}</strong> institutions
               </>
             )}
           </span>
           {activeCollege && (
-            <span className="hidden md:inline font-mono text-[11px]">
-              Current active scope: <strong>{activeCollege.name}</strong>
+            <span className="hidden md:inline ll-mono text-[12px]">
+              Current scope: <strong className="text-[var(--ll-ink)]">{activeCollege.name}</strong>
             </span>
           )}
         </div>
@@ -424,16 +450,16 @@ function CollegesPageContent() {
             {[1, 2, 3, 4, 5, 6].map((i) => (
               <div
                 key={i}
-                className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 animate-pulse"
+                className="rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] p-5 space-y-4"
               >
                 <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-xl bg-slate-200 dark:bg-slate-800 shrink-0" />
+                  <div className="w-11 h-11 rounded-xl ll-skeleton shrink-0" />
                   <div className="space-y-2 flex-1">
-                    <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-3/4" />
-                    <div className="h-3 bg-slate-100 dark:bg-slate-800/60 rounded w-1/2" />
+                    <div className="h-4 ll-skeleton rounded w-3/4" />
+                    <div className="h-3 ll-skeleton rounded w-1/2" />
                   </div>
                 </div>
-                <div className="h-10 bg-slate-100 dark:bg-slate-800/40 rounded-xl" />
+                <div className="h-10 ll-skeleton rounded-xl" />
               </div>
             ))}
           </div>
@@ -451,22 +477,22 @@ function CollegesPageContent() {
           </div>
         ) : (
           /* Empty Search State */
-          <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center space-y-4">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 flex items-center justify-center">
-              <School className="w-7 h-7" />
+          <div className="rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] p-12 text-center space-y-4">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-[var(--ll-warning-bg)] text-[var(--ll-warning)] flex items-center justify-center">
+              <School className="w-7 h-7" aria-hidden="true" />
             </div>
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+            <h3 className="font-display text-[18px] font-bold text-[var(--ll-ink)]">
               No matching institutions found
             </h3>
-            <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+            <p className="text-[14px] text-[var(--ll-ink-muted)] max-w-md mx-auto leading-relaxed">
               We couldn&apos;t find an institution matching &ldquo;<strong>{debouncedQ || country || state}</strong>&rdquo;. Check your spelling, try removing location filters, or submit a request to add your campus.
             </p>
             <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-2">
-              <Button size="sm" variant="outline" onClick={handleResetFilters}>
-                Clear All Filters
+              <Button type="button" size="sm" variant="outline" onClick={handleResetFilters}>
+                Clear all filters
               </Button>
-              <Button size="sm" variant="primary" onClick={() => setRequestModalOpen(true)}>
-                <PlusCircle className="w-3.5 h-3.5 mr-1" />
+              <Button type="button" size="sm" variant="primary" onClick={() => setRequestModalOpen(true)}>
+                <PlusCircle className="w-3.5 h-3.5" aria-hidden="true" />
                 Request &ldquo;{searchTerm || 'My College'}&rdquo;
               </Button>
             </div>
@@ -475,52 +501,56 @@ function CollegesPageContent() {
 
         {/* Pagination Controls */}
         {totalPages > 1 && (
-          <div className="flex items-center justify-between pt-4 border-t border-slate-200 dark:border-slate-800 text-xs">
+          <div className="flex items-center justify-between pt-4 border-t border-[var(--ll-border)] text-[13px]">
             <Button
+              type="button"
               size="sm"
               variant="outline"
               disabled={page <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
             >
-              <ChevronLeft className="w-4 h-4 mr-1" />
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               Previous
             </Button>
 
-            <span className="text-slate-500 font-medium">
-              Page <strong>{page}</strong> of <strong>{totalPages}</strong>
+            <span className="text-[var(--ll-ink-muted)] font-medium tabular-nums">
+              Page <strong className="text-[var(--ll-ink)]">{page}</strong> of{' '}
+              <strong className="text-[var(--ll-ink)]">{totalPages}</strong>
             </span>
 
             <Button
+              type="button"
               size="sm"
               variant="outline"
               disabled={page >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
             >
               Next
-              <ChevronRight className="w-4 h-4 ml-1" />
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </Button>
           </div>
         )}
 
         {/* "Can't find your college?" Section */}
-        <div className="rounded-2xl border border-slate-800 bg-slate-900 text-white p-6 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+        <div className="rounded-2xl border border-[var(--ll-border)] bg-[#163D30] text-white p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <HelpCircle className="w-4 h-4 text-brandTeal-400" />
-              <h3 className="font-bold text-sm">Can&apos;t find your college?</h3>
+              <HelpCircle className="w-4 h-4 text-[#DAF69A]" aria-hidden="true" />
+              <h3 className="font-display font-bold text-[16px]">Can&apos;t find your college?</h3>
             </div>
-            <p className="text-xs text-slate-300 max-w-xl">
-              LostLink connects colleges across the globe. If your university is not yet federated, submit an onboarding request and our administrators will review and provision your campus.
+            <p className="text-[13.5px] text-white/80 max-w-xl leading-relaxed">
+              LostLink connects university campuses with verified lost-and-found recovery. Submit an onboarding request so platform administrators can review and provision your campus.
             </p>
           </div>
           <Button
+            type="button"
             size="md"
-            variant="primary"
+            variant="accent"
             onClick={() => setRequestModalOpen(true)}
-            className="text-xs font-bold shrink-0 bg-brandTeal-500 hover:bg-brandTeal-600 text-white"
+            className="shrink-0"
           >
-            <PlusCircle className="w-4 h-4 mr-1.5" />
-            Request My College
+            <PlusCircle className="w-4 h-4" aria-hidden="true" />
+            Request my college
           </Button>
         </div>
       </div>
@@ -534,45 +564,44 @@ function CollegesPageContent() {
           description="Choose how you want to participate in this college community."
           maxWidth="md"
         >
-          <div className="space-y-4 text-xs">
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 flex items-center gap-3">
+          <div className="space-y-4 text-[13px]">
+            <div className="p-4 rounded-xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] flex items-center gap-3">
               <div
-                className="w-12 h-12 rounded-xl flex items-center justify-center font-bold text-white text-base shadow-xs"
-                style={{ backgroundColor: confirmModalCollege.primaryColor || '#0F766E' }}
+                className="w-12 h-12 rounded-xl flex items-center justify-center font-display font-bold text-white text-base shrink-0"
+                style={{ backgroundColor: confirmModalCollege.primaryColor || '#163D30' }}
               >
                 {(confirmModalCollege.shortName || confirmModalCollege.name).charAt(0)}
               </div>
               <div className="min-w-0">
-                <p className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                <p className="font-display font-bold text-[15px] text-[var(--ll-ink)] truncate">
                   {confirmModalCollege.name}
                 </p>
-                <p className="text-slate-500 text-xs">
-                  {confirmModalCollege.city}, {confirmModalCollege.state} • {confirmModalCollege.country}
+                <p className="text-[var(--ll-ink-muted)] text-[13px]">
+                  {confirmModalCollege.city}, {confirmModalCollege.state} · {confirmModalCollege.country}
                 </p>
                 {confirmModalCollege.emailDomains?.[0] && (
-                  <p className="text-brandTeal-600 font-mono text-[10px] mt-0.5">
+                  <p className="text-[#163D30] dark:text-[#DAF69A] ll-mono text-[12px] mt-0.5">
                     Approved domain: @{confirmModalCollege.emailDomains[0]}
                   </p>
                 )}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
               <Link
                 href={`/auth/register?college=${confirmModalCollege.id}`}
-                className="w-full"
+                className={cn(buttonVariants({ variant: 'primary', size: 'md' }), 'w-full')}
               >
-                <Button size="md" variant="primary" className="w-full text-xs font-bold">
-                  Register as Student
-                </Button>
+                Register as student
               </Link>
               <Button
+                type="button"
                 size="md"
                 variant="outline"
                 onClick={() => handleConfirmSwitch(confirmModalCollege)}
-                className="w-full text-xs font-bold"
+                className="w-full"
               >
-                Switch Active View
+                Switch active view
               </Button>
             </div>
           </div>
@@ -597,8 +626,8 @@ export default function CollegesPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center text-xs text-slate-400">
-          Loading College Directory...
+        <div className="min-h-screen flex items-center justify-center text-[13px] text-[var(--ll-ink-muted)]">
+          Loading college directory...
         </div>
       }
     >

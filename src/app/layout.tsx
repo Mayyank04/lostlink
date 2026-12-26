@@ -31,6 +31,7 @@ const geistMono = localFont({
   variable: '--font-mono',
   weight: '100 900',
   display: 'swap',
+  preload: false,
   fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
 });
 
@@ -141,7 +142,7 @@ export default function RootLayout({
       <body className="min-h-screen flex flex-col bg-[var(--ll-bg)] text-[var(--ll-ink)] antialiased">
         <a
           href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[#163D30] focus:text-white focus:text-sm focus:font-semibold"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2.5 focus:rounded-xl focus:bg-[var(--ll-primary)] focus:text-[var(--ll-primary-fg)] focus:ring-2 focus:ring-[var(--ll-ring)] focus:ring-offset-2 focus:ring-offset-[var(--ll-bg)] focus:text-[14px] focus:font-semibold"
         >
           Skip to main content
         </a>
@@ -149,7 +150,7 @@ export default function RootLayout({
           <ToastProvider>
             <AuthProvider>
               <Navbar />
-              <main id="main-content" className="flex-1">
+              <main id="main-content" className="flex-1 min-h-[calc(100vh-4rem)]">
                 {children}
               </main>
               <Footer />

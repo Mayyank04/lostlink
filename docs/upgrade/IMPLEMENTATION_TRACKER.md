@@ -1,10 +1,10 @@
-# LostLink 3.0 — Master Implementation Tracker (`final/10-security-audit`)
+# LostLink 3.0 — Master Implementation Tracker (`final/11-final-qa`)
 
 - **Repository:** `https://github.com/Mayyank04/lostlink`
 - **Live Deployments Verified (`2026-12-26`):** `https://lostlink.cv` (`308` → `https://www.lostlink.cv/`) and `https://lostlink-virid.vercel.app`
 - **Launch Institution:** IILM University, Greater Noida, Uttar Pradesh, India
 - **Approved Integration Baseline (`origin/main`):** `65d6f23` (Merged PRs #1–#9 including `final/00`, `final/01`, `final/02`, `final/03`; GitHub Actions CI: **SUCCESS**)
-- **Active Phase Branch:** `final/10-security-audit` (stacked cleanly on `final/09-mobile-pwa-offline` `c9351d9` → `final/08-admin-portals` `d231383` → `final/07-messaging-notifications` `f343c40` → `final/06-core-recovery-workflow` `a49dc7a` → `final/05-student-marketplace-experience` `cc2f53e` → `final/04-public-auth-onboarding` `99d5c90` → merged `origin/main` `65d6f23`)
+- **Active Phase Branch:** `final/11-final-qa` (stacked cleanly on `final/10-security-audit` `59a156a` → `final/09-mobile-pwa-offline` `c9351d9` → `final/08-admin-portals` `d231383` → `final/07-messaging-notifications` `f343c40` → `final/06-core-recovery-workflow` `a49dc7a` → `final/05-student-marketplace-experience` `cc2f53e` → `final/04-public-auth-onboarding` `99d5c90` → merged `origin/main` `65d6f23`)
 - **Allowed Status Values:** `PENDING` | `IN_PROGRESS` | `AUDITING` | `TESTING` | `BLOCKED` | `READY_FOR_REVIEW` | `COMPLETE`
 
 ---
@@ -55,7 +55,8 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 | **Phase 07** | `final/07-messaging-notifications` | `READY_FOR_REVIEW` | `f343c40` | https://github.com/Mayyank04/lostlink/pull/new/final/07-messaging-notifications |
 | **Phase 08** | `final/08-admin-portals` | `READY_FOR_REVIEW` | `d231383` | https://github.com/Mayyank04/lostlink/pull/new/final/08-admin-portals |
 | **Phase 09** | `final/09-mobile-pwa-offline` | `READY_FOR_REVIEW` | `c9351d9` | https://github.com/Mayyank04/lostlink/pull/new/final/09-mobile-pwa-offline |
-| **Phase 10** | `final/10-security-audit` | `READY_FOR_REVIEW` | Branch HEAD (`final/10-security-audit`) | https://github.com/Mayyank04/lostlink/pull/new/final/10-security-audit |
+| **Phase 10** | `final/10-security-audit` | `READY_FOR_REVIEW` | `59a156a` | https://github.com/Mayyank04/lostlink/pull/new/final/10-security-audit |
+| **Phase 11** | `final/11-final-qa` | `READY_FOR_REVIEW` | Branch HEAD (`final/11-final-qa`) | https://github.com/Mayyank04/lostlink/pull/new/final/11-final-qa |
 
 ---
 
@@ -319,10 +320,27 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 - **Test Results:** Freshly executed `2026-12-26` on `final/10-security-audit`: `npm audit` & `npm audit --omit=dev` PASS (`0 vulnerabilities`); `prisma:validate` & `7/7` migrations PASS; `doctor -- --prod` PASS (`16 passed, 3 warnings, 0 failures`, `35/35` RLS tables); `typecheck` PASS (`0` errors); `lint` PASS (`0` errors, `0` warnings); `test:unit` PASS (`5/5` suites, `28/28` tests); `npm test` (isolated PG16) PASS (**`40/40` suites, `411/411` tests**, including `10/10` in `phase10-security-audit.test.ts` with per-table `SAVEPOINT` `42501` + `GRANT SELECT` `0`-row RLS proof); `NODE_ENV=production npm run build` PASS; live local headers & cross-origin `POST /api/items` (`403`) PASS; Playwright E2E PASS (**`28/28` active**: `14/14` Desktop + `14/14` Mobile, `2` sandbox-only skipped).
 - **Security Findings:** Closes **`L-4`** (complete), **`L-5`** (`0` npm audit vulnerabilities), **`S10-01`–`S10-05`**, and **`A-5`**. **0 unresolved Critical, High, Medium, or Low code-level security findings remain.** Full report in [`PHASE10_SECURITY_AUDIT_REPORT.md`](./PHASE10_SECURITY_AUDIT_REPORT.md).
 - **Completion Status:** `READY_FOR_REVIEW`
-- **Commit Hash:** Recorded on `origin/final/10-security-audit`
+- **Commit Hash:** `59a156a`
 - **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/10-security-audit
 - **Remaining Blockers:** Manual PR creation/merge (`gh` CLI unavailable); external operator actions in [`OPERATOR_ACTIONS.md`](./OPERATOR_ACTIONS.md) (live Supabase migrations, Resend `mail.lostlink.cv` DNS, live admin MFA enrollment, Vercel canonical domain alignment `B-8`, live `pg_dump` backup, IILM written approvals).
 - **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>` (zero destructive or new database DDL migrations; 7/7 migrations and 35/35 RLS parity unchanged).
+
+---
+
+### Phase 11 — Comprehensive Final Quality Assurance Cycle, Visual/A11y/Performance Polish & Release Report (`final/11-final-qa`)
+- **Phase ID:** `Phase 11`
+- **Branch Name:** `final/11-final-qa`
+- **Objective:** Execute a comprehensive final quality assurance pass on Node.js `24.x` (`v24.24.0`) across all 9 required repository commands (`npm ci`, `prisma:generate`, `prisma:validate`, `typecheck`, `lint`, `test`, `test:integration`, `test:e2e`, `build`), full student and administrator journeys, all 15 required UI surfaces + 404 across Desktop (`1440×900`), Tablet (`768×1024`), and Mobile (`390×844`) in Light & Dark modes, Core Web Vitals performance measurements, WCAG 2.2 AA accessibility compliance, and final defect repair (`QA-01`–`QA-09`) without adding unnecessary new features.
+- **Dependencies:** Phase 10 (`final/10-security-audit`, `59a156a`).
+- **Implementation Requirements:** Repair expired/revoked session cookie sync & `?reason=session_expired` login notices (`QA-01`); eliminate all WCAG 4.1.2 nested `<Link><Button>` controls across 10 files (`QA-02`); redesign `error.tsx`, `not-found.tsx`, `global-error.tsx`, and token-align `colleges/*` + `CollegeSwitcher`, deleting dead `StatCard.tsx` (`QA-03`); refine `prefers-reduced-motion`, dark skip-link contrast, and `>=12px` UI copy (`QA-04`); eliminate client bootstrap waterfall & single-university `/api/colleges` calls, set `preload: false` on `geistMono`, and add `decoding="async"` / `loading="lazy"` across dynamic `<img>` elements (`QA-05`); make multi-project `npm run test:e2e` deterministic without weakening `15/min` login rate limits and add Tablet/expired-session/unauthorized/404/WCAG E2E + `src/tests/phase11-final-qa.test.ts` (`QA-06`); fix `/profile` avatar `onError` fallback + seed CSP hygiene (`QA-07`), `StatusBadge` uppercase Prisma enum mapping (`QA-08`), and `<main>` viewport min-height footer CLS (`QA-09`); produce [`PHASE11_FINAL_QA_REPORT.md`](./PHASE11_FINAL_QA_REPORT.md).
+- **Acceptance Criteria:** All 9 required repository commands exit `0` on Node `v24.24.0`; `114` surface × viewport × theme checks + `16` extra `1280×800`/`360×800` checks pass with `0` overflows, `0` console/page/server errors, `0` nested controls, `0` unlabeled controls, and `0` `impeccable detect` findings; representative screenshots visually inspected and verified; Core Web Vitals & API latencies documented honestly.
+- **Test Results:** Freshly executed `2026-12-26` on Node `v24.24.0` + isolated PostgreSQL 16: `npm ci` PASS (`0` vuln, 512 pkgs); `prisma:generate` & `prisma:validate` & `7/7` migrations PASS; `typecheck` PASS (`0` errors); `lint` PASS (`✔ No ESLint warnings or errors`); `npm run test` PASS (**`41/41` suites, `418/418` tests**); `npm run test:integration` PASS (**`40/40` suites, `410/410` tests**); `NODE_ENV=production npm run build` PASS (`102 kB` shared First Load JS, `40.6 kB` middleware); uninterrupted `npm run test:e2e` PASS (**`30/30` active passed, `2` sandbox-skipped, `0` failed**); `114/114` visual/WCAG matrix checks + `16/16` extra viewport checks PASS (`0` overflow, `0` console/page/5xx errors, `0` redundant `/api/colleges` calls, API latencies `4.9–14.8 ms`, `impeccable detect` `[]`).
+- **Security Findings:** Preserves `0` open Critical, High, Medium, or Low code-level security findings (`QA-01` closes Edge-JWT vs revoked-DB-session cookie desync while preserving cookies on transient DB outages; `QA-07` removes CSP-violating third-party seed avatar URLs).
+- **Completion Status:** `READY_FOR_REVIEW`
+- **Commit Hash:** Recorded on `origin/final/11-final-qa`
+- **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/11-final-qa
+- **Remaining Blockers:** Manual PR creation/merge (`gh` CLI unavailable); external operator actions in [`OPERATOR_ACTIONS.md`](./OPERATOR_ACTIONS.md) (PR merges, live Supabase migrations, Resend `mail.lostlink.cv` DNS + live mailbox OTP test, live admin MFA enrollment, Vercel canonical domain `B-8`, live `pg_dump` backup, physical device campus pilot, written IILM approval).
+- **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>` (zero database migrations or breaking API changes).
 
 ---
 

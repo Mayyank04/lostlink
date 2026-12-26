@@ -157,6 +157,8 @@ export const MatchComparison: React.FC<MatchComparisonProps> = ({
                   <img
                     src={lostReport.images[0]}
                     alt={lostReport.title}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 ) : (
@@ -224,6 +226,8 @@ export const MatchComparison: React.FC<MatchComparisonProps> = ({
                   <img
                     src={foundReport.images[0]}
                     alt={foundReport.title}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 ) : (
@@ -291,7 +295,7 @@ export const MatchComparison: React.FC<MatchComparisonProps> = ({
                 <XCircle className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
               )}
               <span>{row.label}</span>
-              <span className="ll-mono text-[11px] opacity-85">
+              <span className="ll-mono text-[12px] opacity-85">
                 {row.attr.score}/{row.attr.maxScore}
               </span>
             </span>

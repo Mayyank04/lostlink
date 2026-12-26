@@ -399,6 +399,8 @@ export const DesignSystemShowcase: React.FC = () => {
               <img
                 src="/images/hero-campus-essentials.webp"
                 alt="Campus belongings resting on a sunlit desk"
+                loading="lazy"
+                decoding="async"
                 className="absolute inset-0 w-full h-full object-cover"
               />
               <div className="ll-glass-panel relative z-10 w-full rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

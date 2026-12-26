@@ -236,29 +236,63 @@ export async function extractTokenFromRequest(req?: Request): Promise<string | n
   }
 }
 
+export interface SessionInspectionResult {
+  user: AuthenticatedUser | null;
+  shouldClearCookie: boolean;
+}
+
+async function hasSessionCookieInRequest(req?: Request): Promise<boolean> {
+  if (req) {
+    const cookieHeader = req.headers.get('cookie');
+    if (cookieHeader) {
+      return new RegExp(`(?:^|;\\s*)${SESSION_COOKIE_NAME}=[^;]+`).test(cookieHeader);
+    }
+    return false;
+  }
+
+  try {
+    const cookieStore = await cookies();
+    return Boolean(cookieStore.get(SESSION_COOKIE_NAME)?.value);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Resolves and validates the authenticated user from the active database session.
- * Rejects expired sessions and suspended/non-active user accounts.
+ * Inspects the active database-backed session and distinguishes invalid/revoked/expired
+ * session cookies (`shouldClearCookie: true`) from anonymous requests or transient DB outages
+ * (`shouldClearCookie: false`).
  */
-export async function getCurrentUser(req?: Request): Promise<AuthenticatedUser | null> {
-  const token = await extractTokenFromRequest(req);
-  if (!token) return null;
+export async function inspectSessionState(req?: Request): Promise<SessionInspectionResult> {
+  const [token, hasCookie] = await Promise.all([
+    extractTokenFromRequest(req),
+    hasSessionCookieInRequest(req),
+  ]);
+  if (!token) return { user: null, shouldClearCookie: false };
 
   let secret: Uint8Array;
   try {
     secret = getSecretKey();
   } catch (err) {
     console.error('[Session] Secret key configuration error:', err);
-    return null;
+    return { user: null, shouldClearCookie: false };
   }
 
+  let sessionToken: unknown;
   try {
     const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] });
-    const sessionToken = (payload as Record<string, unknown>).sessionToken;
+    sessionToken = (payload as Record<string, unknown>).sessionToken;
+  } catch {
+    return { user: null, shouldClearCookie: hasCookie };
+  }
 
-    if (typeof sessionToken !== 'string' || !sessionToken) return null;
+  if (typeof sessionToken !== 'string' || !sessionToken) {
+    return { user: null, shouldClearCookie: hasCookie };
+  }
 
-    const session = await prisma.session.findUnique({
+  let session;
+  try {
+    session = await prisma.session.findUnique({
       where: { sessionToken },
       include: {
         user: {
@@ -284,20 +318,26 @@ export async function getCurrentUser(req?: Request): Promise<AuthenticatedUser |
         },
       },
     });
+  } catch {
+    // Transient database failure — do not clear a potentially valid browser session cookie
+    return { user: null, shouldClearCookie: false };
+  }
 
-    if (!session || session.expiresAt < new Date()) {
-      if (session) {
-        await prisma.session.delete({ where: { id: session.id } }).catch(() => {});
-      }
-      return null;
+  if (!session || session.expiresAt < new Date()) {
+    if (session) {
+      await prisma.session.delete({ where: { id: session.id } }).catch(() => {});
     }
+    return { user: null, shouldClearCookie: hasCookie };
+  }
 
-    // Reject suspended or non-active accounts immediately even if a JWT was previously issued
-    if (session.user.status !== UserStatus.ACTIVE) {
-      return null;
-    }
+  // Reject suspended or non-active accounts immediately even if a JWT was previously issued
+  if (session.user.status !== UserStatus.ACTIVE) {
+    return { user: null, shouldClearCookie: hasCookie };
+  }
 
-    return {
+  return {
+    shouldClearCookie: false,
+    user: {
       id: session.user.id,
       sessionId: session.id,
       sessionCreatedAt: session.createdAt,
@@ -338,10 +378,17 @@ export async function getCurrentUser(req?: Request): Promise<AuthenticatedUser |
         studentIdentifier: m.studentIdentifier,
         college: m.college,
       })),
-    };
-  } catch {
-    return null;
-  }
+    },
+  };
+}
+
+/**
+ * Resolves and validates the authenticated user from the active database session.
+ * Rejects expired sessions and suspended/non-active user accounts.
+ */
+export async function getCurrentUser(req?: Request): Promise<AuthenticatedUser | null> {
+  const { user } = await inspectSessionState(req);
+  return user;
 }
 
 /**

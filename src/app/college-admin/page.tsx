@@ -25,7 +25,7 @@ import {
   XCircle,
   MessageSquarePlus,
 } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
+import { Button, buttonVariants } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
 import { Drawer } from '@/components/ui/Drawer';
@@ -672,10 +672,11 @@ function CollegeAdminWorkspace() {
             Sign in with your authorized university administrator, moderator, or campus security credentials.
           </p>
           <div className="pt-1">
-            <Link href="/college-admin/login">
-              <Button type="button" variant="primary" size="md">
-                Sign in to University Portal
-              </Button>
+            <Link
+              href="/college-admin/login"
+              className={buttonVariants({ variant: 'primary', size: 'md' })}
+            >
+              Sign in to University Portal
             </Link>
           </div>
         </div>
@@ -697,10 +698,11 @@ function CollegeAdminWorkspace() {
             Student accounts cannot access university administration or campus security operations.
           </p>
           <div className="pt-1">
-            <Link href="/dashboard">
-              <Button type="button" variant="primary" size="md">
-                Return to student dashboard
-              </Button>
+            <Link
+              href="/dashboard"
+              className={buttonVariants({ variant: 'primary', size: 'md' })}
+            >
+              Return to student dashboard
             </Link>
           </div>
         </div>
@@ -1747,6 +1749,8 @@ function CollegeAdminWorkspace() {
                   <img
                     src={selectedClaim.evidence.evidenceFileUrl}
                     alt="Private ownership proof"
+                    loading="lazy"
+                    decoding="async"
                     className="rounded-xl border border-[var(--ll-border)] max-h-52 object-contain bg-[var(--ll-surface-subtle)]"
                   />
                 </div>

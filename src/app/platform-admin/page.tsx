@@ -25,7 +25,8 @@ import { AuditLogsSection } from '@/components/platform-admin/AuditLogsSection';
 import { SecuritySection } from '@/components/platform-admin/SecuritySection';
 import { SettingsSection } from '@/components/platform-admin/SettingsSection';
 import { AdminReauthModal } from '@/components/admin/AdminReauthModal';
-import { Button } from '@/components/ui/Button';
+import { Button, buttonVariants } from '@/components/ui/Button';
+import { cn } from '@/lib/utils';
 import { LostLinkLogo } from '@/components/brand/LostLinkLogo';
 import { ShieldAlert, ChevronRight } from 'lucide-react';
 
@@ -126,15 +127,17 @@ function PlatformAdminContent() {
             </p>
           </div>
           <div className="pt-2 flex flex-col sm:flex-row gap-2.5 justify-center">
-            <Link href="/platform-admin/login">
-              <Button type="button" variant="primary" size="md" className="w-full sm:w-auto">
-                Sign in as platform admin
-              </Button>
+            <Link
+              href="/platform-admin/login"
+              className={cn(buttonVariants({ variant: 'primary', size: 'md' }), 'w-full sm:w-auto')}
+            >
+              Sign in as platform admin
             </Link>
-            <Link href="/">
-              <Button type="button" variant="outline" size="md" className="w-full sm:w-auto">
-                Return home
-              </Button>
+            <Link
+              href="/"
+              className={cn(buttonVariants({ variant: 'outline', size: 'md' }), 'w-full sm:w-auto')}
+            >
+              Return home
             </Link>
           </div>
         </div>
@@ -175,11 +178,12 @@ function PlatformAdminContent() {
             </ul>
           </div>
           <div className="pt-1">
-            <Link href={returnDestination}>
-              <Button type="button" variant="primary" size="md">
-                {returnLabel}
-                <ChevronRight className="w-4 h-4 ml-1" aria-hidden="true" />
-              </Button>
+            <Link
+              href={returnDestination}
+              className={buttonVariants({ variant: 'primary', size: 'md' })}
+            >
+              {returnLabel}
+              <ChevronRight className="w-4 h-4 ml-1" aria-hidden="true" />
             </Link>
           </div>
         </div>

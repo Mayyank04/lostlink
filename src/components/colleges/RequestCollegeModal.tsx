@@ -115,18 +115,18 @@ export const RequestCollegeModal: React.FC<RequestCollegeModalProps> = ({
     >
       {submittedSuccess ? (
         <div className="py-8 text-center space-y-3">
-          <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400 mx-auto flex items-center justify-center">
-            <CheckCircle2 className="w-7 h-7" />
+          <div className="w-12 h-12 rounded-full bg-[var(--ll-success-bg)] text-[var(--ll-success)] mx-auto flex items-center justify-center">
+            <CheckCircle2 className="w-7 h-7" aria-hidden="true" />
           </div>
-          <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-            Request Received!
+          <h3 className="font-display font-bold text-[16px] text-[var(--ll-ink)]">
+            Request received
           </h3>
-          <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            Our platform administrators verify all institutional requests to guarantee a secure, trusted campus lost-and-found registry. You will receive an update at <strong>{applicantEmail}</strong>.
+          <p className="text-[13px] text-[var(--ll-ink-muted)] max-w-sm mx-auto leading-relaxed">
+            Our platform administrators verify all institutional requests to maintain a trusted campus lost-and-found directory. You will receive an update at <strong>{applicantEmail}</strong>.
           </p>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+        <form onSubmit={handleSubmit} className="space-y-4 text-[13px]">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <Input
@@ -185,15 +185,15 @@ export const RequestCollegeModal: React.FC<RequestCollegeModalProps> = ({
                 value={domain}
                 onChange={(e) => setDomain(e.target.value)}
               />
-              <p className="text-[10px] text-slate-400 mt-0.5">
+              <p className="text-[12px] text-[var(--ll-ink-subtle)] mt-1">
                 Domain only, without &apos;@&apos;
               </p>
             </div>
           </div>
 
-          <div className="border-t border-slate-100 dark:border-slate-800 pt-3">
-            <p className="font-bold text-slate-900 dark:text-white mb-2">
-              Your Contact Details (for verification updates)
+          <div className="border-t border-[var(--ll-border)] pt-3">
+            <p className="font-semibold text-[var(--ll-ink)] mb-2">
+              Your contact details (for verification updates)
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input
@@ -215,19 +215,23 @@ export const RequestCollegeModal: React.FC<RequestCollegeModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-slate-700 dark:text-slate-300 font-medium mb-1">
-              Additional Notes (Optional)
+            <label
+              htmlFor="request-college-notes"
+              className="block text-[var(--ll-ink)] font-medium mb-1.5"
+            >
+              Additional notes (optional)
             </label>
             <textarea
+              id="request-college-notes"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="e.g. Knowledge Park campus, lost-and-found desk located in main library."
               rows={2}
-              className="w-full py-2 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brandTeal-500"
+              className="w-full py-2 px-3 text-[13px] rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[var(--ll-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--ll-ring)]"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--ll-border)]">
             <Button size="sm" variant="outline" type="button" onClick={handleClose} disabled={isSubmitting}>
               Cancel
             </Button>

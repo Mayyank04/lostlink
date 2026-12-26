@@ -723,7 +723,7 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
                     <Building className="w-4 h-4 text-[#163D30] dark:text-[#DAF69A] shrink-0" aria-hidden="true" />
                     <span className="truncate">{activeCollege.name}</span>
                   </span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--ll-success-bg)] text-[var(--ll-success)] shrink-0">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--ll-success-bg)] text-[var(--ll-success)] shrink-0">
                     <ShieldCheck className="w-3 h-3" aria-hidden="true" />
                     Verified
                   </span>

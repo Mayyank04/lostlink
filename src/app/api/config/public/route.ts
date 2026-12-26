@@ -243,6 +243,7 @@ export async function GET() {
               emailDomains: inst.verifiedDomains,
               approvedDomainsCount: inst.verifiedDomains.length,
               campusesCount: inst.campuses.length,
+              campuses: inst.campuses,
             }
           : null,
       },

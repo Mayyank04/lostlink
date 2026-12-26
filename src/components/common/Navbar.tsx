@@ -8,8 +8,15 @@ import { useAuth } from '@/context/AuthContext';
 import { LostLinkLogo } from '@/components/brand/LostLinkLogo';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { CommandMenu, type CommandMenuItem } from '@/components/ui/CommandMenu';
-import { CollegeSwitcher } from '@/components/common/CollegeSwitcher';
 import { NotificationService, MessageService } from '@/lib/services/api';
+
+const CollegeSwitcher =
+  process.env.NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY === 'true'
+    ? dynamic(
+        () => import('@/components/common/CollegeSwitcher').then((mod) => mod.CollegeSwitcher),
+        { ssr: false }
+      )
+    : () => null;
 
 const RoleSwitcher =
   process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true'

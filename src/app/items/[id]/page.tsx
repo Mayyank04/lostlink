@@ -17,13 +17,13 @@ import { PhotoUploader } from '@/components/reports/PhotoUploader';
 import { PageContainer } from '@/components/ui/PageShell';
 import { Modal } from '@/components/ui/Modal';
 import { Drawer } from '@/components/ui/Drawer';
-import { Button } from '@/components/ui/Button';
+import { Button, buttonVariants } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
 import { Select } from '@/components/ui/Select';
 import { InlineNotice } from '@/components/feedback/InlineNotice';
 import { CUSTODY_STATUS_OPTIONS, ITEM_CATEGORIES } from '@/lib/constants/categories';
-import { CATEGORY_LABELS, formatDate } from '@/lib/utils';
+import { CATEGORY_LABELS, cn, formatDate } from '@/lib/utils';
 import {
   MapPin,
   ShieldCheck,
@@ -226,10 +226,11 @@ function ItemDetailContent() {
           <p className="text-[14px] text-[var(--ll-ink-muted)] max-w-md mx-auto">
             This report may have been archived, closed, or belongs to a different institution.
           </p>
-          <Link href="/discover">
-            <Button type="button" size="md" variant="primary">
-              Return to campus directory
-            </Button>
+          <Link
+            href="/discover"
+            className={buttonVariants({ variant: 'primary', size: 'md' })}
+          >
+            Return to campus directory
           </Link>
         </div>
       </PageContainer>
@@ -508,6 +509,7 @@ function ItemDetailContent() {
                 <img
                   src={activePhotoUrl}
                   alt={`${item.title} — photo ${activeImageIdx + 1} of ${item.images.length}`}
+                  decoding="async"
                   onError={() =>
                     setFailedImages((prev) => ({ ...prev, [activeImageIdx]: true }))
                   }
@@ -579,7 +581,13 @@ function ItemDetailContent() {
                   }`}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={img} alt={`Thumbnail ${idx + 1}`} className="w-full h-full object-cover" />
+                  <img
+                    src={img}
+                    alt={`Thumbnail ${idx + 1}`}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover"
+                  />
                 </button>
               ))}
             </div>
@@ -782,11 +790,12 @@ function ItemDetailContent() {
               )}
 
               {item.type === 'lost' && (
-                <Link href="/report/found" className="block">
-                  <Button type="button" size="lg" variant="primary" className="w-full">
-                    <Plus className="w-4 h-4" aria-hidden="true" />
-                    Found this? Post found report
-                  </Button>
+                <Link
+                  href="/report/found"
+                  className={cn(buttonVariants({ variant: 'primary', size: 'lg' }), 'w-full')}
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  Found this? Post found report
                 </Link>
               )}
 
@@ -822,7 +831,13 @@ function ItemDetailContent() {
                 <div className="w-16 h-16 rounded-xl bg-[var(--ll-surface-subtle)] overflow-hidden shrink-0">
                   {sim.images[0] ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={sim.images[0]} alt={sim.title} className="w-full h-full object-cover" />
+                    <img
+                      src={sim.images[0]}
+                      alt={sim.title}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
                     <CategoryVisualFallback category={sim.category} compact />
                   )}
@@ -856,6 +871,7 @@ function ItemDetailContent() {
             <img
               src={activePhotoUrl}
               alt={item.title}
+              decoding="async"
               className="w-full max-h-[70vh] object-contain rounded-xl bg-[var(--ll-bg)]"
             />
             {item.images.length > 1 && (

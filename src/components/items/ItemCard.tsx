@@ -250,6 +250,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, layout = 'grid' }) => 
               onError={() => setImgFailed(true)}
               className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
               loading="lazy"
+              decoding="async"
             />
           ) : (
             <CategoryVisualFallback category={item.category} />
@@ -258,7 +259,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, layout = 'grid' }) => 
             <StatusBadge status={item.status} type={item.type} />
           </div>
           {item.finderDepositedWithOffice && (
-            <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#111713]/85 text-[#EEF3EC] inline-flex items-center gap-1">
+            <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded-full text-[12px] font-semibold bg-[#111713]/85 text-[#EEF3EC] inline-flex items-center gap-1">
               <ShieldCheck className="w-3 h-3 text-[#DAF69A]" aria-hidden="true" />
               Desk custody
             </span>
@@ -337,6 +338,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, layout = 'grid' }) => 
               onError={() => setImgFailed(true)}
               className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
               loading="lazy"
+              decoding="async"
             />
           ) : (
             <CategoryVisualFallback category={item.category} />

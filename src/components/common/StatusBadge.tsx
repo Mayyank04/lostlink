@@ -5,9 +5,16 @@ import { STATUS_CONFIG, cn } from '@/lib/utils';
 export type ExtendedStatus =
   | ItemStatus
   | 'verified'
+  | 'pending'
   | 'pending_review'
+  | 'under_review'
+  | 'approved'
+  | 'handover_pending'
+  | 'completed'
+  | 'cancelled'
   | 'rejected'
-  | 'disputed';
+  | 'disputed'
+  | string;
 
 interface StatusBadgeProps {
   status: ExtendedStatus;
@@ -16,10 +23,15 @@ interface StatusBadgeProps {
   className?: string;
 }
 
-const EXTRA_STATUS_CONFIG: Record<
-  'verified' | 'pending_review' | 'rejected' | 'disputed',
-  { label: string; bg: string; text: string; border: string; dot: string }
-> = {
+type BadgeConfig = {
+  label: string;
+  bg: string;
+  text: string;
+  border: string;
+  dot: string;
+};
+
+const EXTRA_STATUS_CONFIG: Record<string, BadgeConfig> = {
   verified: {
     label: 'Verified',
     bg: 'bg-[var(--ll-success-bg)]',
@@ -27,12 +39,47 @@ const EXTRA_STATUS_CONFIG: Record<
     border: 'border-[var(--ll-success-border)]',
     dot: 'bg-[var(--ll-success)]',
   },
+  pending: {
+    label: 'Pending review',
+    bg: 'bg-[var(--ll-warning-bg)]',
+    text: 'text-[var(--ll-warning)]',
+    border: 'border-[var(--ll-warning-border)]',
+    dot: 'bg-[var(--ll-warning)]',
+  },
   pending_review: {
     label: 'Pending review',
     bg: 'bg-[var(--ll-warning-bg)]',
     text: 'text-[var(--ll-warning)]',
     border: 'border-[var(--ll-warning-border)]',
     dot: 'bg-[var(--ll-warning)]',
+  },
+  under_review: {
+    label: 'Under review',
+    bg: 'bg-[var(--ll-warning-bg)]',
+    text: 'text-[var(--ll-warning)]',
+    border: 'border-[var(--ll-warning-border)]',
+    dot: 'bg-[var(--ll-warning)]',
+  },
+  approved: {
+    label: 'Approved',
+    bg: 'bg-[var(--ll-success-bg)]',
+    text: 'text-[var(--ll-success)]',
+    border: 'border-[var(--ll-success-border)]',
+    dot: 'bg-[var(--ll-success)]',
+  },
+  handover_pending: {
+    label: 'Ready for handover',
+    bg: 'bg-[var(--ll-info-bg)]',
+    text: 'text-[var(--ll-info)]',
+    border: 'border-[var(--ll-info-border)]',
+    dot: 'bg-[var(--ll-info)]',
+  },
+  cancelled: {
+    label: 'Cancelled',
+    bg: 'bg-[var(--ll-surface-subtle)]',
+    text: 'text-[var(--ll-ink-muted)]',
+    border: 'border-[var(--ll-border)]',
+    dot: 'bg-[var(--ll-ink-subtle)]',
   },
   rejected: {
     label: 'Rejected',
@@ -50,20 +97,39 @@ const EXTRA_STATUS_CONFIG: Record<
   },
 };
 
+export function normalizeStatusKey(raw: string): string {
+  const normalized = String(raw || '').trim().toLowerCase();
+  switch (normalized) {
+    case 'open':
+      return 'active';
+    case 'potential_match':
+      return 'matched';
+    case 'claim_pending':
+      return 'pending_claim';
+    case 'completed':
+      return 'returned';
+    case 'resolved':
+      return 'closed';
+    default:
+      return normalized || 'active';
+  }
+}
+
 export const StatusBadge: React.FC<StatusBadgeProps> = ({
   status,
   type,
   showDot = true,
   className,
 }) => {
+  const key = normalizeStatusKey(status);
   const config =
-    status in EXTRA_STATUS_CONFIG
-      ? EXTRA_STATUS_CONFIG[status as keyof typeof EXTRA_STATUS_CONFIG]
-      : STATUS_CONFIG[status as ItemStatus] || STATUS_CONFIG.active;
+    key in EXTRA_STATUS_CONFIG
+      ? EXTRA_STATUS_CONFIG[key]
+      : STATUS_CONFIG[key as ItemStatus] || STATUS_CONFIG.active;
 
   let { label, bg, text, border, dot } = config;
 
-  if (status === 'active' && type) {
+  if (key === 'active' && type) {
     if (type === 'lost') {
       label = 'Lost';
       bg = 'bg-[var(--ll-warning-bg)]';

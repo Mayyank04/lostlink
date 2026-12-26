@@ -10,6 +10,7 @@ import { PasswordInput } from '@/components/ui/PasswordInput';
 import { OtpInput } from '@/components/ui/OtpInput';
 import { Button } from '@/components/ui/Button';
 import { ServiceStatusNotice } from '@/components/feedback/ServiceStatusNotice';
+import { InlineNotice } from '@/components/feedback/InlineNotice';
 import { TurnstileWidget } from '@/components/security/TurnstileWidget';
 import { appendFlowParams, resolveStudentDestination } from '@/lib/navigation/safeRedirect';
 import {
@@ -119,6 +120,7 @@ function StudentLoginFormContent() {
   const [retryingConfig, setRetryingConfig] = useState(false);
 
   const oauthError = searchParams.get('error');
+  const sessionExpired = searchParams.get('reason') === 'session_expired';
 
   const [isLoading, setIsLoading] = useState(false);
   const [isSendingOtp, setIsSendingOtp] = useState(false);
@@ -384,6 +386,12 @@ function StudentLoginFormContent() {
           onRetry={() => void fetchPublicStatus()}
           isRetrying={retryingConfig}
         />
+      )}
+
+      {sessionExpired && (
+        <InlineNotice tone="info" title="Session ended">
+          Your session ended. Sign in again to continue.
+        </InlineNotice>
       )}
 
       {oauthError && (

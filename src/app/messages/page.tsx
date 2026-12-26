@@ -972,6 +972,8 @@ function MessagesWorkspaceInner() {
                         <img
                           src={c.itemImageUrl}
                           alt={c.itemTitle}
+                          loading="lazy"
+                          decoding="async"
                           className="w-11 h-11 rounded-xl object-cover border border-[var(--ll-border)] shrink-0"
                         />
                       ) : (
@@ -1257,6 +1259,8 @@ function MessagesWorkspaceInner() {
                                   <img
                                     src={msg.attachment.url}
                                     alt="Private conversation attachment"
+                                    loading="lazy"
+                                    decoding="async"
                                     className="max-h-56 max-w-full object-cover"
                                   />
                                 </button>
@@ -1382,6 +1386,8 @@ function MessagesWorkspaceInner() {
                         <img
                           src={pendingAttachment.url}
                           alt="Pending private attachment"
+                          loading="lazy"
+                          decoding="async"
                           className="w-10 h-10 rounded-lg object-cover border border-[var(--ll-border)] shrink-0"
                         />
                         <div className="min-w-0">
@@ -1571,6 +1577,7 @@ function MessagesWorkspaceInner() {
             <img
               src={lightboxImageUrl}
               alt="Full-size private conversation attachment"
+              decoding="async"
               className="w-full max-h-[70vh] object-contain rounded-xl bg-[var(--ll-bg)] border border-[var(--ll-border)]"
             />
             <p className="text-[12.5px] text-[var(--ll-ink-muted)]">
