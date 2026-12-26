@@ -63,6 +63,23 @@ export async function POST(req: Request) {
       );
     }
 
+    // Standalone per-email registration rate limit prevents distributed spamming of one address (M-3)
+    const emailRate = await checkDistributedRateLimit(
+      `register:email:${result.data.email}`,
+      5,
+      15 * 60 * 1000
+    );
+    if (!emailRate.allowed) {
+      return NextResponse.json(
+        {
+          error: emailRate.unavailable
+            ? 'Registration service is temporarily unavailable. Please try again shortly.'
+            : 'Too many registration attempts for this email. Please wait a few minutes.',
+        },
+        { status: emailRate.unavailable ? 503 : 429 }
+      );
+    }
+
     // Check openRegistration platform setting
     const regSetting = await prisma.platformSetting.findUnique({
       where: { key: 'openRegistration' },

@@ -29,6 +29,22 @@ export async function POST(req: Request) {
       );
     }
 
+    const dbUser = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { id: true, mfaEnabled: true },
+    });
+
+    if (dbUser?.mfaEnabled) {
+      return NextResponse.json(
+        {
+          error:
+            'Multi-factor authentication is already active on this account. Disable MFA with your password and current authenticator code before enrolling a new device.',
+          code: 'MFA_ALREADY_ENABLED',
+        },
+        { status: 409 }
+      );
+    }
+
     const secret = generateMfaSecret();
     const recoveryCodes = generateRecoveryCodes(8);
     const hashedCodes = recoveryCodes.map(hashRecoveryCode);

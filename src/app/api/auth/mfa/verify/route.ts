@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import { revokeOtherUserSessions } from '@/lib/auth/session';
 import { verifyTotp } from '@/lib/auth/mfa';
 import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
 import { checkDistributedRateLimit } from '@/lib/auth/rateLimit';
@@ -61,6 +62,9 @@ export async function POST(req: Request) {
       where: { id: user.id },
       data: { mfaEnabled: true },
     });
+
+    // Revoke other active sessions across other devices while preserving caller's active session (L-2)
+    await revokeOtherUserSessions(user.id, req);
 
     await prisma.auditLog.create({
       data: {

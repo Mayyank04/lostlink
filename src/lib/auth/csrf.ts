@@ -6,8 +6,10 @@ function getAllowedHosts(req: Request | NextRequest): Set<string> {
   const host = req.headers.get('host')?.trim().toLowerCase();
   if (host) hosts.add(host);
 
-  const forwardedHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase();
-  if (forwardedHost) hosts.add(forwardedHost);
+  if (process.env.VERCEL === '1' || process.env.NODE_ENV !== 'production') {
+    const forwardedHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase();
+    if (forwardedHost) hosts.add(forwardedHost);
+  }
 
   const appUrls = [
     process.env.APP_URL,
@@ -88,13 +90,15 @@ export function validateCsrfOrigin(req: Request | NextRequest): { valid: boolean
     }
   }
 
-  // 4. In production, reject cookie-authenticated browser mutations missing both Origin and Referer
+  // 4. In production, reject cookie-authenticated mutations missing both Origin and Referer (M-9)
   if (
     process.env.NODE_ENV === 'production' &&
-    req.headers.get('cookie')?.includes('lostlink_session=') &&
-    req.headers.get('sec-fetch-mode')
+    req.headers.get('cookie')?.includes('lostlink_session=')
   ) {
-    return { valid: false, reason: 'Missing Origin header on browser state-changing request' };
+    return {
+      valid: false,
+      reason: 'Missing Origin and Referer headers on cookie-authenticated state-changing request',
+    };
   }
 
   return { valid: true };

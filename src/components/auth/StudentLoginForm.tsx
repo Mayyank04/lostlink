@@ -357,7 +357,11 @@ function StudentLoginFormContent() {
         >
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
-            {oauthError === 'membership_pending'
+            {oauthError === 'admin_password_mfa_required'
+              ? 'Administrative and staff accounts must sign in with password and two-factor authentication.'
+              : oauthError === 'registration_closed'
+              ? 'New student registrations are currently paused by campus administrators.'
+              : oauthError === 'membership_pending' || oauthError === 'membership_pending_approval'
               ? 'Your campus membership is still awaiting administrator review.'
               : oauthError === 'account_suspended'
               ? 'This account is currently suspended. Contact your campus administrator.'

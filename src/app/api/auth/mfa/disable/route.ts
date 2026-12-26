@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import { requireAuth, isAdminMfaRequired, errorResponse } from '@/lib/auth/tenant';
+import { revokeOtherUserSessions } from '@/lib/auth/session';
 import { verifyPassword } from '@/lib/auth/password';
 import { verifyTotp, verifyRecoveryCode } from '@/lib/auth/mfa';
 import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
 import { checkDistributedRateLimit } from '@/lib/auth/rateLimit';
+import { UserRole } from '@prisma/client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,6 +41,7 @@ export async function POST(req: Request) {
       where: { id: user.id },
       select: {
         id: true,
+        role: true,
         passwordHash: true,
         mfaEnabled: true,
         mfaSecret: true,
@@ -48,6 +51,20 @@ export async function POST(req: Request) {
 
     if (!dbUser?.mfaEnabled || !dbUser.mfaSecret) {
       return NextResponse.json({ error: 'MFA is not enabled on this account.' }, { status: 400 });
+    }
+
+    if (
+      (dbUser.role === UserRole.PLATFORM_ADMIN || dbUser.role === UserRole.COLLEGE_ADMIN) &&
+      isAdminMfaRequired()
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'Administrator accounts must keep multi-factor authentication active in production.',
+          code: 'ADMIN_MFA_MANDATORY',
+        },
+        { status: 403 }
+      );
     }
 
     if (!dbUser.passwordHash || !(await verifyPassword(dbUser.passwordHash, parsed.data.password))) {
@@ -71,6 +88,9 @@ export async function POST(req: Request) {
         mfaRecoveryCodes: [],
       },
     });
+
+    // Revoke other active sessions across other devices while preserving caller's active session (L-2)
+    await revokeOtherUserSessions(user.id, req);
 
     await prisma.auditLog.create({
       data: {

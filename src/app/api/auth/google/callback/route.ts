@@ -3,7 +3,12 @@ import { prisma } from '@/lib/db';
 import { getAppBaseUrl } from '@/lib/config/env';
 import { resolveCollegeFromEmail } from '@/lib/college/resolve-college';
 import { getDefaultInstitution, isMultiUniversityEnabled } from '@/lib/config/institution';
-import { createSession, getSessionCookieOptions, SESSION_COOKIE_NAME } from '@/lib/auth/session';
+import {
+  createSession,
+  destroyRequestSessionRecord,
+  getSessionCookieOptions,
+  SESSION_COOKIE_NAME,
+} from '@/lib/auth/session';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { CollegeStatus, MembershipStatus, UserRole, UserStatus } from '@prisma/client';
 
@@ -152,8 +157,8 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      // Privileged accounts with MFA enabled must complete password + TOTP login
-      if (user.mfaEnabled || user.role === UserRole.PLATFORM_ADMIN) {
+      // Block all non-student staff roles and MFA-enabled accounts from passwordless Google OAuth (H-4)
+      if (user.mfaEnabled || user.role !== UserRole.STUDENT) {
         return clearOAuthCookie(
           NextResponse.redirect(`${appOrigin}/login?error=admin_password_mfa_required`)
         );
@@ -183,6 +188,7 @@ export async function GET(req: NextRequest) {
         );
       }
 
+      await destroyRequestSessionRecord(req);
       const { token, expiresAt } = await createSession(user.id, req);
       const isOnboarded = Boolean(user.isOnboarded || user.studentProfile?.isOnboardingDone);
       const target = isOnboarded ? '/dashboard' : '/onboarding/student';
@@ -191,8 +197,17 @@ export async function GET(req: NextRequest) {
       return res;
     }
 
-    // 2. New user via Google OAuth: MUST match a verified institutional email domain!
-    // Never treat a personal @gmail.com account as proof of university membership.
+    // 2. New user via Google OAuth: enforce openRegistration policy first (M-8)
+    const regSetting = await prisma.platformSetting.findUnique({
+      where: { key: 'openRegistration' },
+    });
+    if (regSetting && regSetting.value === 'false') {
+      return clearOAuthCookie(
+        NextResponse.redirect(`${appOrigin}/login?error=registration_closed`)
+      );
+    }
+
+    // MUST match a verified institutional email domain (never treat personal Gmail as proof of enrollment)
     const resolution = await resolveCollegeFromEmail(email);
     if (!resolution.success) {
       const params = new URLSearchParams({
@@ -260,6 +275,7 @@ export async function GET(req: NextRequest) {
       return created;
     });
 
+    await destroyRequestSessionRecord(req);
     const { token, expiresAt } = await createSession(user.id, req);
     const res = clearOAuthCookie(NextResponse.redirect(`${appOrigin}/onboarding/student`));
     res.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(expiresAt));

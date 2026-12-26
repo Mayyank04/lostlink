@@ -25,6 +25,19 @@ const verifySchema = z
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
+    // Standalone per-IP rate limit (M-3)
+    const ipRate = await checkDistributedRateLimit(`verify-college:ip:${ip}`, 20, 5 * 60 * 1000);
+    if (!ipRate.allowed) {
+      return NextResponse.json(
+        {
+          error: ipRate.unavailable
+            ? 'Verification service temporarily unavailable. Please try again shortly.'
+            : 'Too many verification attempts. Please wait a few minutes before trying again.',
+        },
+        { status: ipRate.unavailable ? 503 : 429 }
+      );
+    }
+
     const body = await req.json().catch(() => null);
     const result = verifySchema.safeParse(body);
     if (!result.success) {
@@ -36,6 +49,23 @@ export async function POST(req: NextRequest) {
 
     const { email, collegeId } = result.data;
     const otpCode = (result.data.otpCode || result.data.otp) as string;
+
+    // Standalone per-email rate limit prevents distributed IP-rotation brute force (M-3)
+    const emailRate = await checkDistributedRateLimit(
+      `verify-college:email:${email}`,
+      8,
+      15 * 60 * 1000
+    );
+    if (!emailRate.allowed) {
+      return NextResponse.json(
+        {
+          error: emailRate.unavailable
+            ? 'Verification service temporarily unavailable. Please try again shortly.'
+            : 'Too many verification attempts for this email. Please wait a few minutes.',
+        },
+        { status: emailRate.unavailable ? 503 : 429 }
+      );
+    }
 
     // 1. Distributed rate limiting: max 8 attempts per 15 minutes per IP + email
     const rate = await checkDistributedRateLimit(`verify-college:${ip}:${email}`, 8, 15 * 60 * 1000);

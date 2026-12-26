@@ -166,6 +166,31 @@ function PlatformAdminContent() {
 
   return (
     <div className="container mx-auto px-4 sm:px-6 py-6 space-y-6 max-w-7xl">
+      {user && !user.mfaEnabled && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-[#B45309]/30 bg-[#FEF7E6] dark:bg-[#2A2110] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-3">
+            <ShieldAlert className="w-5 h-5 text-[#B45309] dark:text-[#FBBF24] shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <p className="text-[14px] font-semibold text-[#171C19] dark:text-[#EEF3EC]">
+                Two-factor authentication required for production administration
+              </p>
+              <p className="text-[13px] text-[#4B5D53] dark:text-[#AEC0B5]">
+                Enroll an authenticator app in your profile security settings to keep platform administration controls unlocked.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/profile"
+            className="inline-flex items-center justify-center shrink-0 min-h-[40px] px-4 py-2 rounded-xl bg-[#163D30] hover:bg-[#102F25] text-white dark:bg-[#DAF69A] dark:text-[#102F25] text-[13px] font-semibold transition-colors"
+          >
+            Set up two-factor authentication
+          </Link>
+        </div>
+      )}
+
       {/* Top Header */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-card flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">

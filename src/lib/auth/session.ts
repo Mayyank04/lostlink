@@ -339,22 +339,60 @@ export async function getCurrentUser(req?: Request): Promise<AuthenticatedUser |
 }
 
 /**
- * Destroys the current session in the database and clears the cookie.
+ * Deletes the database Session record associated with the incoming request token (if any)
+ * without mutating cookies(). Used during login/re-authentication for clean session rotation (L-2).
  */
-export async function destroySession(req?: Request) {
+export async function destroyRequestSessionRecord(req?: Request): Promise<void> {
+  const token = await extractTokenFromRequest(req);
+  if (!token) return;
+  try {
+    const secret = getSecretKey();
+    const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] });
+    const sessionToken = (payload as Record<string, unknown>).sessionToken;
+    if (typeof sessionToken === 'string' && sessionToken) {
+      await prisma.session.deleteMany({ where: { sessionToken } }).catch(() => {});
+    }
+  } catch {
+    // Ignore expired or invalid prior token
+  }
+}
+
+/**
+ * Revokes all active sessions for a user EXCEPT the current request's session (if valid).
+ * Used when MFA state changes so other devices are signed out while keeping the caller active (L-2).
+ */
+export async function revokeOtherUserSessions(
+  userId: string,
+  req?: Request
+): Promise<number> {
+  let currentSessionToken: string | null = null;
   const token = await extractTokenFromRequest(req);
   if (token) {
     try {
       const secret = getSecretKey();
       const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] });
-      const sessionToken = (payload as Record<string, unknown>).sessionToken;
-      if (typeof sessionToken === 'string' && sessionToken) {
-        await prisma.session.deleteMany({ where: { sessionToken } }).catch(() => {});
+      const candidate = (payload as Record<string, unknown>).sessionToken;
+      if (typeof candidate === 'string' && candidate) {
+        currentSessionToken = candidate;
       }
     } catch {
-      // Ignore already invalid token
+      currentSessionToken = null;
     }
   }
+
+  const result = await prisma.session.deleteMany({
+    where: currentSessionToken
+      ? { userId, NOT: { sessionToken: currentSessionToken } }
+      : { userId },
+  });
+  return result.count;
+}
+
+/**
+ * Destroys the current session in the database and clears the cookie.
+ */
+export async function destroySession(req?: Request) {
+  await destroyRequestSessionRecord(req);
   await clearSessionCookie();
 }
 

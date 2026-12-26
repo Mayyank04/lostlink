@@ -3,7 +3,12 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { resolveCollegeFromEmail } from '@/lib/college/resolve-college';
 import { verifyEmailVerificationOTP } from '@/lib/auth/emailVerification';
-import { createSession, getSessionCookieOptions, SESSION_COOKIE_NAME } from '@/lib/auth/session';
+import {
+  createSession,
+  destroyRequestSessionRecord,
+  getSessionCookieOptions,
+  SESSION_COOKIE_NAME,
+} from '@/lib/auth/session';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { UserRole, MembershipStatus, UserStatus } from '@prisma/client';
 
@@ -259,7 +264,8 @@ export async function POST(req: Request) {
       });
     }
 
-    // 5. Create Session & Set Cookie
+    // 5. Rotate prior session record (if any), create fresh Session & Set Cookie (L-2)
+    await destroyRequestSessionRecord(req);
     const { token, expiresAt } = await createSession(user.id, req);
 
     const isOnboarded = Boolean(user.isOnboarded || user.studentProfile?.isOnboardingDone);
