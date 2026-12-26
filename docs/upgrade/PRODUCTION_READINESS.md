@@ -1,0 +1,44 @@
+# LostLink 3.0 — Production Launch Readiness Register (`final/00-baseline-audit`)
+
+- **Target Launch Institution:** IILM University, Greater Noida, Uttar Pradesh, India
+- **Live URLs Verified (`2026-12-26`):** `https://lostlink.cv` (`308` → `https://www.lostlink.cv/` `HTTP 200`) · `https://lostlink-virid.vercel.app` (`HTTP 200`)
+- **Verified Baseline Commit (`origin/main`):** `6ff886ded3831581c579ab62baebcbd4b009da1d` (branch `final/00-baseline-audit`)
+
+**Verified Launch Readiness Score:** **1 / 16 `COMPLETE` (6%)** · **2 `IN_PROGRESS`** · **6 `PENDING`** · **7 `BLOCKED`**  
+*(No milestone is marked `COMPLETE` until both code AND live external/production verification succeed.)*
+
+---
+
+## 16-Milestone Launch Gate Inspection (`2026-12-26`)
+
+| # | Launch Milestone | Status | Owner | Verified Evidence (`6ff886d` + Live Checks) & Remaining Gate Condition |
+| --- | --- | --- | --- | --- |
+| 1 | GitHub repository authenticated and verified | **`COMPLETE`** | Engineering | `origin` (`Mayyank04/lostlink.git`) verified via `git fetch`/`git ls-remote`; PRs #1–#5 merged cleanly to `main` (`6ff886d`) with passing GitHub Actions CI. *(Local `gh` CLI absent; web PR link workflow active.)* |
+| 2 | IILM student email domains confirmed | **`BLOCKED`** | IILM IT / Operator | `iilm.edu` held strictly as unverified candidate until written confirmation from an authorized IILM University representative. |
+| 3 | University launch permission obtained | **`BLOCKED`** | IILM Leadership / Operator | Written institutional permission required before onboarding real students. |
+| 4 | Resend sending domain verified | **`BLOCKED`** | Operator (`hola.cv` DNS) | Live `dig` (`2026-12-26`) confirmed **zero** SPF, DKIM, or DMARC DNS records on `lostlink.cv` or `mail.lostlink.cv`. Must configure DNS and verify in Resend dashboard. |
+| 5 | Real OTP delivery tested | **`BLOCKED`** | Operator + Engineering | Core OTP security (`H-1`, `H-2`, `M-2`) merged on `main` (`6ff886d`); live Resend email delivery to an authorized test mailbox is blocked on Milestone 4 + `RESEND_API_KEY`. |
+| 6 | Production sandbox authentication disabled | **`BLOCKED`** *(Code ready; Vercel env unverified)* | Operator + Engineering | Code hard-disables sandbox OTP in `NODE_ENV=production` / `VERCEL_ENV=production|preview` and requires active challenges (`M-2`). Operator must verify `AUTH_SANDBOX_MODE=false` & `NEXT_PUBLIC_AUTH_SANDBOX_MODE=false` in Vercel Production env. |
+| 7 | Student membership verification working | **`PENDING`** | Engineering + Operator | Single-university `iilm-greater-noida` config exists locally (`db:repair-iilm`), **but** live Vercel `/api/config/public` returns `503 schema_not_migrated` and Phase 04 (`A-16`, onboarding `program`, membership CRUD) is pending. |
+| 8 | Premium UI redesign completed | **`IN_PROGRESS`** | Engineering | Brand assets, Warm Forest/Lime tokens, `/`, `/help#matching`, and all 9 auth portals merged & verified (PRs #4–#5); 24 remaining public, student, and admin pages pending Phases 04–12. |
+| 9 | Lost and found reporting tested | **`PENDING`** | Engineering | Core API tests pass, **but** `C-1`, `M-5`, `A-10` (4 stripped fields), `B-9` (`/discover` & `/items/[id]`), `B-10` (`CampusLocation` picker) & owner Edit/Custody/Resolve UI are pending Phase 07 + Phase 14 E2E. |
+| 10 | Claims and handover tested | **`PENDING`** | Engineering | Blocked in UI by `A-3` (`HandoverModal` `exchangeOtp` mismatch), `A-2` (`GET /api/college-admin/claims/[id]` 500), `H-5` (race conditions), `M-11`, and unwired UI controls (`B-10`) — assigned Phase 09 + Phase 14 E2E. |
+| 11 | Administrator MFA enabled | **`BLOCKED`** *(Code pending merge; live enrollment pending)* | Operator + Engineering | On `main` (`6ff886d`), `H-3` and mandatory production Admin MFA (`H-4`) remain open (staged on unmerged `origin/upgrade/03-auth-otp` `b40f443`). After Phase 03 merges + Supabase migrations run, operator must run `admin:bootstrap` and enroll live TOTP MFA via `/profile`. |
+| 12 | Mobile and tablet testing completed | **`PENDING`** | Engineering + Operator | Public & auth routes verified across `320px`–`1440px` (`A-12`, `A-17` merged); `/offline` broken offline & SW `skipWaiting` race (`A-11`) pending Phase 12 + physical iOS Safari & Android Chrome testing. |
+| 13 | Security and tenant isolation tests passed | **`IN_PROGRESS`** | Engineering | `H-1`, `H-2`, `H-7`, `M-2` merged on `main` (`6ff886d`, `335/335` Vitest passing); **3 Critical** (`C-1`, `C-2`, `C-3`) and **4 High** (`H-3`, `H-4` rem., `H-5`, `H-6`) findings remain open on `main` across Phases 03–13. |
+| 14 | Database backups and recovery verified | **`PENDING`** | Operator + Engineering | Requires live Supabase `pg_dump` backup + disposable restore verification against production `DIRECT_URL` (Phase 15). |
+| 15 | Campus pilot successfully completed | **`BLOCKED`** | Operator + IILM | Controlled 30–50 student campus pilot blocked until Milestones 1–14 are `COMPLETE`. |
+| 16 | Production release approved | **`BLOCKED`** | Operator + IILM | Final go/no-go approval requiring `0` open Critical/High findings, verified live domain alignment (`B-8`), and institutional sign-off. |
+
+---
+
+## Live Production Diagnostic Snapshot (`2026-12-26T12:41Z`–`12:42Z`)
+
+- `dig +short lostlink.cv A` → `216.198.79.1` (Vercel) · `NS` → `ns1.hola.cv.`, `ns2.hola.cv.`
+- `dig +short www.lostlink.cv CNAME` → `79d463f728835b2e.vercel-dns-017.com.`
+- `curl -IL https://lostlink.cv` → `HTTP/2 308` → `https://www.lostlink.cv/` → **`HTTP/2 200`** (Vercel)
+- `GET https://www.lostlink.cv/api/health` → **`HTTP/2 200`** `{"status":"healthy","database":{"status":"connected","latencyMs":20}}`
+- `GET https://www.lostlink.cv/api/config/public` → **`HTTP/2 503`** (`X-Request-Id: ll_67a475e4`, `status: "schema_not_migrated"`, `userMessage: "We're getting things ready. Please try again shortly."`, `googleOAuthEnabled: false`, `turnstileEnabled: false`, `webPushEnabled: false`)
+- `GET https://www.lostlink.cv/robots.txt` → **`HTTP/2 200`** (`Sitemap: https://lostlink.cv/sitemap.xml` — canonical host mismatch `B-8` vs `www.lostlink.cv`)
+- `dig TXT/MX/DKIM/DMARC` on `lostlink.cv` & `mail.lostlink.cv` → **EMPTY** (Resend sending domain DNS not yet added)
+- Live security headers verified active on Vercel: `Strict-Transport-Security`, `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(self)`.

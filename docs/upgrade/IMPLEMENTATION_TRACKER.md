@@ -1,65 +1,337 @@
-# LostLink 3.0 — Master Implementation Tracker
+# LostLink 3.0 — Master Implementation Tracker (`final/00-baseline-audit`)
 
-Tracks sequential phase execution from verified baseline commit `79a20e1bf2a8ebf293ba6a3b7a3ca66de0071d30` (`origin/main`) following the GitHub Branch Execution Protocol. Each phase branches from the merged baseline of the previous phase and must satisfy its acceptance criteria and CI checks before proceeding.
+- **Repository:** `https://github.com/Mayyank04/lostlink`
+- **Live Deployments Verified (`2026-12-26`):** `https://lostlink.cv` (`308` → `https://www.lostlink.cv/`) and `https://lostlink-virid.vercel.app`
+- **Launch Institution:** IILM University, Greater Noida, Uttar Pradesh, India
+- **Approved Integration Baseline (`origin/main`):** `6ff886ded3831581c579ab62baebcbd4b009da1d` (Merged PRs #1–#5; GitHub Actions CI: **SUCCESS**)
+- **Active Phase Branch:** `final/00-baseline-audit` (branched directly from `origin/main` `6ff886d`)
+- **Allowed Status Values:** `PENDING` | `IN_PROGRESS` | `AUDITING` | `TESTING` | `BLOCKED` | `READY_FOR_REVIEW` | `COMPLETE`
 
 ---
 
-## Launch Readiness Scoreboard (16 Milestones)
+## Companion Persistent Engineering Trackers
 
-**Current Progress:** **1 / 16 (6%)** verified honestly — zero items are checked off until both code remediation AND live/external verification are complete.
+| Document | Purpose |
+| --- | --- |
+| [`BASELINE_AUDIT.md`](./BASELINE_AUDIT.md) | 17-domain baseline audit of `origin/main` (`6ff886d`) + freshly executed `2026-12-26` verification |
+| [`ROUTE_INVENTORY.md`](./ROUTE_INVENTORY.md) | Full inventory of 43 App Router files (36 pages + 7 framework/SEO) and 107 API routes (136 handlers) |
+| [`FEATURE_MATRIX.md`](./FEATURE_MATRIX.md) | Feature classification (`FUNCTIONAL`, `PARTIALLY_IMPLEMENTED`, `UNVERIFIED`, `BLOCKED`) |
+| [`BUG_TRACKER.md`](./BUG_TRACKER.md) | Prioritized non-security bug ledger (`A-1`–`A-19`, `B-1`–`B-11`) with file paths, evidence & phases |
+| [`SECURITY_FINDINGS.md`](./SECURITY_FINDINGS.md) | Complete 27-finding security register reconciled against `origin/main` (`6ff886d`) |
+| [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md) | 16-milestone launch readiness gate & live `lostlink.cv` / Vercel diagnostic snapshot |
+| [`PHASE_REPORTS.md`](./PHASE_REPORTS.md) | Section 6 phase reports for completed historical phases + active `final/00-baseline-audit` |
+| [`OPERATOR_ACTIONS.md`](./OPERATOR_ACTIONS.md) | Manual operator runbook (Supabase migrations/RLS, Vercel domain/env, Resend DNS, IILM approvals) |
 
-| # | Milestone | Status | Owner | Current Verified State / Blocker |
+---
+
+## 1. Historical Merged Baseline & Unmerged Branch Reconciliation
+
+Verified directly against `origin` on `2026-12-26` so previously completed work is **not repeated**:
+
+| Series / Phase | Branch Name | Status | Commit / Merge SHA | Pull Request URL | Notes |
+| --- | --- | --- | --- | --- | --- |
+| **Pre-3.0** | `fix/production-recovery-vercel` | `COMPLETE` | `48f742d` → merged `79a20e1` | https://github.com/Mayyank04/lostlink/pull/1 | Self-hosted font fix, CSP, Vercel build recovery |
+| **Orig. Phase 00** | `upgrade/00-repository-audit` | `COMPLETE` | `f30e069` → merged `c0cc6e3` | https://github.com/Mayyank04/lostlink/pull/2 | Initial audit of `79a20e1`; reconciled by `final/00-baseline-audit` |
+| **Orig. Phase 01** | `upgrade/01-architecture` | `COMPLETE` | `ef3ec86` → merged `5e3d3d7` | https://github.com/Mayyank04/lostlink/pull/3 | Pruned 6 dead files, added `serviceStatus.ts`, updated `DESIGN.md` & `DESIGN_DIRECTION.md` |
+| **Orig. Phase 02a** | `upgrade/02a-brand-system` | `COMPLETE` | `48174d9` → merged `61c3489` | https://github.com/Mayyank04/lostlink/pull/4 | `lostlink.` brand, Warm Forest/Lime tokens, WOFF2 fonts, photos, primitives, `A-12`, `A-17` |
+| **Orig. Phase 02b** | `upgrade/02b-homepage-auth` | `COMPLETE` | `794222a` → merged `6ff886d` | https://github.com/Mayyank04/lostlink/pull/5 | Editorial `/` + `/help#matching`, 9 `AuthSplitShell` pages, `H-1`, `H-2`, `H-4` (part 1), `H-7`, `M-2`, `B-1`–`B-6` |
+| **Staged Auth** | `upgrade/03-auth-otp` | `READY_FOR_REVIEW` *(unmerged)* | `b40f443` | https://github.com/Mayyank04/lostlink/pull/new/upgrade/03-auth-otp | Contains verified staged fixes for `H-3`, `H-4` rem., `M-3`, `M-8`, `M-9`, `M-10`, `L-1`, `L-2` (session/MFA), `B-7` — reuse cleanly in Phase 03 instead of rewriting |
+
+*(Legacy pre-3.0 remote branches `phase-2-backend`, `phase-3-recovery`, `phase-4-cloud-native`, `phase-5-hybrid-cloud` remain preserved untouched.)*
+
+---
+
+## 2. Master Controller Sequential Phase Matrix (`final/*`)
+
+| Phase ID | Branch Name | Status | Commit Hash | Pull Request URL |
 | --- | --- | --- | --- | --- |
-| 1 | GitHub repository authenticated and verified | `[x]` **DONE** | Engineering | `origin` (`Mayyank04/lostlink.git`) verified via `git fetch` & `git push`; `origin/main` matches `79a20e1` (`gh` CLI optional; web PR link active) |
-| 2 | IILM student email domains confirmed | `[ ]` **BLOCKED (External)** | IILM IT / Operator | `iilm.edu` held as `PENDING_VERIFICATION` candidate until confirmed by authorized IILM University representative |
-| 3 | University launch permission obtained | `[ ]` **BLOCKED (External)** | IILM Leadership / Operator | Written institutional approval required before onboarding real students |
-| 4 | Resend sending domain verified | `[ ]` **BLOCKED (External)** | Operator (`hola.cv` DNS) | `TXT mail.lostlink.cv` currently returns empty/ENOTFOUND; requires Resend SPF/DKIM/DMARC DNS records |
-| 5 | Real OTP delivery tested | `[ ]` **BLOCKED (Phase 03 + External)** | Engineering + Operator | Phase 03 fixes **H-1**/**H-2**/**M-2**/**M-3** + 5m TTL first; then live delivery test to an authorized mailbox via verified Resend |
-| 6 | Production sandbox authentication disabled | `[ ]` **IN PROGRESS (Code done; Vercel env pending)** | Engineering + Operator | Code forces sandbox `false` when `NODE_ENV=production` or `VERCEL_ENV=production/preview`; must also add explicit `AUTH_SANDBOX_MODE=false` & `NEXT_PUBLIC_AUTH_SANDBOX_MODE=false` on Vercel Production + enforce active-challenge rule in Phase 03 (**M-2**) |
-| 7 | Student membership verification working | `[ ]` **PENDING (Phase 03–04 + Live DB)** | Engineering + Operator | Requires Phase 03 OTP fixes, Phase 04 IILM onboarding/membership CRUD, and live Supabase DB migrations + `db:repair-iilm` |
-| 8 | Premium UI redesign completed | `[ ]` **PENDING (Phases 02, 05–12)** | Engineering | LostLink 3.0 `#4F46E5` design system, Radix/shadcn primitives, public pages, student dashboard, forms, admin portals, and WCAG 2.2 AA polish |
-| 9 | Lost and found reporting tested | `[ ]` **PENDING (Phase 07 & 14)** | Engineering | Fix stripped optional fields (**A-10**), `CampusLocation` picker, user-scoped drafts, owner Edit/Custody/Resolve UI, and **C-1** `objectKey` validation |
-| 10 | Claims and handover tested | `[ ]` **PENDING (Phase 09 & 14)** | Engineering | Fix `initiateHandover` UI bug (**A-3**), `GET /api/college-admin/claims/[id]` 500 (**A-2**), **H-5** races/lockout, `EVIDENCE_REQUESTED` enum, and full lifecycle UI |
-| 11 | Administrator MFA enabled | `[ ]` **PENDING (Phase 03, 11 & Live)** | Engineering + Operator | Fix **H-3** (`mfa/setup` bypass), enforce mandatory admin MFA (**H-4**), fix **M-10** TOTP replay, then enroll real TOTP MFA on live admin accounts |
-| 12 | Mobile and tablet testing completed | `[ ]` **PENDING (Phase 12 & 14)** | Engineering + Operator | Fix `/offline` styles (**A-11**), mobile footer overlap (**A-17**), modal/bottom-sheet focus traps (**A-12**), Playwright `320–1440px`, plus physical iOS/Android verification |
-| 13 | Security and tenant isolation tests passed | `[ ]` **PENDING (Phases 03–13)** | Engineering | Must remediate and regression-test all **3 Critical** (`C-1..C-3`) and **7 High** (`H-1..H-7`) findings in [`SECURITY_FINDINGS.md`](./SECURITY_FINDINGS.md) |
-| 14 | Database backups and recovery verified | `[ ]` **PENDING (Phase 15)** | Operator + Engineering | Run live `pg_dump` backup + staging `pg_restore` drill against Supabase `DIRECT_URL` |
-| 15 | Campus pilot successfully completed | `[ ]` **BLOCKED (External)** | Operator + IILM | Controlled 30–50 student pilot cohort after Milestones 1–14 pass |
-| 16 | Production release approved | `[ ]` **BLOCKED (External)** | Operator + IILM | Final go/no-go approval after pilot review and zero unresolved Critical/High findings |
+| **Phase 00** | `final/00-baseline-audit` | `READY_FOR_REVIEW` | Branch HEAD (`final/00-baseline-audit`) | https://github.com/Mayyank04/lostlink/pull/new/final/00-baseline-audit |
+| **Phase 01** | `final/01-architecture-cleanup` | `PENDING` | — | Pending Phase 00 merge |
+| **Phase 02** | `final/02-design-system-shell` | `PENDING` | — | Pending Phase 01 merge |
+| **Phase 03** | `final/03-auth-otp-security` | `PENDING` | *(Reuses/integrates `b40f443`)* | Pending Phase 02 merge |
+| **Phase 04** | `final/04-iilm-campus-onboarding` | `PENDING` | — | Pending Phase 03 merge |
+| **Phase 05** | `final/05-public-pages-seo` | `PENDING` | — | Pending Phase 04 merge |
+| **Phase 06** | `final/06-student-dashboard` | `PENDING` | — | Pending Phase 05 merge |
+| **Phase 07** | `final/07-report-discover` | `PENDING` | — | Pending Phase 06 merge |
+| **Phase 08** | `final/08-matching-engine` | `PENDING` | — | Pending Phase 07 merge |
+| **Phase 09** | `final/09-claims-handover` | `PENDING` | — | Pending Phase 08 merge |
+| **Phase 10** | `final/10-messaging-notifications` | `PENDING` | — | Pending Phase 09 merge |
+| **Phase 11** | `final/11-admin-portals` | `PENDING` | — | Pending Phase 10 merge |
+| **Phase 12** | `final/12-mobile-pwa-offline` | `PENDING` | — | Pending Phase 11 merge |
+| **Phase 13** | `final/13-security-privacy-rls` | `PENDING` | — | Pending Phase 12 merge |
+| **Phase 14** | `final/14-qa-e2e-ci` | `PENDING` | — | Pending Phase 13 merge |
+| **Phase 15** | `final/15-production-launch` | `PENDING` | — | Pending Phase 14 merge |
 
 ---
 
-## Phase Roadmap & Status
+## 3. Detailed Phase Ledger (All 13 Controller Fields)
 
-| Phase | Name | Branch | Findings Addressed | Status |
-| --- | --- | --- | --- | --- |
-| **00** | GitHub Connection & Complete Repository Audit | `upgrade/00-repository-audit` | Baseline audit, route inventory, feature matrix, security findings, tracker | **COMPLETE & MERGED (`c0cc6e3`, PR #2)** |
-| **01** | Architecture Refactor & Design Docs | `upgrade/01-architecture` | Removed 6 verified zero-reference dead files, added `src/lib/api/serviceStatus.ts` (`requestId`, `userMessage`, `emailConfigured`), updated `DESIGN.md`, added `DESIGN_DIRECTION.md` & `COMPONENT_MANIFEST.md` | **COMPLETE & PUSHED (`ef3ec86`)** |
-| **02a** | Brand Identity, Tokens, Fonts & Accessible Primitives | `upgrade/02a-brand-system` | Original `lostlink.` wordmark & linked-loop SVG/PNG/OG/PWA icons, Warm Forest (`#163D30`) & Lime (`#DAF69A`) tokens with Light/Dark/System theme, self-hosted Manrope/Inter/Geist Mono WOFF2, bespoke WebP still-life photography, `Button`/`Input`/`PasswordInput`/`OtpInput`/`Modal` focus trap (`A-12`), `ServiceStatusNotice`, `AuthSplitShell`, `Footer` mobile clearance (`A-17`), `MobileBottomNav` focus trap | **COMPLETE & PUSHED (`48174d9`)** |
-| **02b** | Editorial Homepage, Split-Screen Auth & Core OTP/Turnstile Hardening | `upgrade/02b-homepage-auth` | Editorial homepage redesign (`Lost doesn't mean gone.`, removed matching table from `/` to `/help#matching`), split-screen `/login`, `/register`, `/auth/verify-college` (6-slot `OtpInput`), `/auth/forgot-password`, `/auth/reset-password`, `/auth/accept-invite`, `/college-admin/login`, `/platform-admin/login`, calm `ServiceStatusNotice` on 503; fixed **H-1** (OTP purpose binding), **H-2** (advisory-locked atomic attempts), **H-4** (`CAMPUS_SECURITY` OTP block), **H-7** (Turnstile `mfaChallengeToken` bypass fix), **M-2** (5m OTP TTL + sandbox active-challenge rule) | **COMPLETE (Verified via 335 Vitest, 18 Playwright E2E, `impeccable`, & 15 Light/Dark screenshots)** |
-| **03** | Remaining Auth MFA & Rate-Limit Hardening | `upgrade/03-auth-otp` | Remaining Phase 03 items: MFA setup guard (**H-3**), mandatory admin MFA & staff OAuth block (remainder of **H-4**), standalone IP+email RL & uniform responses (**M-3**), TOTP replay & atomic recovery (**M-10**), OAuth `openRegistration` (**M-8**), session rotation (**L-2**) | Next after 02b merge |
-| **04** | IILM Campus Identity & Onboarding | `upgrade/04-iilm-campus` | `iilm-greater-noida` alias safety, unconfirmed candidate domain governance, fix `domainVerificationStatus` mismatch (**A-16**), student onboarding fields (full name, email, enrollment/roll, department, program, year, campus), membership states (`PENDING`/`VERIFIED`/`REJECTED`/`SUSPENDED`), editable campus locations CRUD | Pending Phase 03 merge |
-| **05** | Public Website | `upgrade/05-public-pages` | Redesign Home ("Lost something? Your campus can help."), About, How It Works, FAQ, Help, Contact, Privacy, Terms, SEO/OG/sitemap/robots — zero fabricated stats or endorsements | Pending Phase 04 merge |
-| **06** | Student Dashboard | `upgrade/06-student-dashboard` | Consolidate `/dashboard` & `/campus/[slug]/dashboard`, collapsible desktop sidebar, clean mobile bottom nav (no duplicate sub-nav), real Found + Lost claims & matches, activity, notifications, quick search | Pending Phase 05 merge |
-| **07** | Reporting & Discovery | `upgrade/07-report-discover` | Multi-step report persistence for all fields (**A-10**), `CampusLocation` selector, `userId`-scoped draft cleared on logout, owner Edit/Custody/Resolve UI, fix `DELETE` on `CLAIM_PENDING`, server-side Discover sorting/filters/total count/`POTENTIAL_MATCH`/`dateTo`, `ModerationAction` flagging, fix **C-1** (`objectKey` validation) & **M-5** | Pending Phase 06 merge |
-| **08** | Intelligent Matching Engine | `upgrade/08-matching-engine` | Fix `/matches` crash (`MatchComparison` breakdown & confidence tiers, **A-1**), fix `dismissMatch` & `recalculateMatches` client contracts, add Dismissed view + Restore endpoint, category/chronology guardrails, remove duplicate `engine.ts`, fix `retryFailed` (`errorMessage` → `error`, **A-6**), synthetic calibration suite | Pending Phase 07 merge |
-| **09** | Claims, Ownership & Handover | `upgrade/09-claims-handover` | Reconcile `ClaimStatus` (`EVIDENCE_REQUESTED`, retire `COMPLETED`), DB partial unique indexes + `Item` row locks (**H-5**), unified transactional state machine, fix `GET /api/college-admin/claims/[id]` 500 (**A-2**) & `initiateHandover` UI bug (**A-3**), persistent `HandoverChallenge` attempt cap, encrypt `handoverCode` (**M-11**), wire Cancel/Dispute/Evidence/Regenerate/Proof-image UI & `finderQuestions` | Pending Phase 08 merge |
-| **10** | Messaging & Notifications | `upgrade/10-messaging` | Reverse-chronological cursor pagination + Load More (**A-18**), `?conversationId=` deep-link, read receipts & unread counts, retry failed messages, fix blocked-party UI & message-specific reporting, privacy-safe notifications (**L-4**), wire email notification preferences & fix **H-6** cross-tenant report leak | Pending Phase 09 merge |
-| **11** | College & Platform Administration | `upgrade/11-admin-portal` | Institution-scoped `CollegeMembership.role` (**C-2**), separate `COLLEGE_ADMIN` vs `COLLEGE_MODERATOR` (**M-1**), unblock `CAMPUS_SECURITY` desk view (**A-4**), fix overview `MessageReport` `'PENDING'` count (**A-7**), `StudentsSection` 500 & counts (**A-8**), `SettingsSection` threshold scale (**A-9**), pagination/search/filters across all admin tables, enforce/clean `PlatformSetting`, harden `accept-invite` (**M-7**) & URL validation (**M-6**) | Pending Phase 10 merge |
-| **12** | Mobile, Tablet & PWA | `upgrade/12-mobile-pwa` | Multi-viewport polish (`320–1440px`), self-contained `/offline` page (**A-11**), safe SW update prompt (no forced mid-form `skipWaiting` reload), safe-area insets & touch targets, accessible mobile bottom sheet & `<Footer />` clearance (**A-12**, **A-17**) | Pending Phase 11 merge |
-| **13** | Security, Privacy & Abuse Prevention | `upgrade/13-security` | Complete closure audit of **C-1..C-3**, **H-1..H-7**, **M-1..M-12**, **L-1..L-5**: `OutboxEvent` RLS + automated RLS parity test (**C-3**), strict CSRF (**M-9**), re-auth + storage cleanup on `DELETE /api/users/me` (**M-12**), GCM tamper error handling (**L-4**), per-user `idempotencyKey`, incident response & Indian privacy review docs | Pending Phase 12 merge |
-| **14** | Complete Quality Assurance | `upgrade/14-quality-assurance` | Full 35-journey Vitest + Playwright E2E suite (visual regression screenshots, keyboard/WCAG 2.2 AA, Core Web Vitals measurement under documented conditions, CI integration) | Pending Phase 13 merge |
-| **15** | Staging, Deployment & Campus Launch | `upgrade/15-production-launch` | Repair/retire legacy workflows (**A-13**) & Docker/K8s drift, finalize Vercel + Supabase + Resend production config, staging migration & backup-restore drill, institutional sign-off & controlled IILM pilot rollout | Pending Phase 14 merge |
+### Phase 00 — Reconciled Baseline Audit (`final/00-baseline-audit`)
+- **Phase ID:** `Phase 00`
+- **Branch Name:** `final/00-baseline-audit`
+- **Objective:** Inspect latest GitHub repository (`origin/main` `6ff886d`), verify already-merged Phases 00/01/02a/02b so no work is repeated, audit all 17 engineering domains & 16 launch milestones, run fresh baseline checks (`npm ci`, `audit`, `prisma:validate`, `typecheck`, `lint`, Vitest, `next build`, Playwright E2E), and reconcile all persistent engineering trackers.
+- **Dependencies:** Merged `origin/main` (`6ff886ded3831581c579ab62baebcbd4b009da1d`, PRs #1–#5).
+- **Implementation Requirements:** Read-only code/live-domain inspection; execute fresh baseline checks on `6ff886d`; update/create all 9 audit & tracker documents in `docs/upgrade/` without modifying application source code.
+- **Acceptance Criteria:** Zero unverified or historical test numbers passed off as new; all 17 domains, 16 launch milestones, prioritized bug list, and 27 security findings accurately reconciled against `origin/main` (`6ff886d`); clean diff touching `docs/upgrade/*.md` only.
+- **Test Results:** Freshly executed `2026-12-26` on `6ff886d`: `npm ci` PASS (512 pkgs, 21s); `npm audit --omit=dev` PASS (`0` vuln); `npm audit` 2 moderate dev advisories (`postcss-selector-parser`, `semver`); `prisma:validate` PASS; `typecheck` PASS (`0` errors); `lint` PASS (`0` errors, `15` hook warnings); Vitest `30/30` files (`335/335` tests, `8.95s`); `next build` PASS (`40/40` static pages, `4.3s`); Playwright E2E `18` active passed / `2` skipped (`9.8s`).
+- **Security Findings:** Reconciled all 27 findings on `6ff886d`: `4` full + `1` partial `COMPLETE` on `main` (`H-1`, `H-2`, `H-7`, `M-2`, `H-4` part 1); `3` Critical + `4` High + `11` Medium + `5` Low open on `main` (with `8` auth/CSRF/MFA fixes staged on unmerged `origin/upgrade/03-auth-otp` `b40f443`).
+- **Completion Status:** `READY_FOR_REVIEW`
+- **Commit Hash:** Recorded on `origin/final/00-baseline-audit` (see final push output)
+- **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/00-baseline-audit
+- **Remaining Blockers:** Manual PR creation & merge required (`gh` CLI not installed locally; direct push to `main` prohibited).
+- **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>` (documentation-only branch; zero code/DB mutations).
 
 ---
 
-## Known External Blockers (Tracked Explicitly)
+### Phase 01 — Remaining Architecture Cleanup & Dead-Code Removal
+- **Phase ID:** `Phase 01`
+- **Branch Name:** `final/01-architecture-cleanup`
+- **Objective:** Finish uncompleted Phase 01 items without duplicating PR #3 (`ef3ec86`): remove remaining verified dead files (`Pagination.tsx`, `Badge.tsx`, `Card.tsx`, `lib/services/index.ts`, `analytics.client.ts`, `server/repositories/*`, `server/services/{index,handover.service}.ts`), decouple top-level `src/data/*` mock bundle imports (`A-14`), evaluate/remove unused `recharts`/`react-hook-form` if unneeded, and modernize deprecated Zod v3 `.nativeEnum()`/`.flatten()` call sites.
+- **Dependencies:** Phase 00 (`final/00-baseline-audit`) merged.
+- **Implementation Requirements:** Delete confirmed dead modules; ensure zero broken imports; reduce client bundle bloat; preserve all existing route URLs.
+- **Acceptance Criteria:** `typecheck`, `lint`, full Vitest suite, and `next build` pass with measurable First Load JS reduction and zero regressions.
+- **Test Results:** Pending execution.
+- **Security Findings:** Reduces attack surface and removes client-side demo data fallbacks (`A-14`, `A-15`).
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** Waiting for Phase 00 merge.
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
 
-1. **GitHub CLI (`gh`) not installed locally:** Git HTTPS push works, so branches can be pushed to `origin`, but automated PR creation via `gh pr create` requires installing/authenticating `gh` (or opening the PR via the GitHub web URL returned by `git push`).
-2. **Local Node.js 24 LTS binary:** Host currently runs `/usr/local/bin/node v26.15.0` (while `/opt/homebrew/bin/node` has a broken `libllhttp.9.4.dylib` link). GitHub CI and Vercel run Node `24.x` per `package.json`.
-3. **Live External Production Credentials & Institutional Approvals:**
-   - Live Supabase Production DB migrations (`npm run db:migrate:deploy`), `prisma/supabase-rls.sql`, `npm run db:repair-iilm`, and `npm run admin:bootstrap` require operator production database credentials.
-   - Live Vercel Production environment variables (missing 19+ required secrets/provider keys) and Vercel Domains canonical switch (`lostlink.cv` Primary) require authorized operator access.
-   - Live Resend sending domain (`mail.lostlink.cv` SPF/DKIM/DMARC at `hola.cv`) and an authorized test mailbox are required to test real OTP email delivery in Phase 03/15.
-   - Official IILM University approval of student email domain(s) (treating `iilm.edu` as candidate only), official campus buildings/handover desk names, and student launch permission are required before onboarding real students.
-   - Playwright Firefox/WebKit binaries and physical Android/iOS test handsets are not present on this workstation.
+---
+
+### Phase 02 — Shared App Shell & Component Library Completion
+- **Phase ID:** `Phase 02`
+- **Branch Name:** `final/02-design-system-shell`
+- **Objective:** Build on PR #4 (`48174d9`) and PR #5 (`6ff886d`) without redoing brand tokens/homepage/auth: create the remaining LostLink 3.0 shared primitives (status badges, skeleton loaders, empty/error states, confirmation dialogs, responsive desktop sidebar + unified `Navbar`, pagination, data-table shell) so Phases 04–11 share one cohesive Warm Forest & Lime component library.
+- **Dependencies:** Phase 01 merged.
+- **Implementation Requirements:** Upgrade `Navbar.tsx` to Warm Forest & Lime tokens; build accessible reusable UI primitives with Light/Dark/System contrast `>= 4.5:1` and `prefers-reduced-motion` support; update `COMPONENT_MANIFEST.md`.
+- **Acceptance Criteria:** `typecheck`, `lint`, Vitest, `next build`, Playwright E2E, and Light/Dark multi-viewport screenshots pass with 0 contrast/overflow issues.
+- **Test Results:** Pending execution.
+- **Security Findings:** None introduced; preserves focus traps (`A-12`) and CSP compliance.
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** Waiting for Phase 01 merge.
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+
+---
+
+### Phase 03 — Complete Auth, MFA, OAuth, CSRF, Rate-Limit & Session Hardening
+- **Phase ID:** `Phase 03`
+- **Branch Name:** `final/03-auth-otp-security`
+- **Objective:** Close every remaining Phase 03 auth & security defect on `main` (`H-3`, remainder of `H-4`, `M-3`, `M-8`, `M-9`, `M-10`, `L-1`, `L-2` session/MFA rotation, `B-7`) by cleanly integrating & verifying the staged commits from `origin/upgrade/03-auth-otp` (`b40f443`) plus normalization of pre-OTP account enumeration responses (`M-3`).
+- **Dependencies:** Phase 02 merged (or authorized standalone merge of `upgrade/03-auth-otp`).
+- **Implementation Requirements:** Guard `mfa/setup` (`H-3`), add atomic TOTP anti-replay & recovery-code locking (`M-10`), block non-`STUDENT` Google OAuth + enforce mandatory production Admin MFA (`H-4`), enforce `openRegistration` in OAuth (`M-8`), add standalone IP/email RL + enumeration-safe responses (`M-3`), harden CSRF (`M-9`), rotate sessions & revoke sibling sessions on MFA changes (`L-2`), sync middleware checks (`L-1`), wire OAuth error alerts (`B-7`).
+- **Acceptance Criteria:** All security regression tests in `phase03-auth-otp-security.test.ts` + full Vitest, build, Playwright E2E, and desktop/mobile visual checks pass.
+- **Test Results:** Pending execution on `final/03-auth-otp-security` (prior staged run on `b40f443` is not counted until re-verified on the new branch).
+- **Security Findings:** Closes `H-3`, `H-4` (complete), `M-3`, `M-8`, `M-9`, `M-10`, `L-1`, `L-2` (session/MFA).
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** External live Resend OTP delivery requires `mail.lostlink.cv` DNS verification + `RESEND_API_KEY`.
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+
+---
+
+### Phase 04 — IILM Campus Identity & Student Onboarding
+- **Phase ID:** `Phase 04`
+- **Branch Name:** `final/04-iilm-campus-onboarding`
+- **Objective:** Resolve `A-16` (`domainVerificationStatus` `'PENDING_VERIFICATION'` vs `'PENDING'`, schema index sync), add `PATCH`/`DELETE` APIs for campuses and campus locations, block unverified `PENDING` accounts from `shared/` uploads & admin DMs (`M-4` part 1), add `program` field and LostLink 3.0 redesign to `/onboarding/student`.
+- **Dependencies:** Phase 03 merged.
+- **Implementation Requirements:** Forward migration / schema sync if needed; campus & location `PATCH`/`DELETE` routes with strict college admin auth; updated onboarding form & tests.
+- **Acceptance Criteria:** Idempotent IILM initialization, campus/location CRUD tests, onboarding E2E & visual checks pass.
+- **Test Results:** Pending execution.
+- **Security Findings:** Closes `M-4` (pending-user scope), fixes `A-16`.
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** External IILM IT written confirmation of official student email domain(s).
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+
+---
+
+### Phase 05 — Public Website Alignment & SEO Canonicalization
+- **Phase ID:** `Phase 05`
+- **Branch Name:** `final/05-public-pages-seo`
+- **Objective:** Redesign `/about`, `/faq`, `/contact`, `/privacy`, `/terms`, and `/colleges` in LostLink 3.0 Warm Forest & Lime editorial design; humanize copy with zero fabricated metrics/endorsements; align `robots.ts`/`sitemap.ts` canonical domain guidance (`B-8`).
+- **Dependencies:** Phase 04 merged.
+- **Implementation Requirements:** Redesign remaining public pages; verify metadata, OpenGraph, `noindex` on private routes, and zero broken links.
+- **Acceptance Criteria:** All public routes pass `200`, Light/Dark multi-viewport visual inspection, accessibility checks, and Playwright E2E.
+- **Test Results:** Pending execution.
+- **Security Findings:** Ensures zero private student content leaks on public routes.
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** Operator Vercel primary-domain toggle for `B-8` (`lostlink.cv` vs `www.lostlink.cv`).
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+
+---
+
+### Phase 06 — Unified Student Dashboard
+- **Phase ID:** `Phase 06`
+- **Branch Name:** `final/06-student-dashboard`
+- **Objective:** Consolidate divergent `/dashboard` and `/campus/[slug]/dashboard` (`A-19`) into one cohesive LostLink 3.0 responsive student dashboard with real incoming Found claims, Found-item matches, unread messages, notifications, and empty states.
+- **Dependencies:** Phase 05 merged.
+- **Implementation Requirements:** Remove duplicate sub-nav; fix incoming Found claims & matches queries; resolve dashboard hook lint warnings (`A-19`); remove remaining `src/data/*` imports (`A-14`).
+- **Acceptance Criteria:** Authenticated student dashboard renders real DB data across desktop/tablet/mobile with 0 lint warnings and 0 fabricated stats.
+- **Test Results:** Pending execution.
+- **Security Findings:** Strict tenant & active-membership scoping on all dashboard widgets.
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** Waiting for Phase 05 merge.
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+
+---
+
+### Phase 07 — Lost/Found Reporting, Uploads, Discovery & Item Details
+- **Phase ID:** `Phase 07`
+- **Branch Name:** `final/07-report-discover`
+- **Objective:** Close **`C-1`** (forged `ItemImage.objectKey` private evidence exfiltration) and **`M-5`** (presigned upload verification), repair **`A-10`** (persist all 4 stripped report fields + `CampusLocation` picker `B-10`), scope `localStorage` drafts by `userId`, fix `/discover` & `/items/[id]` contracts (`B-9`), block students setting `RETURNED_TO_OWNER` (`L-3`), block archiving `CLAIM_PENDING` items, and add owner Edit/Custody/Resolve UI.
+- **Dependencies:** Phase 06 merged.
+- **Implementation Requirements:** Remove `ItemImage` fallback in `/api/uploads/private`; validate `StoredFile` ownership in `item.service.ts`; server-side sort/pagination & `POTENTIAL_MATCH` fix on `/discover`; route listing flags to moderation; LostLink 3.0 UI redesign.
+- **Acceptance Criteria:** `C-1` exploit test fails closed (`403`/`404`); full reporting & discovery Vitest + Playwright + visual checks pass.
+- **Test Results:** Pending execution.
+- **Security Findings:** Closes `C-1`, `M-4` (uploads/items), `M-5`, `L-3` (custody status).
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** Waiting for Phase 06 merge.
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+
+---
+
+### Phase 08 — Deterministic Matching Engine & `/matches` UI Repair
+- **Phase ID:** `Phase 08`
+- **Branch Name:** `final/08-matching-engine`
+- **Objective:** Eliminate **`A-1`** (`/matches` `breakdown.timePlausibility` crash & confidence filter mismatch), **`A-6`** (`retryFailed` `errorMessage` crash), and **`B-9`** (`PATCH /api/matches/[id]` `405` & `matchesFound` vs `matchesCreated`), add match restore/dismissed view, remove dead `src/lib/matching/engine.ts` + `engine.test.ts` (`A-15`, `B-11`), and redesign `/matches` in LostLink 3.0.
+- **Dependencies:** Phase 07 merged.
+- **Implementation Requirements:** Align UI to `matchEngine.ts` breakdown (`chronology`, `description`) and `strong`/`possible`/`low` enums; implement dismiss/restore endpoints cleanly; enforce hard caps on category mismatch and impossible chronology.
+- **Acceptance Criteria:** Zero runtime errors on `/matches`; new matching unit/API/UI tests + visual inspection pass.
+- **Test Results:** Pending execution.
+- **Security Findings:** Enforces tenant scoping and includes `CAMPUS_SECURITY` where authorized.
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** Waiting for Phase 07 merge.
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+
+---
+
+### Phase 09 — Atomic Claims & Verified Handover System
+- **Phase ID:** `Phase 09`
+- **Branch Name:** `final/09-claims-handover`
+- **Objective:** Fix **`A-2`** (`GET /api/college-admin/claims/[id]` 500 crash), **`A-3`** (`HandoverModal` `data.handover.exchangeOtp` mismatch), **`H-5`** (row-locked transactional claim/handover state machine, partial unique indexes, persistent `HandoverChallenge` attempt lockout), **`M-11`** (encrypt/project `Claim.handoverCode`), wire `finderQuestions` in `ClaimForm` (`A-10`), and wire cancel/dispute/evidence/request-evidence/regenerate controls in `/claims/[id]` (`B-10`).
+- **Dependencies:** Phase 08 merged.
+- **Implementation Requirements:** Forward Prisma migration for partial unique indexes & `HandoverChallenge` attempt counters; unified transactional claim/handover service; LostLink 3.0 `/claims` & `/claims/[id]` UI.
+- **Acceptance Criteria:** Concurrent approval & OTP brute-force race tests pass; full claim-to-handover Vitest & Playwright flow passes.
+- **Test Results:** Pending execution.
+- **Security Findings:** Closes `H-5`, `M-4` (claims), `M-11`, `L-4` (handover RL).
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** Waiting for Phase 08 merge.
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>` + forward rollback SQL if schema changed.
+
+---
+
+### Phase 10 — Messaging, Moderation & Notifications
+- **Phase ID:** `Phase 10`
+- **Branch Name:** `final/10-messaging-notifications`
+- **Objective:** Fix **`A-18`** (cursor-paginated messages so messages #51+ are reachable, `?conversationId=` deep links, read receipts, unread counts, accurate blocked-party copy), **`H-6`** (cross-tenant reported-message leak), **`L-4`** (`initialMessage` leak in notifications & push subscription caps), and reconcile/wire notification email preferences & Load More pagination (`B-10`).
+- **Dependencies:** Phase 09 merged.
+- **Implementation Requirements:** Reverse-chronological cursor pagination in `/api/conversations/[id]/messages`; LostLink 3.0 `/messages` & `/notifications` redesign; strict tenant filter in `GET /api/admin/messages/reports`.
+- **Acceptance Criteria:** >50-message thread pagination, deep-link, cross-tenant report isolation, and visual tests pass.
+- **Test Results:** Pending execution.
+- **Security Findings:** Closes `H-6`, `L-4` (notification leak & push cap).
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** Waiting for Phase 09 merge.
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+
+---
+
+### Phase 11 — College & Platform Administration Consoles
+- **Phase ID:** `Phase 11`
+- **Branch Name:** `final/11-admin-portals`
+- **Objective:** Close **`C-2`** (institution-scoped membership roles + protection of `PLATFORM_ADMIN`/`COLLEGE_ADMIN` + session revocation on suspend), **`M-1`** (separate `COLLEGE_MODERATOR` from `COLLEGE_ADMIN`), **`M-6`** (`javascript:`/`data:` URL sanitization), **`M-7`** (hashed admin invite tokens + active-college/status guards), **`A-4`** (`CAMPUS_SECURITY` dedicated view/permissions), **`A-7`**, **`A-8`**, **`A-9`**, **`L-2`** (`mustChangePassword` & `maintenanceMode`), **`L-3`** (pagination/enum validation), and `A-19` admin hook warnings.
+- **Dependencies:** Phase 10 merged.
+- **Implementation Requirements:** Forward migration adding institution-scoped role to `CollegeMembership`; secure invitation hashing; paginated, searchable LostLink 3.0 admin consoles.
+- **Acceptance Criteria:** Cross-tenant escalation, moderator BFLA, XSS URL, and `CAMPUS_SECURITY` tests pass; 0 admin lint warnings; visual inspection passes.
+- **Test Results:** Pending execution.
+- **Security Findings:** Closes `C-2`, `M-1`, `M-6`, `M-7`, `L-2` (complete), `L-3` (complete).
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** Waiting for Phase 10 merge.
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+
+---
+
+### Phase 12 — Mobile, Tablet & Offline PWA Hardening
+- **Phase ID:** `Phase 12`
+- **Branch Name:** `final/12-mobile-pwa-offline`
+- **Objective:** Fix **`A-11`** (self-contained offline fallback page & controlled `PwaManager` service-worker update prompt without unconditional `skipWaiting()`), audit all 36 pages across `320px`, `375px`, `390px`, `768px`, `1024px`, and `1440px`, and eliminate sub-12px micro-copy (`A-19`).
+- **Dependencies:** Phase 11 merged.
+- **Implementation Requirements:** Make `/offline` functional with inline/cached static assets when network is disabled; test SW cache invalidation on logout (`CLEAR_USER_CACHE`); document physical iOS Safari & Android Chrome test matrix.
+- **Acceptance Criteria:** Offline simulation test passes with styled UI and working retry; 0 horizontal overflow across all key pages.
+- **Test Results:** Pending execution.
+- **Security Findings:** Ensures SW never caches authenticated `/api/` or private user HTML.
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** Physical iPhone Safari & Android Chrome verification requires user hardware.
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+
+---
+
+### Phase 13 — Final Security, Privacy, RLS & Account Deletion Audit
+- **Phase ID:** `Phase 13`
+- **Branch Name:** `final/13-security-privacy-rls`
+- **Objective:** Close **`C-3`** (add `"OutboxEvent"` & all new models to `prisma/supabase-rls.sql` + automated Vitest schema-vs-RLS parity test), **`M-12`** (re-authentication & storage cleanup on `DELETE /api/users/me`), remaining **`L-4`** (`decryptEvidence` tampered-tag failure, scoped `idempotencyKey`, `colleges/request` conflict check), and **`L-5`** (resolve moderate devDependency advisories cleanly).
+- **Dependencies:** Phase 12 merged.
+- **Implementation Requirements:** Update `supabase-rls.sql`; add automated RLS coverage check; harden self-deletion & evidence decryption; run full OWASP/BOLA/tenant-isolation verification.
+- **Acceptance Criteria:** `0` open Critical or High security findings in `SECURITY_FINDINGS.md`; `npm audit` clean.
+- **Test Results:** Pending execution.
+- **Security Findings:** Closes `C-3`, `M-12`, `L-4` (complete), `L-5`.
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** Waiting for Phase 12 merge.
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+
+---
+
+### Phase 14 — Comprehensive QA Automation, E2E & CI Pipeline
+- **Phase ID:** `Phase 14`
+- **Branch Name:** `final/14-qa-e2e-ci`
+- **Objective:** Expand Playwright E2E to test full authenticated student lost→match→claim→message→handover and admin approval flows against a local seeded test server, wire Playwright into `.github/workflows/ci.yml`, migrate `next lint` to ESLint CLI, and verify Core Web Vitals & WCAG 2.2 AA accessibility across desktop & mobile.
+- **Dependencies:** Phase 13 merged.
+- **Implementation Requirements:** Add seeded authenticated Playwright E2E suite; update `.github/workflows/ci.yml`; resolve all remaining lint warnings.
+- **Acceptance Criteria:** CI runs typecheck, lint (0 warnings), full Vitest, build, and Playwright E2E green.
+- **Test Results:** Pending execution.
+- **Security Findings:** Regression-locks all closed Critical/High findings in CI.
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** Waiting for Phase 13 merge.
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+
+---
+
+### Phase 15 — Production Launch Readiness, Cleanup & Cutover Verification
+- **Phase ID:** `Phase 15`
+- **Branch Name:** `final/15-production-launch`
+- **Objective:** Fix broken legacy workflows (`A-13`), repair or clearly deprecate optional legacy workers (`A-5`), wire `Item.expiresAt` expiry into `/api/cron/maintenance` (`B-10`), archive/index historical root `.md` docs (`B-11`), remove duplicate Docker/K8s manifests (`A-15`), verify `pg_dump` backup & restore, verify canonical `lostlink.cv` domain (`B-8`), and complete final 16-milestone launch sign-off.
+- **Dependencies:** Phase 14 merged + external operator milestones (Supabase migrations, Resend DNS, IILM approvals).
+- **Implementation Requirements:** Clean deploy workflows; cron expiry handling; backup/restore drill evidence; final `PRODUCTION_READINESS.md` sign-off.
+- **Acceptance Criteria:** All 16 milestones in `PRODUCTION_READINESS.md` verified with zero Critical/High open findings and explicit launch approval.
+- **Test Results:** Pending execution.
+- **Security Findings:** Final pre-launch penetration/configuration check.
+- **Completion Status:** `PENDING`
+- **Commit Hash:** —
+- **Pull Request URL:** —
+- **Remaining Blockers:** Operator actions in [`OPERATOR_ACTIONS.md`](./OPERATOR_ACTIONS.md) and IILM University launch permission.
+- **Rollback Instructions:** `git revert -m 1 <merge-sha>` + Vercel instant deployment rollback.
