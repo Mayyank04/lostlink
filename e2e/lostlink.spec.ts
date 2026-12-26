@@ -236,7 +236,7 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
     expect(pageErrors).toEqual([]);
   });
 
-  test('Authenticated student login, dashboard, discover, and report form workflow', async ({ page }) => {
+  test('Authenticated student login, dashboard, 5-step lost/found reporting, discover, item edit, and profile/settings persistence', async ({ page }) => {
     const testEmail = process.env.E2E_STUDENT_EMAIL;
     const testPassword = process.env.E2E_STUDENT_PASSWORD;
     test.skip(!testEmail || !testPassword, 'Set E2E_STUDENT_EMAIL and E2E_STUDENT_PASSWORD to run authenticated E2E');
@@ -248,7 +248,7 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
     await expect(page.getByRole('heading').first()).toBeVisible();
 
     // Switch to password login tab if OTP tab is shown first
-    const passwordTab = page.getByRole('button', { name: /password/i }).first();
+    const passwordTab = page.getByRole('tab', { name: /password/i }).first();
     if (await passwordTab.isVisible()) {
       await passwordTab.click();
     }
@@ -261,24 +261,113 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
       timeout: 15000,
     });
 
-    // Navigate to discover and report pages
-    await page.goto('/discover');
-    await expect(page.locator('h1, h2').first()).toBeVisible();
+    // 1. Verify unified student dashboard workspace
+    await page.goto('/dashboard');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.getByRole('button', { name: /I lost something/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /I found something/i })).toBeVisible();
 
+    // Verify campus-slugged dashboard also works cleanly
+    await page.goto('/campus/iilm-greater-noida/dashboard');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
+    // 2. Complete genuine 5-step Lost Item reporting form
+    const uniqueTitle = `E2E Matte Black Calculator ${Date.now().toString().slice(-4)}`;
     await page.goto('/report/lost');
-    await expect(page.locator('h1, h2').first()).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(/Report a lost item/i);
 
-    await page.goto('/claims');
-    await expect(page.locator('h1, h2').first()).toBeVisible();
+    // Step 1: Item information
+    await page.getByLabel(/Item name \*/i).fill(uniqueTitle);
+    await page.getByLabel(/Brand/i).fill('Casio');
+    await page.getByLabel(/Primary color \*/i).fill('Matte Black');
+    await page.getByLabel(/Secondary or accent color/i).fill('Blue Trim');
+    await page.getByRole('button', { name: /Continue/i }).click();
 
-    await page.goto('/messages');
-    await expect(page.locator('h1, h2').first()).toBeVisible();
+    // Step 2: Campus location & date
+    await expect(page.getByRole('heading', { name: /2\. Campus location/i })).toBeVisible();
+    const locSelect = page.getByLabel(/Campus location \*/i);
+    if (await locSelect.isVisible()) {
+      const options = await locSelect.locator('option').all();
+      if (options.length > 2) {
+        const val = await options[1].getAttribute('value');
+        if (val) await locSelect.selectOption(val);
+      } else {
+        await locSelect.selectOption('__other__');
+        await page.getByLabel(/Building or campus area \*/i).fill('Central Library');
+      }
+    } else {
+      await page.getByLabel(/Building or campus area \*/i).fill('Central Library');
+    }
+    await page.getByLabel(/Specific room, table, or landmark/i).fill('2nd Floor Study Table');
+    await page.getByLabel(/Approximate time/i).fill('14:15');
+    await page.getByRole('button', { name: /Continue/i }).click();
 
-    await page.goto('/notifications');
-    await expect(page.locator('h1, h2').first()).toBeVisible();
+    // Step 3: Description & photos
+    await expect(page.getByRole('heading', { name: /3\. Description/i })).toBeVisible();
+    await page
+      .getByLabel(/Public description \*/i)
+      .fill('Scientific calculator left in a black slide case near the power strip.');
+    await page.getByRole('button', { name: /Continue/i }).click();
 
-    await page.goto('/profile');
-    await expect(page.locator('h1, h2').first()).toBeVisible();
+    // Step 4: Private ownership details
+    await expect(page.getByRole('heading', { name: /4\. Private ownership details/i })).toBeVisible();
+    await page.getByLabel(/Unique physical marks/i).fill('Small green sticker inside battery lid');
+    await page.getByLabel(/Serial number last 4/i).fill('77Q9');
+    await page.getByRole('button', { name: /Continue/i }).click();
+
+    // Step 5: Review & submit
+    await expect(page.getByRole('heading', { name: /5\. Review/i })).toBeVisible();
+    await expect(page.getByText(uniqueTitle)).toBeVisible();
+    await page.getByRole('button', { name: /Publish lost report/i }).click();
+    await expect(page.getByRole('heading', { name: /Lost report published/i })).toBeVisible({
+      timeout: 15000,
+    });
+
+    // 3. View Item Detail & Verify Owner Edit Drawer persists updates
+    await page.getByRole('button', { name: /View published report/i }).click();
+    await page.waitForURL(/\/items\//, { timeout: 15000 });
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(uniqueTitle);
+    await expect(page.getByText('Matte Black / Blue Trim')).toBeVisible();
+    await expect(page.getByText('14:15')).toBeVisible();
+    await expect(page.getByText('77Q9')).toBeVisible();
+
+    await page.getByRole('button', { name: /Edit report/i }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    const updatedTitle = `${uniqueTitle} Edited`;
+    await page.getByRole('dialog').getByLabel(/Item name \*/i).fill(updatedTitle);
+    await page.getByRole('dialog').getByRole('button', { name: /Save changes/i }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(updatedTitle, {
+      timeout: 15000,
+    });
+
+    // 4. Verify server-side search & filter on /discover locates the updated listing
+    await page.goto(`/discover?q=${encodeURIComponent(updatedTitle)}`);
+    await expect(page.getByText(updatedTitle).first()).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(/Showing 1–1 of 1 listing/i)).toBeVisible();
+
+    // 5. Verify /report/found renders 5-step found workflow cleanly
+    await page.goto('/report/found');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(/Report a found item/i);
+
+    // 6. Verify /settings redirects cleanly to /profile?tab=settings & persists preferences
+    await page.goto('/settings');
+    await expect(page).toHaveURL(/\/profile\?tab=settings/);
+    await expect(page.getByRole('heading', { name: /Notification preferences/i })).toBeVisible();
+    const matchSwitch = page.getByRole('switch', { name: /Potential match alerts/i });
+    const initialChecked = await matchSwitch.getAttribute('aria-checked');
+    await matchSwitch.click();
+    await expect(matchSwitch).toHaveAttribute(
+      'aria-checked',
+      initialChecked === 'true' ? 'false' : 'true'
+    );
+    // Toggle back to clean baseline
+    await matchSwitch.click();
+
+    await page.getByRole('tab', { name: /Security & sign-in/i }).click();
+    await expect(page.getByRole('heading', { name: /Change password|Set account password/i })).toBeVisible();
+
+    await page.getByRole('tab', { name: /Privacy & data/i }).click();
+    await expect(page.getByRole('button', { name: /Delete account/i })).toBeVisible();
 
     expect(pageErrors).toEqual([]);
   });

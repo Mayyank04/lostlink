@@ -8,6 +8,10 @@ import {
 } from '@/lib/auth/tenant';
 import { encryptEvidence } from '@/lib/crypto/evidenceEncryption';
 import { validateSafeUrl } from '@/lib/security/ssrf';
+import {
+  extractStorageObjectKeyFromUrl,
+  verifyAndActivateStoredFile,
+} from '@/lib/storage/objectStorage';
 import { NotFoundError, AuthorizationError, ConflictError, ValidationError } from '@/lib/errors';
 import { ClaimStatus, ItemStatus, Prisma, UserRole } from '@prisma/client';
 import { prisma } from '@/lib/db';
@@ -113,6 +117,7 @@ export const claimService = {
     }
 
     let safeEvidenceFileUrl: string | null = null;
+    let verifiedEvidenceKey: string | null = null;
     if (input.evidenceFileUrl) {
       const check = validateSafeUrl(input.evidenceFileUrl, {
         allowedProtocols: ['https:', 'http:'],
@@ -122,6 +127,16 @@ export const claimService = {
         throw new ValidationError('Invalid ownership evidence file URL.');
       }
       safeEvidenceFileUrl = check.normalizedUrl || input.evidenceFileUrl;
+      const extractedKey = extractStorageObjectKeyFromUrl(safeEvidenceFileUrl, 'PRIVATE_EVIDENCE');
+      if (extractedKey) {
+        await verifyAndActivateStoredFile({
+          objectKey: extractedKey,
+          uploaderId: user.id,
+          collegeId: item.collegeId,
+          expectedVisibility: 'PRIVATE_EVIDENCE',
+        });
+        verifiedEvidenceKey = extractedKey;
+      }
     }
 
     // Enforce maxClaimsPerStudent platform setting
@@ -202,20 +217,16 @@ export const claimService = {
           },
         });
 
-        // Attach any private StoredFile reference to this claim for access-control enforcement
-        if (safeEvidenceFileUrl && safeEvidenceFileUrl.includes('key=')) {
-          try {
-            const parsedUrl = new URL(safeEvidenceFileUrl, 'http://localhost');
-            const key = parsedUrl.searchParams.get('key');
-            if (key) {
-              await tx.storedFile.updateMany({
-                where: { objectKey: key, uploaderId: user.id },
-                data: { claimId: claim.id, status: 'ATTACHED' },
-              });
-            }
-          } catch {
-            // Non-fatal
-          }
+        // Attach verified private StoredFile reference to this claim for access-control enforcement
+        if (verifiedEvidenceKey) {
+          await tx.storedFile.updateMany({
+            where: {
+              objectKey: verifiedEvidenceKey,
+              uploaderId: user.id,
+              visibility: 'PRIVATE_EVIDENCE',
+            },
+            data: { claimId: claim.id, status: 'ATTACHED' },
+          });
         }
 
         await tx.claimStatusHistory.create({

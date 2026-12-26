@@ -12,6 +12,8 @@ export interface PhotoUploaderProps {
   helperText?: string;
   isPrivate?: boolean;
   prefix?: string;
+  collegeId?: string;
+  onUploadedMeta?: (meta: { url: string; objectKey: string }) => void;
   customUploadHandler?: (file: File, onProgress: (pct: number) => void) => Promise<string>;
 }
 
@@ -102,6 +104,8 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
   helperText = 'Upload up to 3 clear JPEG, PNG, or WebP images (max 5 MB each). Photos are compressed and camera GPS/EXIF metadata is stripped automatically.',
   isPrivate = false,
   prefix = 'items',
+  collegeId,
+  onUploadedMeta,
   customUploadHandler,
 }) => {
   const [dragOver, setDragOver] = useState(false);
@@ -185,6 +189,7 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
           fileSize: processedFile.size,
           isPrivate,
           prefix,
+          ...(collegeId ? { collegeId } : {}),
         }),
       });
 
@@ -197,16 +202,17 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
         mode: 'supabase_signed' | 's3_presigned' | 'server_upload';
         uploadUrl: string;
         method: 'PUT' | 'POST';
+        objectKey: string;
         accessUrl: string;
       };
 
-      const finalUrl = await new Promise<string>((resolve, reject) => {
+      const uploadedResult = await new Promise<{ url: string; objectKey: string }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         updatePending(pendingId, { xhr, progress: 25 });
 
         xhr.upload.onprogress = (evt) => {
           if (evt.lengthComputable) {
-            const pct = Math.min(95, Math.round(25 + (evt.loaded / evt.total) * 70));
+            const pct = Math.min(90, Math.round(25 + (evt.loaded / evt.total) * 65));
             updatePending(pendingId, { progress: pct });
           }
         };
@@ -217,14 +223,14 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
               try {
                 const body = JSON.parse(xhr.responseText);
                 if (body?.url) {
-                  resolve(body.url);
+                  resolve({ url: body.url, objectKey: body.key || grant.objectKey });
                   return;
                 }
               } catch {
                 // fallback
               }
             }
-            resolve(grant.accessUrl);
+            resolve({ url: grant.accessUrl, objectKey: grant.objectKey });
           } else {
             let errMsg = `Upload failed (HTTP ${xhr.status})`;
             try {
@@ -245,6 +251,7 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
           formData.append('file', processedFile);
           formData.append('isPrivate', String(isPrivate));
           formData.append('prefix', prefix);
+          if (collegeId) formData.append('collegeId', collegeId);
           xhr.open('POST', grant.uploadUrl);
           xhr.send(formData);
         } else {
@@ -254,9 +261,28 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
         }
       });
 
+      // For direct presigned uploads, verify image magic bytes on the server before accepting
+      if (grant.mode !== 'server_upload') {
+        updatePending(pendingId, { progress: 95 });
+        const confirmRes = await fetch('/api/uploads/confirm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            objectKey: uploadedResult.objectKey,
+            isPrivate,
+            ...(collegeId ? { collegeId } : {}),
+          }),
+        });
+        if (!confirmRes.ok) {
+          const confirmErr = await confirmRes.json().catch(() => ({}));
+          throw new Error(confirmErr.error || 'Uploaded image failed verification.');
+        }
+      }
+
       removePending(pendingId);
       if (imagesRef.current.length < maxImages) {
-        const next = [...imagesRef.current, finalUrl];
+        onUploadedMeta?.(uploadedResult);
+        const next = [...imagesRef.current, uploadedResult.url];
         imagesRef.current = next;
         onChange(next);
       }

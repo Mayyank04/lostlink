@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
@@ -16,6 +16,8 @@ import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
 import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
+import { ProgressBar, StepIndicator } from '@/components/ui/Progress';
+import { InlineNotice } from '@/components/feedback/InlineNotice';
 import { PhotoUploader } from '@/components/reports/PhotoUploader';
 import {
   Check,
@@ -24,19 +26,49 @@ import {
   Building,
   Lock,
   ShieldCheck,
-  Target,
+  Sparkles,
   AlertTriangle,
   WifiOff,
   Save,
+  Plus,
+  Trash2,
+  Eye,
+  RotateCcw,
 } from 'lucide-react';
 
 interface MultiStepReportFormProps {
   reportType: ReportType;
 }
 
+interface CampusLocationOption {
+  id: string;
+  name: string;
+  building: string;
+  floorLabel?: string | null;
+  hasDesk: boolean;
+}
+
+const OTHER_LOCATION_VALUE = '__other__';
+
+const STEPS = [
+  { id: 'info', label: 'Item info' },
+  { id: 'location', label: 'Location & date' },
+  { id: 'media', label: 'Description & photos' },
+  { id: 'private', label: 'Private details' },
+  { id: 'review', label: 'Review & submit' },
+];
+
+function getTodayIsoDate(): string {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ reportType }) => {
   const router = useRouter();
-  const { user, activeCollege, allColleges } = useAuth();
+  const { user, activeCollege, activeCampus, allColleges } = useAuth();
   const { success, error } = useToast();
 
   const [step, setStep] = useState(1);
@@ -44,40 +76,99 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
   const [createdReport, setCreatedReport] = useState<ItemReport | null>(null);
   const [potentialMatchesCount, setPotentialMatchesCount] = useState<number>(0);
 
-  // Form State
+  // Step 1: Item information
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<ItemCategory>('electronics');
   const [brand, setBrand] = useState('');
   const [color, setColor] = useState('');
   const [secondaryColor, setSecondaryColor] = useState('');
-  const [publicDescription, setPublicDescription] = useState('');
 
+  // Step 2: Campus location, date & custody
   const [collegeId, setCollegeId] = useState(activeCollege.id || '');
   const selectedCollege = allColleges.find((c) => c.id === collegeId) || activeCollege;
-  const [campusId, setCampusId] = useState(selectedCollege.campuses?.[0]?.id || '');
+  const [campusId, setCampusId] = useState(
+    activeCampus?.id || selectedCollege.campuses?.[0]?.id || ''
+  );
+  const [campusLocations, setCampusLocations] = useState<CampusLocationOption[]>([]);
+  const [loadingLocations, setLoadingLocations] = useState(false);
+  const [selectedLocationId, setSelectedLocationId] = useState<string>('');
   const [locationBuilding, setLocationBuilding] = useState('');
   const [locationRoomOrSpecifics, setLocationRoomOrSpecifics] = useState('');
   const [dateOccurred, setDateOccurred] = useState('');
-  const [timeOccurred, setTimeOccurred] = useState('14:00');
-
-  const [images, setImages] = useState<string[]>([]);
+  const [timeOccurred, setTimeOccurred] = useState('');
   const [custodyStatus, setCustodyStatus] = useState<CustodyStatusType>('WITH_FINDER');
-  const [depositedWithOffice, setDepositedWithOffice] = useState(false);
   const [officeLocationNotes, setOfficeLocationNotes] = useState('');
-  const [finderQuestion, setFinderQuestion] = useState('');
+
+  // Step 3: Public description & photos
+  const [publicDescription, setPublicDescription] = useState('');
+  const [images, setImages] = useState<string[]>([]);
+  const [imageKeys, setImageKeys] = useState<Record<string, string>>({});
+
+  // Step 4: Private ownership details
   const [uniqueIdentifiers, setUniqueIdentifiers] = useState('');
   const [serialNumberSnippet, setSerialNumberSnippet] = useState('');
   const [privateNotes, setPrivateNotes] = useState('');
+  const [privateProofImages, setPrivateProofImages] = useState<string[]>([]);
+  const [finderQuestions, setFinderQuestions] = useState<string[]>(['']);
+
+  // Draft & Offline state
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
   const [idempotencyKey] = useState(
     () => `ll-${reportType}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
   );
-
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const draftStorageKey = `lostlink_report_draft_${reportType}`;
 
-  // Track online/offline connectivity and restore saved local draft on mount
+  const draftStorageKey = `lostlink_report_draft_v3_${user?.id || 'guest'}_${reportType}`;
+
+  // Synchronize collegeId and campusId once session resolves
+  useEffect(() => {
+    if (activeCollege?.id && !collegeId) {
+      setCollegeId(activeCollege.id);
+    }
+    if (!campusId) {
+      const nextCampus = activeCampus?.id || activeCollege?.campuses?.[0]?.id || '';
+      if (nextCampus) setCampusId(nextCampus);
+    }
+  }, [activeCollege, activeCampus, collegeId, campusId]);
+
+  // Set default date client-side to avoid SSR hydration mismatch
+  useEffect(() => {
+    if (!dateOccurred) {
+      setDateOccurred(getTodayIsoDate());
+    }
+  }, [dateOccurred]);
+
+  // Fetch database-backed campus locations whenever campusId changes
+  useEffect(() => {
+    if (!campusId) {
+      setCampusLocations([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingLocations(true);
+    fetch(`/api/campuses/${encodeURIComponent(campusId)}/locations`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled) {
+          const list = Array.isArray(data?.locations) ? (data.locations as CampusLocationOption[]) : [];
+          setCampusLocations(list);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCampusLocations([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingLocations(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [campusId]);
+
+  // Track online/offline state and restore user-scoped non-sensitive local draft
   useEffect(() => {
     if (typeof window === 'undefined') return;
     setIsOffline(!navigator.onLine);
@@ -94,13 +185,22 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
         if (parsed.category) setCategory(parsed.category);
         if (parsed.brand) setBrand(parsed.brand);
         if (parsed.color) setColor(parsed.color);
+        if (parsed.secondaryColor) setSecondaryColor(parsed.secondaryColor);
         if (parsed.publicDescription) setPublicDescription(parsed.publicDescription);
+        if (parsed.selectedLocationId) setSelectedLocationId(parsed.selectedLocationId);
         if (parsed.locationBuilding) setLocationBuilding(parsed.locationBuilding);
         if (parsed.locationRoomOrSpecifics) setLocationRoomOrSpecifics(parsed.locationRoomOrSpecifics);
-        if (parsed.savedAt) setDraftSavedAt(parsed.savedAt);
+        if (parsed.dateOccurred) setDateOccurred(parsed.dateOccurred);
+        if (parsed.timeOccurred) setTimeOccurred(parsed.timeOccurred);
+        if (parsed.custodyStatus) setCustodyStatus(parsed.custodyStatus);
+        if (parsed.officeLocationNotes) setOfficeLocationNotes(parsed.officeLocationNotes);
+        if (parsed.savedAt) {
+          setDraftSavedAt(parsed.savedAt);
+          setDraftRestored(true);
+        }
       }
     } catch {
-      // Ignore corrupt draft
+      // Ignore malformed draft
     }
 
     return () => {
@@ -109,7 +209,7 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
     };
   }, [draftStorageKey]);
 
-  // Persist non-sensitive form fields locally as an offline-resilient draft
+  // Auto-save non-sensitive fields locally (never persists private ownership clues to localStorage)
   useEffect(() => {
     if (typeof window === 'undefined' || createdReport) return;
     if (!title.trim() && !publicDescription.trim() && !locationBuilding.trim()) return;
@@ -127,9 +227,15 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
             category,
             brand,
             color,
+            secondaryColor,
             publicDescription,
+            selectedLocationId,
             locationBuilding,
             locationRoomOrSpecifics,
+            dateOccurred,
+            timeOccurred,
+            custodyStatus,
+            officeLocationNotes,
             savedAt,
           })
         );
@@ -137,7 +243,7 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
       } catch {
         // Ignore storage quota errors
       }
-    }, 800);
+    }, 700);
 
     return () => clearTimeout(timer);
   }, [
@@ -147,44 +253,101 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
     category,
     brand,
     color,
+    secondaryColor,
     publicDescription,
+    selectedLocationId,
     locationBuilding,
     locationRoomOrSpecifics,
+    dateOccurred,
+    timeOccurred,
+    custodyStatus,
+    officeLocationNotes,
   ]);
 
-  // Set default date client-side to avoid UTC SSR hydration mismatch
-  useEffect(() => {
-    if (!dateOccurred) {
-      const now = new Date();
-      const yyyy = now.getFullYear();
-      const mm = String(now.getMonth() + 1).padStart(2, '0');
-      const dd = String(now.getDate()).padStart(2, '0');
-      setDateOccurred(`${yyyy}-${mm}-${dd}`);
+  const handleClearDraft = useCallback(() => {
+    try {
+      window.localStorage.removeItem(draftStorageKey);
+    } catch {
+      // ignore
     }
-  }, [dateOccurred]);
+    setTitle('');
+    setCategory('electronics');
+    setBrand('');
+    setColor('');
+    setSecondaryColor('');
+    setSelectedLocationId('');
+    setLocationBuilding('');
+    setLocationRoomOrSpecifics('');
+    setDateOccurred(getTodayIsoDate());
+    setTimeOccurred('');
+    setCustodyStatus('WITH_FINDER');
+    setOfficeLocationNotes('');
+    setPublicDescription('');
+    setImages([]);
+    setImageKeys({});
+    setUniqueIdentifiers('');
+    setSerialNumberSnippet('');
+    setPrivateNotes('');
+    setPrivateProofImages([]);
+    setFinderQuestions(['']);
+    setDraftSavedAt(null);
+    setDraftRestored(false);
+    setErrors({});
+    setStep(1);
+  }, [draftStorageKey]);
 
-  // Synchronize collegeId and campusId once activeCollege resolves from session
-  useEffect(() => {
-    if (activeCollege?.id && !collegeId) {
-      setCollegeId(activeCollege.id);
+  const handleSelectCampusLocation = (val: string) => {
+    setSelectedLocationId(val);
+    if (val === OTHER_LOCATION_VALUE) {
+      setLocationBuilding('');
+      return;
     }
-    if (activeCollege?.campuses?.length > 0 && !campusId) {
-      setCampusId(activeCollege.campuses[0].id);
+    const found = campusLocations.find((l) => l.id === val);
+    if (found) {
+      setLocationBuilding(
+        found.building && found.building !== found.name
+          ? `${found.name} (${found.building})`
+          : found.name
+      );
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next.locationBuilding;
+        return next;
+      });
     }
-  }, [activeCollege, collegeId, campusId]);
+  };
 
-  const validateStep = (currentStep: number): boolean => {
+  const validateStep = (targetStep: number): boolean => {
     const newErrors: Record<string, string> = {};
 
-    if (currentStep === 1) {
-      if (!title.trim()) newErrors.title = 'Item title is required';
-      if (!color.trim()) newErrors.color = 'Primary color is required';
-      if (!publicDescription.trim() || publicDescription.trim().length < 15) {
-        newErrors.publicDescription = 'Please provide at least 15 characters describing the item';
+    if (targetStep === 1) {
+      if (!title.trim() || title.trim().length < 2) {
+        newErrors.title = 'Enter a clear item name (at least 2 characters).';
       }
-    } else if (currentStep === 2) {
-      if (!locationBuilding.trim()) newErrors.locationBuilding = 'Building or campus facility is required';
-      if (!dateOccurred) newErrors.dateOccurred = 'Date is required';
+      if (!color.trim()) {
+        newErrors.color = 'Primary color helps peers spot the item quickly.';
+      }
+    } else if (targetStep === 2) {
+      if (!locationBuilding.trim() || locationBuilding.trim().length < 2) {
+        newErrors.locationBuilding = 'Select a campus location or enter the building/area.';
+      }
+      if (!dateOccurred) {
+        newErrors.dateOccurred = 'Enter the approximate date.';
+      } else if (dateOccurred > getTodayIsoDate()) {
+        newErrors.dateOccurred = 'Date cannot be in the future.';
+      }
+    } else if (targetStep === 3) {
+      if (!publicDescription.trim() || publicDescription.trim().length < 15) {
+        newErrors.publicDescription =
+          'Write at least 15 characters describing the exterior appearance.';
+      }
+    } else if (targetStep === 4) {
+      if (reportType === 'found') {
+        const nonEmpty = finderQuestions.map((q) => q.trim()).filter(Boolean);
+        if (nonEmpty.some((q) => q.length < 3)) {
+          newErrors.finderQuestions = 'Each verification question must be at least 3 characters.';
+        }
+      }
     }
 
     setErrors(newErrors);
@@ -193,23 +356,39 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
 
   const nextStep = () => {
     if (validateStep(step)) {
-      setStep((prev) => Math.min(4, prev + 1));
+      setStep((prev) => Math.min(5, prev + 1));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
   const prevStep = () => {
+    setErrors({});
     setStep((prev) => Math.max(1, prev - 1));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSubmit = async () => {
     if (isSubmitting) return;
-    if (!validateStep(1) || !validateStep(2)) return;
+    if (!validateStep(1)) {
+      setStep(1);
+      return;
+    }
+    if (!validateStep(2)) {
+      setStep(2);
+      return;
+    }
+    if (!validateStep(3)) {
+      setStep(3);
+      return;
+    }
+    if (!validateStep(4)) {
+      setStep(4);
+      return;
+    }
 
     const resolvedCollegeId = collegeId || activeCollege.id;
     if (!resolvedCollegeId) {
-      error('Institution Required', 'No active verified college was found for your account.');
+      error('Institution required', 'No active verified campus was found for your account.');
       return;
     }
 
@@ -217,6 +396,21 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
     try {
       const prefix = reportType === 'lost' ? 'LL' : 'FD';
       const referenceNumber = generateReferenceNumber(prefix);
+      const validLocationId =
+        selectedLocationId && selectedLocationId !== OTHER_LOCATION_VALUE
+          ? selectedLocationId
+          : undefined;
+      const cleanedQuestions =
+        reportType === 'found'
+          ? finderQuestions.map((q) => q.trim()).filter((q) => q.length >= 3).slice(0, 3)
+          : undefined;
+
+      const hasPrivateDetails = Boolean(
+        uniqueIdentifiers.trim() ||
+          serialNumberSnippet.trim() ||
+          privateNotes.trim() ||
+          privateProofImages[0]
+      );
 
       const newReport: ItemReport = {
         id: `rep-${Date.now()}`,
@@ -230,27 +424,29 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
         publicDescription: publicDescription.trim(),
         collegeId: resolvedCollegeId,
         campusId: campusId || selectedCollege.campuses?.[0]?.id || '',
+        locationId: validLocationId,
         locationBuilding: locationBuilding.trim(),
         locationRoomOrSpecifics: locationRoomOrSpecifics.trim() || undefined,
         dateOccurred,
-        timeOccurred: timeOccurred || undefined,
+        timeOccurred: timeOccurred.trim() || undefined,
         images,
+        imageKeys,
         custodyStatus: reportType === 'found' ? custodyStatus : 'WITH_FINDER',
         finderDepositedWithOffice:
-          custodyStatus === 'DEPOSITED_SECURITY_DESK' ||
-          custodyStatus === 'DEPOSITED_LOST_FOUND_OFFICE' ||
-          depositedWithOffice,
+          reportType === 'found' &&
+          (custodyStatus === 'DEPOSITED_SECURITY_DESK' ||
+            custodyStatus === 'DEPOSITED_LOST_FOUND_OFFICE'),
         officeLocationNotes: officeLocationNotes.trim() || undefined,
-        finderQuestions:
-          reportType === 'found' && finderQuestion.trim().length >= 5
-            ? [finderQuestion.trim()]
-            : undefined,
+        finderQuestions: cleanedQuestions && cleanedQuestions.length > 0 ? cleanedQuestions : undefined,
         idempotencyKey,
-        privateEvidence: {
-          uniqueIdentifiers: uniqueIdentifiers.trim() || undefined,
-          serialNumberSnippet: serialNumberSnippet.trim() || undefined,
-          privateNotes: privateNotes.trim() || undefined,
-        },
+        privateEvidence: hasPrivateDetails
+          ? {
+              uniqueIdentifiers: uniqueIdentifiers.trim() || undefined,
+              serialNumberSnippet: serialNumberSnippet.trim() || undefined,
+              privateNotes: privateNotes.trim() || undefined,
+              proofOfPurchaseUrl: privateProofImages[0] || undefined,
+            }
+          : undefined,
         reporterId: user?.id || '',
         reporterName: user?.name || '',
         reporterEmail: user?.email || '',
@@ -267,7 +463,7 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
       try {
         window.localStorage.removeItem(draftStorageKey);
       } catch {
-        // Ignore
+        // ignore
       }
 
       try {
@@ -278,13 +474,13 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
       }
 
       success(
-        `${reportType === 'lost' ? 'Lost Item' : 'Found Item'} Reported`,
-        `Reference: ${created.referenceNumber}. Your report is active.`
+        `${reportType === 'lost' ? 'Lost item' : 'Found item'} published`,
+        `Reference: ${created.referenceNumber}. Your campus report is now live.`
       );
     } catch (e: unknown) {
       error(
-        'Submission Error',
-        e instanceof Error ? e.message : 'Failed to save report. Please verify your inputs.'
+        'Submission error',
+        e instanceof Error ? e.message : 'Failed to submit report. Please review your details.'
       );
     } finally {
       setIsSubmitting(false);
@@ -293,63 +489,63 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
 
   if (createdReport) {
     return (
-      <div className="max-w-xl mx-auto p-6 sm:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center space-y-6">
-        <div className="w-14 h-14 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mx-auto">
-          <Check className="w-7 h-7 stroke-[2.5]" />
+      <div className="rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] p-7 sm:p-9 text-center space-y-6">
+        <div className="w-14 h-14 rounded-2xl bg-[var(--ll-success-bg)] text-[var(--ll-success)] flex items-center justify-center mx-auto">
+          <Check className="w-7 h-7 stroke-[2.5]" aria-hidden="true" />
         </div>
 
         <div className="space-y-2">
-          <span className="font-mono text-xs px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold">
+          <span className="inline-block font-mono text-[12px] px-3 py-1 rounded-full bg-[var(--ll-surface-subtle)] text-[var(--ll-ink)] font-semibold tabular-nums">
             {createdReport.referenceNumber}
           </span>
-          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
-            {reportType === 'lost' ? 'Lost Report Published' : 'Found Property Registered'}
+          <h2 className="font-display text-[24px] font-extrabold text-[var(--ll-ink)] tracking-[-0.02em]">
+            {reportType === 'lost' ? 'Lost report published' : 'Found item listed'}
           </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
-            Your listing is recorded within your institution&apos;s campus directory and evaluated for matching reports.
+          <p className="text-[14.5px] text-[var(--ll-ink-muted)] max-w-md mx-auto leading-relaxed">
+            Your listing is live in your verified campus directory and has been checked against active reports.
           </p>
         </div>
 
         {potentialMatchesCount > 0 && (
-          <div className="p-4 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 text-left flex items-start gap-3">
-            <Target className="w-5 h-5 text-brandTeal-700 shrink-0 mt-0.5" />
+          <div className="p-4 rounded-xl bg-[var(--ll-info-bg)] border border-[var(--ll-info-border)] text-left flex items-start gap-3">
+            <Sparkles className="w-5 h-5 text-[#163D30] dark:text-[#DAF69A] shrink-0 mt-0.5" aria-hidden="true" />
             <div>
-              <p className="text-xs font-bold text-brandTeal-900 dark:text-brandTeal-200">
-                {potentialMatchesCount} potential {potentialMatchesCount === 1 ? 'match' : 'matches'} detected
+              <p className="text-[14px] font-bold text-[var(--ll-ink)]">
+                {potentialMatchesCount} potential {potentialMatchesCount === 1 ? 'match' : 'matches'} found right away
               </p>
-              <p className="text-xs text-brandTeal-800 dark:text-brandTeal-300 mt-0.5">
-                Existing campus reports align closely with your submission.
+              <p className="text-[13px] text-[var(--ll-ink-muted)] mt-0.5">
+                Existing campus reports closely resemble what you just posted.
               </p>
             </div>
           </div>
         )}
 
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
           <Button
             type="button"
             variant="primary"
             onClick={() => router.push(`/items/${createdReport.id}`)}
-            className="w-full sm:w-auto text-xs"
+            className="w-full sm:w-auto"
           >
-            View Published Report
+            View published report
           </Button>
           {potentialMatchesCount > 0 ? (
             <Button
               type="button"
-              variant="secondary"
+              variant="accent"
               onClick={() => router.push('/matches')}
-              className="w-full sm:w-auto text-xs"
+              className="w-full sm:w-auto"
             >
-              Review Matches ({potentialMatchesCount})
+              Review matches ({potentialMatchesCount})
             </Button>
           ) : (
             <Button
               type="button"
               variant="outline"
               onClick={() => router.push('/discover')}
-              className="w-full sm:w-auto text-xs"
+              className="w-full sm:w-auto"
             >
-              Browse Directory
+              Explore campus directory
             </Button>
           )}
         </div>
@@ -357,117 +553,111 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
     );
   }
 
-  const stepsList = [
-    { number: 1, title: 'Item Details' },
-    { number: 2, title: 'Location & Time' },
-    { number: 3, title: 'Photos & Proof' },
-    { number: 4, title: 'Review & Publish' },
-  ];
+  const showCustomBuildingInput =
+    campusLocations.length === 0 || selectedLocationId === OTHER_LOCATION_VALUE;
+  const custodyLabel =
+    CUSTODY_STATUS_OPTIONS.find((opt) => opt.id === custodyStatus)?.label || custodyStatus;
+  const configuredQuestions = finderQuestions.map((q) => q.trim()).filter(Boolean);
+  const hasPrivateSummary = Boolean(
+    uniqueIdentifiers.trim() ||
+      serialNumberSnippet.trim() ||
+      privateNotes.trim() ||
+      privateProofImages.length > 0 ||
+      configuredQuestions.length > 0
+  );
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
-      {/* Progress Stepper */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
-        <div className="flex items-center justify-between">
-          {stepsList.map((s, idx) => {
-            const isCompleted = step > s.number;
-            const isCurrent = step === s.number;
-            return (
-              <React.Fragment key={s.number}>
-                <div className="flex items-center gap-2">
-                  <div
-                    className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-colors ${
-                      isCompleted
-                        ? 'bg-brandTeal-700 text-white'
-                        : isCurrent
-                        ? 'bg-brandTeal-100 text-brandTeal-800 border-2 border-brandTeal-700 dark:bg-brandTeal-950 dark:text-brandTeal-300'
-                        : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
-                    }`}
-                  >
-                    {isCompleted ? <Check className="w-3.5 h-3.5" /> : s.number}
-                  </div>
-                  <span
-                    className={`hidden sm:inline text-xs font-semibold ${
-                      isCurrent
-                        ? 'text-slate-900 dark:text-white'
-                        : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    {s.title}
-                  </span>
-                </div>
-                {idx < stepsList.length - 1 && (
-                  <div
-                    className={`flex-1 h-0.5 mx-2 rounded ${
-                      step > s.number ? 'bg-brandTeal-600' : 'bg-slate-200 dark:bg-slate-800'
-                    }`}
-                  />
-                )}
-              </React.Fragment>
-            );
-          })}
+    <div className="space-y-6">
+      {/* 5-Step Progress Indicator (compact bar on mobile, full stepper on tablet/desktop) */}
+      <div className="rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] p-4 sm:p-5">
+        <div className="sm:hidden space-y-2.5">
+          <div className="flex items-center justify-between gap-2 text-[13px]">
+            <span className="font-semibold text-[var(--ll-ink)]">
+              Step {step} of {STEPS.length}: {STEPS[step - 1]?.label}
+            </span>
+            <span className="font-mono text-[12px] text-[var(--ll-ink-muted)] tabular-nums">
+              {Math.round((step / STEPS.length) * 100)}%
+            </span>
+          </div>
+          <ProgressBar
+            value={(step / STEPS.length) * 100}
+            size="sm"
+            label={`Step ${step} of ${STEPS.length}`}
+          />
+        </div>
+        <div className="hidden sm:block">
+          <StepIndicator steps={STEPS} currentStep={step - 1} />
         </div>
       </div>
 
-      {/* Step Container */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
+      {/* Main Step Form Surface */}
+      <div className="rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] p-6 sm:p-8 space-y-6">
         {(isOffline || draftSavedAt) && (
           <div
             role="status"
-            className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs ${
+            className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border text-[13px] ${
               isOffline
-                ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
-                : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                ? 'bg-[var(--ll-warning-bg)] border-[var(--ll-warning-border)] text-[var(--ll-ink)]'
+                : 'bg-[var(--ll-bg)] border-[var(--ll-border)] text-[var(--ll-ink-muted)]'
             }`}
           >
             <span className="flex items-center gap-2 font-medium">
               {isOffline ? (
                 <>
-                  <WifiOff className="w-3.5 h-3.5 shrink-0" />
-                  Offline — your draft is saved locally on this device and will not be submitted until you reconnect.
+                  <WifiOff className="w-4 h-4 text-[var(--ll-warning)] shrink-0" aria-hidden="true" />
+                  Offline — your non-sensitive draft is saved locally until you reconnect.
                 </>
               ) : (
                 <>
-                  <Save className="w-3.5 h-3.5 shrink-0" />
-                  Draft auto-saved locally at {draftSavedAt} (not submitted yet).
+                  <Save className="w-4 h-4 text-[#163D30] dark:text-[#DAF69A] shrink-0" aria-hidden="true" />
+                  {draftRestored ? `Draft restored (saved ${draftSavedAt}).` : `Draft saved locally at ${draftSavedAt}.`}
                 </>
               )}
             </span>
+
+            {draftSavedAt && (
+              <button
+                type="button"
+                onClick={handleClearDraft}
+                className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[var(--ll-ink)] hover:text-[var(--ll-danger)] transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                Clear draft
+              </button>
+            )}
           </div>
         )}
 
+        {/* STEP 1: ITEM INFORMATION */}
         {step === 1 && (
-          <div className="space-y-4">
-            <div className="pb-3 border-b border-slate-100 dark:border-slate-800">
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                Step 1: Item Identification
+          <div className="space-y-5">
+            <div className="pb-3 border-b border-[var(--ll-border)]">
+              <h2 className="font-display text-[20px] font-bold text-[var(--ll-ink)]">
+                1. Item information
               </h2>
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                Provide clear public details so peers and campus staff can recognize the item.
+              <p className="text-[13.5px] text-[var(--ll-ink-muted)] mt-0.5">
+                Start with clear public traits so peers can recognize it right away.
               </p>
             </div>
 
             {reportType === 'found' && (
-              <div className="p-3.5 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-950 dark:text-amber-200 flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
-                <p className="leading-relaxed">
-                  <strong>Campus Safety Notice:</strong> Do not touch or move unattended bags, chemical containers, sharp objects, or any potentially hazardous item — notify campus security immediately instead. For wallets, ID cards, or high-value electronics, deposit at the approved security desk whenever possible.
-                </p>
-              </div>
+              <InlineNotice tone="warning" title="Campus safety reminder">
+                Do not touch or move unattended bags, chemical containers, sharp objects, or hazardous items — alert campus security directly. For wallets, ID cards, or laptops, deposit at the approved security desk whenever possible.
+              </InlineNotice>
             )}
 
             <Input
-              label="Item Title / Name *"
-              placeholder="e.g. Black Wireless Earbuds, Scientific Calculator, Student ID Card"
+              label="Item name *"
+              placeholder="e.g. Black Sony Wireless Earbuds, Casio Scientific Calculator"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               error={errors.title}
-              helperText="Include device model or noticeable exterior type."
+              helperText="Include the model or noticeable exterior style."
             />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Select
-                label="Item Category *"
+                label="Category *"
                 value={category}
                 onChange={(e) => setCategory(e.target.value as ItemCategory)}
               >
@@ -479,7 +669,7 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
               </Select>
 
               <Input
-                label="Brand / Manufacturer (Optional)"
+                label="Brand / manufacturer (optional)"
                 placeholder="e.g. Apple, Sony, Casio, Milton"
                 value={brand}
                 onChange={(e) => setBrand(e.target.value)}
@@ -487,325 +677,538 @@ export const MultiStepReportForm: React.FC<MultiStepReportFormProps> = ({ report
             </div>
 
             {ITEM_CATEGORY_MAP[category]?.privacyWarning && (
-              <div className="p-3.5 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/30 text-xs text-blue-950 dark:text-blue-200 flex items-start gap-2.5">
-                <Lock className="w-4 h-4 text-brandBlue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-                <p className="leading-relaxed">{ITEM_CATEGORY_MAP[category].privacyWarning}</p>
-              </div>
+              <InlineNotice tone="info" title="Protect sensitive numbers">
+                {ITEM_CATEGORY_MAP[category].privacyWarning}
+              </InlineNotice>
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
-                label="Primary Color *"
-                placeholder="e.g. Space Gray, Navy Blue, Silver"
+                label="Primary color *"
+                placeholder="e.g. Matte Black, Navy Blue, Silver"
                 value={color}
                 onChange={(e) => setColor(e.target.value)}
                 error={errors.color}
               />
 
               <Input
-                label="Secondary Accent Color (Optional)"
-                placeholder="e.g. Teal Lanyard, Red Zipper"
+                label="Secondary or accent color (optional)"
+                placeholder="e.g. Lime strap, White logo"
                 value={secondaryColor}
                 onChange={(e) => setSecondaryColor(e.target.value)}
               />
             </div>
-
-            <Textarea
-              label="Public Description *"
-              placeholder="Describe general appearance and non-private exterior traits..."
-              rows={4}
-              value={publicDescription}
-              onChange={(e) => setPublicDescription(e.target.value)}
-              error={errors.publicDescription}
-              helperText="Do not include unlock passcodes, full phone numbers, or private identifying marks."
-            />
           </div>
         )}
 
+        {/* STEP 2: CAMPUS LOCATION & DATE */}
         {step === 2 && (
-          <div className="space-y-4">
-            <div className="pb-3 border-b border-slate-100 dark:border-slate-800">
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                Step 2: Campus Location &amp; Timestamp
+          <div className="space-y-5">
+            <div className="pb-3 border-b border-[var(--ll-border)]">
+              <h2 className="font-display text-[20px] font-bold text-[var(--ll-ink)]">
+                2. Campus location &amp; date
               </h2>
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                Where and when was this item last seen or found?
+              <p className="text-[13.5px] text-[var(--ll-ink-muted)] mt-0.5">
+                Where and when was this item {reportType === 'lost' ? 'last seen' : 'found'}?
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Verified Institution *
-                </label>
-                <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2 truncate">
-                    <Building className="w-4 h-4 text-brandTeal-600 shrink-0" />
-                    <span className="font-semibold text-slate-900 dark:text-white truncate">
-                      {activeCollege.name}
-                    </span>
-                  </div>
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 flex items-center gap-0.5 shrink-0">
-                    <ShieldCheck className="w-3 h-3" /> Verified
+                <span className="block text-[13px] font-medium text-[var(--ll-ink)] mb-1.5">
+                  Verified institution
+                </span>
+                <div className="min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-bg)] flex items-center justify-between gap-2 text-[13.5px]">
+                  <span className="inline-flex items-center gap-2 font-semibold text-[var(--ll-ink)] truncate">
+                    <Building className="w-4 h-4 text-[#163D30] dark:text-[#DAF69A] shrink-0" aria-hidden="true" />
+                    <span className="truncate">{activeCollege.name}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--ll-success-bg)] text-[var(--ll-success)] shrink-0">
+                    <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                    Verified
                   </span>
                 </div>
               </div>
 
-              <Select
-                label="Campus / Branch *"
-                value={campusId}
-                onChange={(e) => setCampusId(e.target.value)}
-              >
-                {selectedCollege.campuses?.length > 0 ? (
-                  selectedCollege.campuses.map((camp) => (
+              {selectedCollege.campuses && selectedCollege.campuses.length > 1 ? (
+                <Select
+                  label="Campus *"
+                  value={campusId}
+                  onChange={(e) => {
+                    setCampusId(e.target.value);
+                    setSelectedLocationId('');
+                    setLocationBuilding('');
+                  }}
+                >
+                  {selectedCollege.campuses.map((camp) => (
                     <option key={camp.id} value={camp.id}>
                       {camp.name}
                     </option>
-                  ))
-                ) : (
-                  <option value="">Main Campus</option>
-                )}
-              </Select>
+                  ))}
+                </Select>
+              ) : (
+                <div>
+                  <span className="block text-[13px] font-medium text-[var(--ll-ink)] mb-1.5">
+                    Campus
+                  </span>
+                  <div className="min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-bg)] flex items-center text-[13.5px] font-medium text-[var(--ll-ink)]">
+                    {activeCampus?.name || selectedCollege.campuses?.[0]?.name || 'Main Campus'}
+                  </div>
+                </div>
+              )}
             </div>
 
-            <Input
-              label="Campus Building / Facility *"
-              placeholder="e.g. Main Library, Engineering Block, Cafeteria"
-              value={locationBuilding}
-              onChange={(e) => setLocationBuilding(e.target.value)}
-              error={errors.locationBuilding}
-            />
+            {campusLocations.length > 0 && (
+              <Select
+                label="Campus location *"
+                value={selectedLocationId}
+                onChange={(e) => handleSelectCampusLocation(e.target.value)}
+                disabled={loadingLocations}
+                helperText="Choose an approved campus area or select Other to type a specific spot."
+              >
+                <option value="">Select a campus area...</option>
+                {campusLocations.map((loc) => (
+                  <option key={loc.id} value={loc.id}>
+                    {loc.name}
+                    {loc.building && loc.building !== loc.name ? ` — ${loc.building}` : ''}
+                    {loc.floorLabel ? ` (${loc.floorLabel})` : ''}
+                  </option>
+                ))}
+                <option value={OTHER_LOCATION_VALUE}>Other campus area / outdoor spot</option>
+              </Select>
+            )}
+
+            {showCustomBuildingInput && (
+              <Input
+                label="Building or campus area *"
+                placeholder="e.g. Main Library, Academic Block B, Cafeteria lawn"
+                value={locationBuilding}
+                onChange={(e) => setLocationBuilding(e.target.value)}
+                error={errors.locationBuilding}
+              />
+            )}
+
+            {!showCustomBuildingInput && errors.locationBuilding && (
+              <p className="text-[13px] font-medium text-[var(--ll-danger)]" role="alert">
+                {errors.locationBuilding}
+              </p>
+            )}
 
             <Input
-              label="Specific Room / Area (Optional)"
-              placeholder="e.g. 2nd Floor Quiet Study Area, Table near entrance"
+              label="Specific room, table, or landmark (optional)"
+              placeholder="e.g. 2nd floor study desk near power outlets"
               value={locationRoomOrSpecifics}
               onChange={(e) => setLocationRoomOrSpecifics(e.target.value)}
+              helperText="Never enter private hostel room numbers or home addresses."
             />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
-                label="Date Occurred *"
+                label={`Date ${reportType === 'lost' ? 'last seen' : 'found'} *`}
                 type="date"
+                max={getTodayIsoDate()}
                 value={dateOccurred}
                 onChange={(e) => setDateOccurred(e.target.value)}
                 error={errors.dateOccurred}
               />
 
               <Input
-                label="Approximate Time"
+                label="Approximate time (optional)"
                 type="time"
                 value={timeOccurred}
                 onChange={(e) => setTimeOccurred(e.target.value)}
               />
             </div>
-          </div>
-        )}
 
-        {step === 3 && (
-          <div className="space-y-5">
-            <div className="pb-3 border-b border-slate-100 dark:border-slate-800">
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                Step 3: Photographs &amp; Private Verification Clues
-              </h2>
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                Upload optional photos and confidential details used strictly to confirm true ownership.
-              </p>
-            </div>
-
-            <PhotoUploader images={images} onChange={setImages} />
-
-            {reportType === 'found' ? (
-              <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/40 dark:bg-blue-950/30 space-y-4">
+            {reportType === 'found' && (
+              <div className="p-4 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-bg)] space-y-4">
                 <Select
-                  label="Current Custody Status *"
+                  label="Current custody status *"
                   value={custodyStatus}
-                  onChange={(e) => {
-                    const next = e.target.value as CustodyStatusType;
-                    setCustodyStatus(next);
-                    setDepositedWithOffice(
-                      next === 'DEPOSITED_SECURITY_DESK' || next === 'DEPOSITED_LOST_FOUND_OFFICE'
-                    );
-                  }}
+                  onChange={(e) => setCustodyStatus(e.target.value as CustodyStatusType)}
                 >
-                  {CUSTODY_STATUS_OPTIONS.filter((o) => o.id !== 'RETURNED_TO_OWNER').map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
+                  {CUSTODY_STATUS_OPTIONS.filter((opt) => opt.id !== 'RETURNED_TO_OWNER').map(
+                    (opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    )
+                  )}
                 </Select>
 
                 {(custodyStatus === 'DEPOSITED_SECURITY_DESK' ||
                   custodyStatus === 'DEPOSITED_LOST_FOUND_OFFICE') && (
                   <Input
-                    label="Approved Custody Desk Notes (Optional)"
-                    placeholder="e.g. Left with Security Desk staff at Main Reception"
+                    label="Custody desk handover notes (optional)"
+                    placeholder="e.g. Left with front security staff at Main Gate Reception"
                     value={officeLocationNotes}
                     onChange={(e) => setOfficeLocationNotes(e.target.value)}
                   />
                 )}
-
-                <Input
-                  label="Optional Verification Question for Claimants"
-                  placeholder="e.g. What sticker or wallpaper is on the device?"
-                  value={finderQuestion}
-                  onChange={(e) => setFinderQuestion(e.target.value)}
-                  helperText="Withhold at least one unique detail so only the true owner can answer."
-                />
               </div>
-            ) : (
-              <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/40 dark:bg-amber-950/30 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
-                  <Lock className="w-4 h-4 text-amber-700" />
-                  <span>Private Ownership Evidence (Encrypted Escrow)</span>
-                </div>
-                <p className="text-xs text-amber-900/80 dark:text-amber-300 leading-relaxed">
-                  These details are encrypted at rest and never shown publicly or included in match explanations.
-                </p>
+            )}
+          </div>
+        )}
 
+        {/* STEP 3: DESCRIPTION & PHOTOS */}
+        {step === 3 && (
+          <div className="space-y-5">
+            <div className="pb-3 border-b border-[var(--ll-border)]">
+              <h2 className="font-display text-[20px] font-bold text-[var(--ll-ink)]">
+                3. Description &amp; photos
+              </h2>
+              <p className="text-[13.5px] text-[var(--ll-ink-muted)] mt-0.5">
+                Describe exterior traits visible to verified campus members and optionally attach photos.
+              </p>
+            </div>
+
+            <Textarea
+              label="Public description *"
+              placeholder="Describe general appearance, exterior accessories, or visible condition..."
+              rows={4}
+              value={publicDescription}
+              onChange={(e) => setPublicDescription(e.target.value)}
+              error={errors.publicDescription}
+              helperText="Hold back unique identifying marks, serial numbers, and lock-screen clues for Step 4."
+            />
+
+            <PhotoUploader
+              images={images}
+              onChange={setImages}
+              maxImages={3}
+              collegeId={collegeId || activeCollege.id || undefined}
+              onUploadedMeta={(meta) => {
+                setImageKeys((prev) => ({ ...prev, [meta.url]: meta.objectKey }));
+              }}
+              label="Public item photos (optional — up to 3)"
+              helperText="You can submit without a photo. If photographing an ID card or wallet, cover personal numbers or withhold the photo for private verification."
+            />
+          </div>
+        )}
+
+        {/* STEP 4: PRIVATE OWNERSHIP DETAILS */}
+        {step === 4 && (
+          <div className="space-y-5">
+            <div className="pb-3 border-b border-[var(--ll-border)]">
+              <h2 className="font-display text-[20px] font-bold text-[var(--ll-ink)]">
+                4. Private ownership details
+              </h2>
+              <p className="text-[13.5px] text-[var(--ll-ink-muted)] mt-0.5">
+                {reportType === 'lost'
+                  ? 'Encrypted details stored privately so campus staff or a finder can verify true ownership.'
+                  : 'Set verification questions or record a withheld detail so only the true owner can claim this item.'}
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[var(--ll-info-bg)] border border-[var(--ll-info-border)] flex items-start gap-3">
+              <Lock className="w-4 h-4 text-[#163D30] dark:text-[#DAF69A] shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="text-[13px] text-[var(--ll-ink-muted)] leading-relaxed">
+                <strong className="text-[var(--ll-ink)]">Never published on listings.</strong>{' '}
+                {reportType === 'lost'
+                  ? 'Your private ownership markers and proof image are encrypted at rest and never exposed in campus search.'
+                  : 'Withheld finder notes are encrypted at rest. Verification questions are shown only when someone initiates an ownership claim.'}
+              </p>
+            </div>
+
+            {reportType === 'lost' ? (
+              <div className="space-y-4">
                 <Input
-                  label="Unique Physical Marks / Stickers"
-                  placeholder="e.g. Small engraving on back, scratch near charging port"
+                  label="Unique physical marks, stickers, or wear (optional)"
+                  placeholder="e.g. Small scratch near charging port, green laptop sticker on lid"
                   value={uniqueIdentifiers}
                   onChange={(e) => setUniqueIdentifiers(e.target.value)}
                 />
 
                 <Input
-                  label="Serial Number Last 4 Characters"
+                  label="Serial number last 4 characters (optional)"
                   placeholder="e.g. Ending in 89F2"
                   value={serialNumberSnippet}
                   onChange={(e) => setSerialNumberSnippet(e.target.value)}
                 />
 
                 <Textarea
-                  label="Lock Screen or Interior Contents Clue"
-                  placeholder="e.g. Wallpaper description or distinct item inside front pocket"
+                  label="Lock-screen wallpaper or interior contents clue (optional)"
+                  placeholder="e.g. Mountain wallpaper, specific pen or notebook inside front pocket"
                   rows={2}
                   value={privateNotes}
                   onChange={(e) => setPrivateNotes(e.target.value)}
+                />
+
+                <PhotoUploader
+                  images={privateProofImages}
+                  onChange={setPrivateProofImages}
+                  maxImages={1}
+                  isPrivate={true}
+                  prefix="evidence"
+                  collegeId={collegeId || activeCollege.id || undefined}
+                  label="Private proof photo (optional — receipt or previous photo of item)"
+                  helperText="Saved to private access-controlled storage. Never shown in public search results."
+                />
+              </div>
+            ) : (
+              <div className="space-y-5">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13.5px] font-semibold text-[var(--ll-ink)]">
+                      Verification questions for claimants (optional, up to 3)
+                    </span>
+                    {finderQuestions.length < 3 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setFinderQuestions((prev) => [...prev, ''])}
+                      >
+                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        Add question
+                      </Button>
+                    )}
+                  </div>
+
+                  {finderQuestions.map((question, idx) => (
+                    <div key={`fq-${idx}`} className="flex items-start gap-2">
+                      <div className="flex-1">
+                        <Input
+                          label={`Question ${idx + 1}`}
+                          placeholder={
+                            idx === 0
+                              ? 'e.g. What sticker or case is on the back?'
+                              : idx === 1
+                              ? 'e.g. What items are inside the zippered pocket?'
+                              : 'e.g. What initials or engraving appear on it?'
+                          }
+                          value={question}
+                          onChange={(e) => {
+                            const next = [...finderQuestions];
+                            next[idx] = e.target.value;
+                            setFinderQuestions(next);
+                          }}
+                        />
+                      </div>
+                      {finderQuestions.length > 1 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Remove question ${idx + 1}`}
+                          onClick={() =>
+                            setFinderQuestions((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="mt-7 text-[var(--ll-ink-muted)] hover:text-[var(--ll-danger)]"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+
+                  {errors.finderQuestions && (
+                    <p className="text-[13px] font-medium text-[var(--ll-danger)]" role="alert">
+                      {errors.finderQuestions}
+                    </p>
+                  )}
+                </div>
+
+                <Textarea
+                  label="Private withheld detail for your own & campus staff reference (optional)"
+                  placeholder="Note a secret detail you saw on the item (e.g. lock-screen image or card name) so you can verify claims accurately..."
+                  rows={3}
+                  value={privateNotes}
+                  onChange={(e) => setPrivateNotes(e.target.value)}
+                  helperText="Encrypted and visible only to you and authorized campus administrators."
                 />
               </div>
             )}
           </div>
         )}
 
-        {step === 4 && (
+        {/* STEP 5: REVIEW & SUBMISSION */}
+        {step === 5 && (
           <div className="space-y-5">
-            <div className="pb-3 border-b border-slate-100 dark:border-slate-800">
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                Step 4: Review Your Report
+            <div className="pb-3 border-b border-[var(--ll-border)]">
+              <h2 className="font-display text-[20px] font-bold text-[var(--ll-ink)]">
+                5. Review &amp; submit
               </h2>
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                Confirm details before publishing to your campus directory.
+              <p className="text-[13.5px] text-[var(--ll-ink-muted)] mt-0.5">
+                Confirm what verified campus members will see versus what stays encrypted.
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-              <div className="p-3.5 flex items-start justify-between gap-2">
-                <div>
-                  <span className="text-slate-500">Item Title</span>
-                  <p className="font-bold text-slate-900 dark:text-white text-sm">{title}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setStep(1)}
-                  className="text-brandTeal-700 dark:text-brandTeal-400 font-semibold hover:underline"
-                >
-                  Edit
-                </button>
+            {/* Public Preview Block */}
+            <div className="rounded-xl border border-[var(--ll-border)] overflow-hidden">
+              <div className="px-4 py-3 bg-[var(--ll-surface-subtle)] border-b border-[var(--ll-border)] flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ll-ink)]">
+                  <Eye className="w-4 h-4 text-[#163D30] dark:text-[#DAF69A]" aria-hidden="true" />
+                  Visible to verified {selectedCollege.shortName || 'campus'} members
+                </span>
               </div>
 
-              <div className="p-3.5 grid grid-cols-2 gap-3">
-                <div>
-                  <span className="text-slate-500">Category</span>
-                  <p className="font-semibold text-slate-800 dark:text-slate-200">
-                    {ITEM_CATEGORY_MAP[category]?.label || category}
-                  </p>
+              <div className="divide-y divide-[var(--ll-border)] text-[13.5px]">
+                <div className="p-4 flex items-start justify-between gap-3">
+                  <div>
+                    <span className="text-[12px] text-[var(--ll-ink-muted)]">Item</span>
+                    <p className="font-display font-bold text-[16px] text-[var(--ll-ink)]">
+                      {title}
+                    </p>
+                    <p className="text-[13px] text-[var(--ll-ink-muted)] mt-0.5">
+                      {ITEM_CATEGORY_MAP[category]?.label || category} · {color}
+                      {secondaryColor ? ` / ${secondaryColor}` : ''}
+                      {brand ? ` · ${brand}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStep(1)}
+                    className="text-[13px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline shrink-0"
+                  >
+                    Edit
+                  </button>
                 </div>
-                <div>
-                  <span className="text-slate-500">Color &amp; Brand</span>
-                  <p className="font-semibold text-slate-800 dark:text-slate-200">
-                    {color} {brand ? `· ${brand}` : ''}
-                  </p>
-                </div>
-              </div>
 
-              <div className="p-3.5 flex items-start justify-between gap-2">
-                <div>
-                  <span className="text-slate-500">Campus Facility</span>
-                  <p className="font-semibold text-slate-800 dark:text-slate-200">
-                    {locationBuilding}
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    {selectedCollege.shortName || selectedCollege.name} · {dateOccurred}
-                  </p>
+                <div className="p-4 flex items-start justify-between gap-3">
+                  <div>
+                    <span className="text-[12px] text-[var(--ll-ink-muted)]">Location &amp; time</span>
+                    <p className="font-semibold text-[var(--ll-ink)]">
+                      {locationBuilding}
+                      {locationRoomOrSpecifics ? ` · ${locationRoomOrSpecifics}` : ''}
+                    </p>
+                    <p className="text-[13px] text-[var(--ll-ink-muted)] tabular-nums mt-0.5">
+                      {dateOccurred}
+                      {timeOccurred ? ` at ${timeOccurred}` : ''}
+                      {reportType === 'found' ? ` · ${custodyLabel}` : ''}
+                    </p>
+                    {reportType === 'found' && officeLocationNotes.trim() && (
+                      <p className="text-[12.5px] text-[var(--ll-ink-muted)] mt-1">
+                        Desk note: {officeLocationNotes.trim()}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    className="text-[13px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline shrink-0"
+                  >
+                    Edit
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setStep(2)}
-                  className="text-brandTeal-700 dark:text-brandTeal-400 font-semibold hover:underline"
-                >
-                  Edit
-                </button>
-              </div>
 
-              <div className="p-3.5">
-                <span className="text-slate-500">Public Description</span>
-                <p className="text-slate-700 dark:text-slate-300 mt-0.5 leading-relaxed">
-                  {publicDescription}
-                </p>
-              </div>
-
-              <div className="p-3.5 flex items-start justify-between gap-2">
-                <div>
-                  <span className="text-slate-500">Attached Photographs</span>
-                  <p className="font-semibold text-slate-800 dark:text-slate-200">
-                    {images.length} {images.length === 1 ? 'photo' : 'photos'} uploaded
-                  </p>
+                <div className="p-4 flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <span className="text-[12px] text-[var(--ll-ink-muted)]">
+                      Description &amp; photos ({images.length})
+                    </span>
+                    <p className="text-[var(--ll-ink)] leading-relaxed">{publicDescription}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStep(3)}
+                    className="text-[13px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline shrink-0"
+                  >
+                    Edit
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setStep(3)}
-                  className="text-brandTeal-700 dark:text-brandTeal-400 font-semibold hover:underline"
-                >
-                  Edit
-                </button>
               </div>
             </div>
 
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-400 flex items-start gap-2">
-              <ShieldCheck className="w-4 h-4 text-brandTeal-700 shrink-0 mt-0.5" />
+            {/* Private Verification Block */}
+            <div className="rounded-xl border border-[var(--ll-border)] overflow-hidden">
+              <div className="px-4 py-3 bg-[var(--ll-info-bg)] border-b border-[var(--ll-border)] flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#163D30] dark:text-[#DAF69A]">
+                  <Lock className="w-4 h-4" aria-hidden="true" />
+                  Private ownership verification (hidden from listings)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStep(4)}
+                  className="text-[13px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline shrink-0"
+                >
+                  Edit
+                </button>
+              </div>
+              <div className="p-4 text-[13.5px] text-[var(--ll-ink-muted)] space-y-1.5">
+                {!hasPrivateSummary ? (
+                  <p>No private verification details added. You can add them now or later by editing the report.</p>
+                ) : reportType === 'lost' ? (
+                  <>
+                    {uniqueIdentifiers.trim() && (
+                      <p>
+                        <strong className="text-[var(--ll-ink)]">Marks:</strong> {uniqueIdentifiers.trim()}
+                      </p>
+                    )}
+                    {serialNumberSnippet.trim() && (
+                      <p>
+                        <strong className="text-[var(--ll-ink)]">Serial snippet:</strong>{' '}
+                        <span className="font-mono">{serialNumberSnippet.trim()}</span>
+                      </p>
+                    )}
+                    {privateNotes.trim() && (
+                      <p>
+                        <strong className="text-[var(--ll-ink)]">Clue:</strong> {privateNotes.trim()}
+                      </p>
+                    )}
+                    {privateProofImages.length > 0 && (
+                      <p>
+                        <strong className="text-[var(--ll-ink)]">Private proof image:</strong> Attached (access-controlled)
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {configuredQuestions.length > 0 && (
+                      <div>
+                        <strong className="text-[var(--ll-ink)]">Claimant questions:</strong>
+                        <ul className="list-disc pl-5 mt-1 space-y-0.5">
+                          {configuredQuestions.map((q, idx) => (
+                            <li key={idx}>{q}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {privateNotes.trim() && (
+                      <p>
+                        <strong className="text-[var(--ll-ink)]">Withheld note:</strong> {privateNotes.trim()}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[var(--ll-bg)] border border-[var(--ll-border)] text-[13px] text-[var(--ll-ink-muted)] flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-[#163D30] dark:text-[#DAF69A] shrink-0 mt-0.5" aria-hidden="true" />
               <span>
-                By submitting this report, you confirm the details are accurate under your institution&apos;s student conduct standards.
+                By publishing, you confirm this report is accurate and follows your campus student conduct and safety guidelines.
               </span>
             </div>
           </div>
         )}
 
-        {/* Navigation Buttons */}
-        <div className="flex items-center justify-between pt-4 border-t border-slate-100 dark:border-slate-800">
+        {/* Step Navigation Footer */}
+        <div className="flex items-center justify-between gap-3 pt-4 border-t border-[var(--ll-border)]">
           {step > 1 ? (
-            <Button type="button" variant="outline" size="sm" onClick={prevStep} disabled={isSubmitting}>
-              <ChevronLeft className="w-4 h-4 mr-1" /> Back
+            <Button type="button" variant="outline" size="md" onClick={prevStep} disabled={isSubmitting}>
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+              Back
             </Button>
           ) : (
             <div />
           )}
 
-          {step < 4 ? (
-            <Button type="button" variant="primary" size="sm" onClick={nextStep}>
-              Next Step <ChevronRight className="w-4 h-4 ml-1" />
+          {step < 5 ? (
+            <Button type="button" variant="primary" size="md" onClick={nextStep}>
+              Continue
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </Button>
           ) : (
             <Button
               type="button"
               variant="primary"
               size="md"
-              onClick={handleSubmit}
+              onClick={() => void handleSubmit()}
               isLoading={isSubmitting}
-              disabled={isSubmitting}
+              disabled={isSubmitting || isOffline}
             >
-              Publish {reportType === 'lost' ? 'Lost Report' : 'Found Property'}
+              {reportType === 'lost' ? 'Publish lost report' : 'Publish found report'}
             </Button>
           )}
         </div>

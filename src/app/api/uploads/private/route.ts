@@ -32,65 +32,69 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // 1. Authorization lookup across StoredFile, ItemImage, and Claim ownership
+    // 1. Authoritative authorization strictly via StoredFile (PRIVATE_EVIDENCE only).
+    // Never fall back to unvalidated ItemImage rows (closes C-1 cross-user exfiltration vector).
+    const storedFile = await prisma.storedFile.findUnique({
+      where: { objectKey: rawKey },
+    });
+
+    if (
+      !storedFile ||
+      storedFile.status === 'DELETED' ||
+      storedFile.visibility !== 'PRIVATE_EVIDENCE'
+    ) {
+      return NextResponse.json(
+        { error: 'Access denied: Private evidence file is unavailable or unauthorized.' },
+        { status: 403 }
+      );
+    }
+
     let isAuthorized = user.role === UserRole.PLATFORM_ADMIN;
 
     if (!isAuthorized) {
-      const storedFile = await prisma.storedFile.findUnique({
-        where: { objectKey: rawKey },
-      });
-
-      if (storedFile) {
-        if (storedFile.uploaderId === user.id) {
+      if (storedFile.uploaderId === user.id) {
+        isAuthorized = true;
+      } else if (storedFile.collegeId && isCollegeAdminFor(user, storedFile.collegeId)) {
+        isAuthorized = true;
+      } else if (storedFile.itemId) {
+        const item = await prisma.item.findUnique({
+          where: { id: storedFile.itemId },
+          select: { reporterId: true, collegeId: true },
+        });
+        if (item && (item.reporterId === user.id || isCollegeAdminFor(user, item.collegeId))) {
           isAuthorized = true;
-        } else if (storedFile.collegeId && isCollegeAdminFor(user, storedFile.collegeId)) {
+        }
+      } else if (storedFile.claimId) {
+        const claim = await prisma.claim.findUnique({
+          where: { id: storedFile.claimId },
+          include: { item: { select: { reporterId: true, collegeId: true } } },
+        });
+        if (
+          claim &&
+          (claim.claimantId === user.id ||
+            claim.item.reporterId === user.id ||
+            isCollegeAdminFor(user, claim.item.collegeId))
+        ) {
           isAuthorized = true;
-        } else if (storedFile.itemId) {
-          const item = await prisma.item.findUnique({
-            where: { id: storedFile.itemId },
-            select: { reporterId: true, collegeId: true },
-          });
-          if (item && (item.reporterId === user.id || isCollegeAdminFor(user, item.collegeId))) {
-            isAuthorized = true;
-          }
-        } else if (storedFile.claimId) {
-          const claim = await prisma.claim.findUnique({
-            where: { id: storedFile.claimId },
-            include: { item: { select: { reporterId: true, collegeId: true } } },
-          });
-          if (
-            claim &&
-            (claim.claimantId === user.id ||
-              claim.item.reporterId === user.id ||
-              isCollegeAdminFor(user, claim.item.collegeId))
-          ) {
-            isAuthorized = true;
-          }
         }
       }
 
-      if (!isAuthorized) {
-        const itemImage = await prisma.itemImage.findFirst({
-          where: { objectKey: rawKey },
-          include: {
-            item: {
-              select: {
-                reporterId: true,
-                collegeId: true,
-                claims: { select: { claimantId: true } },
-              },
-            },
+      // Allow the finder or institutional admin of an item claimed by storedFile.uploaderId
+      // when an older claim referenced the uploader's private file before claimId linkage.
+      if (!isAuthorized && !storedFile.itemId && !storedFile.claimId) {
+        const uploaderClaims = await prisma.claim.findMany({
+          where: { claimantId: storedFile.uploaderId },
+          select: {
+            id: true,
+            item: { select: { reporterId: true, collegeId: true } },
           },
+          take: 25,
         });
-
-        if (itemImage) {
-          if (
-            itemImage.uploaderId === user.id ||
-            itemImage.item.reporterId === user.id ||
-            isCollegeAdminFor(user, itemImage.item.collegeId)
-          ) {
-            isAuthorized = true;
-          }
+        const isAuthorizedClaimReviewer = uploaderClaims.some(
+          (c) => c.item.reporterId === user.id || isCollegeAdminFor(user, c.item.collegeId)
+        );
+        if (isAuthorizedClaimReviewer) {
+          isAuthorized = true;
         }
       }
     }

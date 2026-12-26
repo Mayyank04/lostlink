@@ -1,10 +1,10 @@
-# LostLink 3.0 — Master Implementation Tracker (`final/04-public-auth-onboarding`)
+# LostLink 3.0 — Master Implementation Tracker (`final/05-student-marketplace-experience`)
 
 - **Repository:** `https://github.com/Mayyank04/lostlink`
 - **Live Deployments Verified (`2026-12-26`):** `https://lostlink.cv` (`308` → `https://www.lostlink.cv/`) and `https://lostlink-virid.vercel.app`
 - **Launch Institution:** IILM University, Greater Noida, Uttar Pradesh, India
 - **Approved Integration Baseline (`origin/main`):** `a202c4e` (Merged PRs #1–#8 including `final/00`, `final/01`, `final/02`; GitHub Actions CI: **SUCCESS**)
-- **Active Phase Branch:** `final/04-public-auth-onboarding` (stacked on `final/03-design-system-shell` `ebd0ab1` and merged with `origin/main` `a202c4e`)
+- **Active Phase Branch:** `final/05-student-marketplace-experience` (stacked cleanly on `final/04-public-auth-onboarding` `99d5c90` → `final/03-design-system-shell` `ebd0ab1` → `origin/main` `a202c4e`)
 - **Allowed Status Values:** `PENDING` | `IN_PROGRESS` | `AUDITING` | `TESTING` | `BLOCKED` | `READY_FOR_REVIEW` | `COMPLETE`
 
 ---
@@ -49,9 +49,9 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 | **Phase 01** | `final/01-database-infrastructure` | `COMPLETE` | `e1de574` → merged `3db5319` | https://github.com/Mayyank04/lostlink/pull/7 |
 | **Phase 02** | `final/02-auth-institutional-verification` | `COMPLETE` | `3fa1d0f` → merged `a202c4e` | https://github.com/Mayyank04/lostlink/pull/8 |
 | **Phase 03** | `final/03-design-system-shell` | `READY_FOR_REVIEW` | `ebd0ab1` | https://github.com/Mayyank04/lostlink/pull/new/final/03-design-system-shell |
-| **Phase 04** | `final/04-public-auth-onboarding` | `READY_FOR_REVIEW` | Branch HEAD (`final/04-public-auth-onboarding`) | https://github.com/Mayyank04/lostlink/pull/new/final/04-public-auth-onboarding |
-| **Phase 05** | `final/05-campus-crud-seo-ops` | `PENDING` | — | Pending Phase 04 merge |
-| **Phase 06** | `final/06-student-dashboard` | `PENDING` | — | Pending Phase 05 merge |
+| **Phase 04** | `final/04-public-auth-onboarding` | `READY_FOR_REVIEW` | `99d5c90` | https://github.com/Mayyank04/lostlink/pull/new/final/04-public-auth-onboarding |
+| **Phase 05** | `final/05-student-marketplace-experience` | `READY_FOR_REVIEW` | Branch HEAD (`final/05-student-marketplace-experience`) | https://github.com/Mayyank04/lostlink/pull/new/final/05-student-marketplace-experience |
+| **Phase 06** | `final/06-campus-crud-seo-ops` | `PENDING` | — | Pending Phase 05 merge |
 | **Phase 07** | `final/07-report-discover` | `PENDING` | — | Pending Phase 06 merge |
 | **Phase 08** | `final/08-matching-engine` | `PENDING` | — | Pending Phase 07 merge |
 | **Phase 09** | `final/09-claims-handover` | `PENDING` | — | Pending Phase 08 merge |
@@ -144,18 +144,35 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 - **Test Results:** Freshly executed `2026-12-26`: `npm run typecheck` PASS (`0` errors); `npm run lint` PASS (`0` errors, `0` warnings in modified/added files); Vitest on CI-seeded PostgreSQL 16 (`lostlink_ci_p4`) **`34/34` suites, `366/366` tests passed (`9.45s`)**; `npm run build` PASS (`102 kB` shared First Load JS, `40.8 kB` middleware); production `next start` Playwright E2E **`18` active passed (`9.5s`)** (`sandbox-status.enabled: false`); sandbox `next dev` 5-step registration/OTP/onboarding/contact Playwright E2E **`2/2` passed (`26.2s`, desktop `1440×900` & mobile `390×844`)**; verified University Email `?intent=lost` → `/report/lost` end-to-end flow PASS; 65 route × viewport × Light/Dark audits (`1440×900`, `768×1024`, `390×844`) PASS (`0` console errors, `0` page errors, `0` horizontal overflow).
 - **Security Findings:** Prevents open redirects across `intent`/`from`/`next` (`safeRedirect.ts`); guarantees `PENDING` manual-review students saving Step 3 profile stay strictly `MembershipStatus.PENDING` and receive `403` on `/api/items`; blocks `REJECTED`/`SUSPENDED` mutations on `POST /api/onboarding/student` with `403`; clears unverified sessions cleanly on `"Change email"`.
 - **Completion Status:** `READY_FOR_REVIEW`
-- **Commit Hash:** Recorded on `origin/final/04-public-auth-onboarding` (see push output)
+- **Commit Hash:** `99d5c90`
 - **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/04-public-auth-onboarding
 - **Remaining Blockers:** Manual PR creation/merge (`gh` CLI unavailable); external IILM IT written confirmation of official student email domain(s), Resend DNS (`mail.lostlink.cv`), and Vercel canonical host (`B-8`) remain operator actions (`OPERATOR_ACTIONS.md`).
 - **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>` (zero destructive database migrations; additive UI, redirect, and onboarding API improvements).
 
 ---
 
-### Phase 05 — Campus & Location Admin CRUD + Canonical SEO Ops (`final/05-campus-crud-seo-ops`)
+### Phase 05 — Student Marketplace Experience, 5-Step Reporting, Storage Hardening & Profile/Settings (`final/05-student-marketplace-experience`)
 - **Phase ID:** `Phase 05`
-- **Branch Name:** `final/05-campus-crud-seo-ops`
-- **Objective:** Add missing `PATCH`/`DELETE` APIs for campuses and campus locations (`A-16` remaining CRUD), block `PENDING` users from direct `PLATFORM_ADMIN` DM initiation (`M-4` remaining scope), and finalize canonical domain alignment once Vercel primary domain (`B-8`) is set.
-- **Dependencies:** Phase 04 merged.
+- **Branch Name:** `final/05-student-marketplace-experience`
+- **Objective:** Transform `/dashboard`, `/campus/[slug]/dashboard`, `/discover`, `/items/[id]`, `/report/lost`, `/report/found`, `/profile`, and `/settings` into a premium marketplace-style campus experience with full server-side search/filter/sort/pagination, genuine 5-step reporting with full field persistence (`A-10`), live `CampusLocation` selection (`B-10`), owner editing/custody/closing/archiving, moderation flagging (`B-9`), persisted profile/password/notification/account controls (`M-12`, `L-2`), removal of 14 tracked public student-upload JPEGs, and remediation of critical storage/upload security findings (`C-1`, `M-5`, `L-3`).
+- **Dependencies:** Phase 04 (`final/04-public-auth-onboarding`, `99d5c90`).
+- **Implementation Requirements:** Remove 14 tracked student uploads from `public/items/2026-11-01` & `public/uploads/2026-11-01`; remove `ItemImage` fallback in `/api/uploads/private` (`C-1`); add `verifyAndActivateStoredFile` + `POST /api/uploads/confirm` (`M-5`); persist `secondaryColor`, `locationId`, `locationSpecifics`, `timeIncident`, `officeLocationNotes`, `finderQuestions`, and structured `privateEvidence` without leaking private evidence in listing APIs (`A-10`); implement server-side sort (`newest`, `oldest`, `date_occurred`, `relevance`), inclusive `dateTo`, `depositedWithOffice`, `locationId`, and `pagination.total` (`B-9`); add `POST /api/items/[id]/flag`, `POST /api/users/me/password`, and `M-12` re-authenticated `DELETE /api/users/me` with `StoredFile` cleanup; unify `/dashboard` & `/campus/[slug]/dashboard` via `StudentWorkspace.tsx` (`A-19`); build 5-step `MultiStepReportForm`, upgraded `ItemCard`, `/discover`, `/items/[id]` gallery + Edit Drawer + `ClaimForm` `finderQuestions`, and tabbed `/profile` + `/settings`.
+- **Acceptance Criteria:** `0` tracked files under `public/uploads` or `public/items`; `C-1`, `M-5`, `L-3`, `A-10`, `B-9`, `M-12`, and zero-private-leakage automated tests pass; `typecheck`, `lint`, all 35 Vitest suites, `next build`, Playwright desktop & mobile authenticated marketplace E2E, `impeccable detect`, and 5-viewport Light/Dark visual inspections pass.
+- **Test Results:** Freshly executed `2026-12-26`: `npm run typecheck` PASS (`0` errors); `npm run lint` PASS (`0` errors, `0` warnings in Phase 05 files); `npm run build` PASS (`102 kB` shared First Load JS); Vitest on isolated PostgreSQL 16 (`lostlink_p05_vitest`) **`35/35` suites, `373/373` tests passed (`8.37s`)** (including new 7-test `src/tests/phase05-student-marketplace.test.ts` and updated `production-hardening.test.ts` `M-12` checks); Playwright E2E on isolated IILM production `next start` **`20` active tests passed, `2` sandbox-only skipped (`15.3s`)** across `desktop-chromium` and `mobile-chromium`; `impeccable detect` on 11 Phase 05 TSX files (`0` findings); 70-check Light & Dark multi-viewport audit (`7` routes × `5` viewports × `2` themes) PASS (`0` overflows, `0` page errors) plus 16 rendered PNG screenshots visually inspected and 3 Dark-mode CTA / mobile polish refinements verified.
+- **Security Findings:** Closes **`C-1`** (CRITICAL — cross-user private evidence exfiltration), **`M-5`** (MEDIUM — presigned upload magic-byte & size verification), **`M-12`** (MEDIUM — re-authenticated account deletion & `StoredFile` cleanup), **`L-3`** (item `RETURNED_TO_OWNER` student creation/update block), and **`L-2`** (`/profile` password change UI honoring `?passwordChangeRequired=1`).
+- **Completion Status:** `READY_FOR_REVIEW`
+- **Commit Hash:** Recorded on `origin/final/05-student-marketplace-experience` (see push output)
+- **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/05-student-marketplace-experience
+- **Remaining Blockers:** Manual PR creation/merge (`gh` CLI unavailable); historical git-commit purge of previously committed `public/uploads` assets (if any contained real media) requires explicit operator authorization on protected `main` (`OPERATOR_ACTIONS.md`).
+- **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>` (zero destructive database schema migrations).
+
+---
+
+### Phase 06 — Campus & Location Admin CRUD + Canonical SEO Ops (`final/06-campus-crud-seo-ops`)
+- **Phase ID:** `Phase 06`
+- **Branch Name:** `final/06-campus-crud-seo-ops`
+- **Objective:** Add missing `PATCH`/`DELETE` APIs for campuses and campus locations (`A-16` remaining CRUD), remove remaining legacy `src/data/*` top-level imports (`A-14`), block `PENDING` users from direct `PLATFORM_ADMIN` DM initiation (`M-4` remaining scope), and finalize canonical domain alignment once Vercel primary domain (`B-8`) is set.
+- **Dependencies:** Phase 05 merged.
 - **Implementation Requirements:** Campus & location `PATCH`/`DELETE` routes with strict college admin auth; `M-4` DM guard; SEO/canonical verification.
 - **Acceptance Criteria:** Campus/location CRUD tests and `M-4` regression tests pass.
 - **Test Results:** Pending execution.
