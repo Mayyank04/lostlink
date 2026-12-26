@@ -65,7 +65,7 @@ export async function GET(req: NextRequest) {
             include: {
               campus: { select: { id: true, name: true } },
               reporter: { select: { id: true, name: true, email: true } },
-              images: { select: { id: true, url: true } },
+              images: { where: { visibility: 'PUBLIC' }, select: { id: true, url: true }, take: 1 },
             },
           },
           statusHistory: {

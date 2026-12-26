@@ -26,6 +26,17 @@ export const MATCH_CONFIG = {
   MAX_INLINE_CANDIDATES: 100,
 } as const;
 
+const COMPATIBLE_CATEGORY_GROUPS: string[][] = [
+  ['electronics', 'audio', 'earphones', 'headphones', 'chargers', 'accessories', 'laptops', 'phones', 'calculators'],
+  ['wallets', 'student_id', 'student id', 'id_cards', 'id cards', 'documents', 'cards', 'keys'],
+  ['bags', 'backpacks', 'clothing', 'accessories', 'umbrellas'],
+  ['books', 'stationery', 'notebooks'],
+  ['water_bottles', 'water bottles', 'bottles', 'accessories'],
+  ['glasses', 'eyewear', 'jewelry', 'watches', 'accessories'],
+];
+
+const WILDCARD_CATEGORIES = new Set(['other', 'miscellaneous', 'misc']);
+
 const SYNONYM_GROUPS: string[][] = [
   ['earbuds', 'earphones', 'wireless earphones', 'airpods', 'headphones', 'headset', 'buds'],
   ['laptop', 'macbook', 'notebook', 'thinkpad', 'chromebook', 'ultrabook'],
@@ -91,6 +102,10 @@ export function cleanText(input: string): string {
     .trim();
 }
 
+function normalizeCategoryKey(input: string): string {
+  return cleanText(input).replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 export function extractTokens(input: string): string[] {
   const STOPWORDS = new Set([
     'a', 'an', 'the', 'and', 'or', 'in', 'on', 'at', 'with', 'by', 'for',
@@ -144,10 +159,42 @@ export function areSynonyms(wordA: string, wordB: string): boolean {
   return false;
 }
 
+export function areCategoriesCompatible(
+  catA: string,
+  catB: string
+): { exact: boolean; compatible: boolean; wildcard: boolean } {
+  const normA = normalizeCategoryKey(catA);
+  const normB = normalizeCategoryKey(catB);
+
+  if (!normA || !normB) {
+    return { exact: false, compatible: true, wildcard: true };
+  }
+
+  if (normA === normB || areSynonyms(normA, normB)) {
+    return { exact: true, compatible: true, wildcard: false };
+  }
+
+  if (WILDCARD_CATEGORIES.has(normA) || WILDCARD_CATEGORIES.has(normB)) {
+    return { exact: false, compatible: true, wildcard: true };
+  }
+
+  for (const group of COMPATIBLE_CATEGORY_GROUPS) {
+    const normalizedGroup = group.map(normalizeCategoryKey);
+    const hasA = normalizedGroup.includes(normA);
+    const hasB = normalizedGroup.includes(normB);
+    if (hasA && hasB) {
+      return { exact: false, compatible: true, wildcard: false };
+    }
+  }
+
+  return { exact: false, compatible: false, wildcard: false };
+}
+
 export function colorsMatch(colorA?: string | null, colorB?: string | null): boolean {
   if (!colorA || !colorB) return false;
   const a = cleanText(colorA);
   const b = cleanText(colorB);
+  if (!a || !b || a === 'unspecified' || b === 'unspecified') return false;
   if (a === b || a.includes(b) || b.includes(a)) return true;
 
   for (const [canonical, aliases] of Object.entries(COLOR_ALIASES)) {
@@ -281,18 +328,73 @@ export function calculateDescriptionSimilarity(
   };
 }
 
+function emptyBreakdown(reason: string): MatchScoringResult['breakdown'] {
+  return {
+    category: {
+      name: 'Item Category',
+      score: 0,
+      maxScore: MATCH_CONFIG.WEIGHTS.CATEGORY,
+      matched: false,
+      explanation: reason,
+    },
+    nameSimilarity: {
+      name: 'Item Name & Keywords',
+      score: 0,
+      maxScore: MATCH_CONFIG.WEIGHTS.NAME_SIMILARITY,
+      matched: false,
+      explanation: reason,
+    },
+    description: {
+      name: 'Description Overlap',
+      score: 0,
+      maxScore: MATCH_CONFIG.WEIGHTS.DESCRIPTION,
+      matched: false,
+      explanation: reason,
+    },
+    color: {
+      name: 'Color Profile',
+      score: 0,
+      maxScore: MATCH_CONFIG.WEIGHTS.COLOR,
+      matched: false,
+      explanation: reason,
+    },
+    brand: {
+      name: 'Brand & Manufacturer',
+      score: 0,
+      maxScore: MATCH_CONFIG.WEIGHTS.BRAND,
+      matched: false,
+      explanation: reason,
+    },
+    location: {
+      name: 'Campus Facility Proximity',
+      score: 0,
+      maxScore: MATCH_CONFIG.WEIGHTS.LOCATION,
+      matched: false,
+      explanation: reason,
+    },
+    chronology: {
+      name: 'Timeline Plausibility',
+      score: 0,
+      maxScore: MATCH_CONFIG.WEIGHTS.CHRONOLOGY,
+      matched: false,
+      explanation: reason,
+    },
+  };
+}
+
 /**
- * Deterministic rule-based match scorer across 6 public attributes.
+ * Deterministic 7-factor rule-based match scorer across public item attributes.
  * Never reads or leaks private ownership evidence.
  */
 export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoringResult {
   if (lostItem.type !== ItemReportType.LOST || foundItem.type !== ItemReportType.FOUND) {
+    const reason = 'Matches can only be evaluated between a LOST report and a FOUND report.';
     return {
       totalScore: 0,
       confidenceTier: 'low',
       eligible: false,
-      ineligibilityReason: 'Matches can only be evaluated between a LOST report and a FOUND report.',
-      breakdown: {} as any,
+      ineligibilityReason: reason,
+      breakdown: emptyBreakdown(reason),
       matchingAttributes: [],
       differingAttributes: [],
       safeExplanation: 'Ineligible pair comparison.',
@@ -300,12 +402,13 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
   }
 
   if (lostItem.reporterId && foundItem.reporterId && lostItem.reporterId === foundItem.reporterId) {
+    const reason = 'Cannot match reports submitted by the same user account.';
     return {
       totalScore: 0,
       confidenceTier: 'low',
       eligible: false,
-      ineligibilityReason: 'Cannot match reports submitted by the same user account.',
-      breakdown: {} as any,
+      ineligibilityReason: reason,
+      breakdown: emptyBreakdown(reason),
       matchingAttributes: [],
       differingAttributes: [],
       safeExplanation: 'Self-reporting match excluded.',
@@ -313,12 +416,13 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
   }
 
   if (lostItem.collegeId && foundItem.collegeId && lostItem.collegeId !== foundItem.collegeId) {
+    const reason = 'Cross-institution matching is prohibited.';
     return {
       totalScore: 0,
       confidenceTier: 'low',
       eligible: false,
-      ineligibilityReason: 'Cross-institution matching is prohibited.',
-      breakdown: {} as any,
+      ineligibilityReason: reason,
+      breakdown: emptyBreakdown(reason),
       matchingAttributes: [],
       differingAttributes: ['College'],
       safeExplanation: 'Different institutions.',
@@ -329,11 +433,16 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
   const differingAttributes: string[] = [];
   let totalScore = 0;
 
-  // 1. Category (Max 25 pts)
-  const normCatLost = cleanText(lostItem.category);
-  const normCatFound = cleanText(foundItem.category);
-  const categoryMatched = normCatLost === normCatFound || areSynonyms(normCatLost, normCatFound);
-  const categoryScore = categoryMatched ? MATCH_CONFIG.WEIGHTS.CATEGORY : 0;
+  // 1. Category (Max 20 pts)
+  const categoryCheck = areCategoriesCompatible(lostItem.category, foundItem.category);
+  const categoryScore = categoryCheck.exact
+    ? MATCH_CONFIG.WEIGHTS.CATEGORY
+    : categoryCheck.wildcard
+    ? 8
+    : categoryCheck.compatible
+    ? 10
+    : 0;
+  const categoryMatched = categoryCheck.exact || (categoryCheck.compatible && !categoryCheck.wildcard);
   totalScore += categoryScore;
 
   if (categoryMatched) matchingAttributes.push('Category');
@@ -344,12 +453,16 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
     score: categoryScore,
     maxScore: MATCH_CONFIG.WEIGHTS.CATEGORY,
     matched: categoryMatched,
-    explanation: categoryMatched
+    explanation: categoryCheck.exact
       ? `Identical or compatible category: "${lostItem.category}".`
-      : `Different categories: "${lostItem.category}" vs "${foundItem.category}".`,
+      : categoryCheck.wildcard
+      ? `One report uses general category ("${lostItem.category}" vs "${foundItem.category}").`
+      : categoryCheck.compatible
+      ? `Related item categories: "${lostItem.category}" and "${foundItem.category}".`
+      : `Incompatible categories: "${lostItem.category}" vs "${foundItem.category}".`,
   };
 
-  // 2. Name Similarity (Max 25 pts)
+  // 2. Name Similarity (Max 20 pts)
   const nameResult = calculateNameSimilarity(
     lostItem.name,
     foundItem.name,
@@ -368,7 +481,7 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
     explanation: nameResult.explanation,
   };
 
-  // 2b. Public Description Similarity (Max 15 pts — NEVER uses private evidence)
+  // 3. Public Description Similarity (Max 15 pts — NEVER uses private evidence)
   const descriptionBreakdown = calculateDescriptionSimilarity(
     lostItem.description,
     foundItem.description,
@@ -379,21 +492,32 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
   if (descriptionBreakdown.matched) matchingAttributes.push('Description');
   else differingAttributes.push('Description');
 
-  // 3. Color (Max 15 pts)
+  // 4. Color & Secondary Color (Max 10 pts)
   let colorScore = 0;
   let colorMatched = false;
   let colorExplanation = 'No color specified in one or both reports.';
 
-  if (lostItem.color && foundItem.color) {
-    if (colorsMatch(lostItem.color, foundItem.color)) {
-      colorScore = MATCH_CONFIG.WEIGHTS.COLOR;
-      colorMatched = true;
-      colorExplanation = `Matching or compatible color profile: "${lostItem.color}".`;
-      matchingAttributes.push('Color');
-    } else {
-      colorExplanation = `Different colors reported: "${lostItem.color}" vs "${foundItem.color}".`;
-      differingAttributes.push('Color');
-    }
+  const hasLostPrimary = Boolean(lostItem.color && cleanText(lostItem.color) !== 'unspecified');
+  const hasFoundPrimary = Boolean(foundItem.color && cleanText(foundItem.color) !== 'unspecified');
+
+  if (hasLostPrimary && hasFoundPrimary && colorsMatch(lostItem.color, foundItem.color)) {
+    colorScore = MATCH_CONFIG.WEIGHTS.COLOR;
+    colorMatched = true;
+    colorExplanation = `Matching or compatible color profile: "${lostItem.color}".`;
+    matchingAttributes.push('Color');
+  } else if (
+    colorsMatch(lostItem.color, foundItem.secondaryColor) ||
+    colorsMatch(lostItem.secondaryColor, foundItem.color) ||
+    colorsMatch(lostItem.secondaryColor, foundItem.secondaryColor)
+  ) {
+    colorScore = 7;
+    colorMatched = true;
+    const matchedLabel = lostItem.secondaryColor || foundItem.secondaryColor || lostItem.color;
+    colorExplanation = `Secondary color alignment detected ("${matchedLabel}").`;
+    matchingAttributes.push('Secondary Color');
+  } else if (hasLostPrimary && hasFoundPrimary) {
+    colorExplanation = `Different colors reported: "${lostItem.color}" vs "${foundItem.color}".`;
+    differingAttributes.push('Color');
   }
   totalScore += colorScore;
 
@@ -405,7 +529,7 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
     explanation: colorExplanation,
   };
 
-  // 4. Brand (Max 10 pts)
+  // 5. Brand (Max 10 pts)
   let brandScore = 0;
   let brandMatched = false;
   let brandExplanation = 'Brand omitted; neutral zero contribution applied.';
@@ -433,7 +557,7 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
     explanation: brandExplanation,
   };
 
-  // 5. Location (Max 15 pts)
+  // 6. Location (Max 15 pts)
   let locationScore = 0;
   let locationMatched = false;
   let locationExplanation = 'Reported in different locations.';
@@ -469,7 +593,7 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
     explanation: locationExplanation,
   };
 
-  // 6. Chronology (Max 10 pts)
+  // 7. Chronology (Max 10 pts)
   let chronologyScore = 0;
   let chronologyMatched = false;
   let chronologyExplanation = '';
@@ -477,17 +601,22 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
   const lostTime = new Date(lostItem.occurredAt).getTime();
   const foundTime = new Date(foundItem.occurredAt).getTime();
   const hoursDifference = (foundTime - lostTime) / (1000 * 3600);
+  const impossibleChronology = Number.isFinite(hoursDifference) && hoursDifference < -48;
 
-  if (hoursDifference >= 0) {
+  if (Number.isFinite(hoursDifference) && hoursDifference >= 0) {
     chronologyScore = MATCH_CONFIG.WEIGHTS.CHRONOLOGY;
     chronologyMatched = true;
     chronologyExplanation = 'Timeline is plausible (item found after reported loss date).';
     matchingAttributes.push('Chronology');
-  } else if (hoursDifference >= -24) {
+  } else if (Number.isFinite(hoursDifference) && hoursDifference >= -24) {
     chronologyScore = 5;
     chronologyMatched = true;
     chronologyExplanation = 'Approximate timeline match within 24-hour reporting tolerance.';
     matchingAttributes.push('Approximate Timeline');
+  } else if (impossibleChronology) {
+    chronologyExplanation =
+      'Chronological mismatch: Item was found more than 48 hours before the reported loss date.';
+    differingAttributes.push('Date Timeline');
   } else {
     chronologyExplanation = 'Chronological mismatch: Item was found before the reported loss date.';
     differingAttributes.push('Date Timeline');
@@ -504,12 +633,28 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
 
   totalScore = Math.min(100, Math.max(0, totalScore));
 
-  const confidenceTier: 'strong' | 'possible' | 'low' =
-    totalScore >= MATCH_CONFIG.THRESHOLDS.STRONG_MATCH
-      ? 'strong'
-      : totalScore >= MATCH_CONFIG.THRESHOLDS.POSSIBLE_MATCH
-      ? 'possible'
-      : 'low';
+  // Hard eligibility guards: keep full breakdown populated for transparency while blocking invalid persisted pairs
+  let eligible = true;
+  let ineligibilityReason: string | undefined;
+
+  if (!categoryCheck.compatible) {
+    eligible = false;
+    ineligibilityReason = `Incompatible item categories cannot be matched ("${lostItem.category}" vs "${foundItem.category}").`;
+    totalScore = Math.min(totalScore, 20);
+  } else if (impossibleChronology) {
+    eligible = false;
+    ineligibilityReason =
+      'Chronological mismatch: Found date precedes reported loss date by more than 48 hours.';
+    totalScore = Math.min(totalScore, 25);
+  }
+
+  const confidenceTier: 'strong' | 'possible' | 'low' = !eligible
+    ? 'low'
+    : totalScore >= MATCH_CONFIG.THRESHOLDS.STRONG_MATCH
+    ? 'strong'
+    : totalScore >= MATCH_CONFIG.THRESHOLDS.POSSIBLE_MATCH
+    ? 'possible'
+    : 'low';
 
   // Plain-English, zero-private-evidence match summary (Section 17)
   const colorLabel =
@@ -525,17 +670,19 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
       : '';
   const datePhrase = chronologyMatched ? ' on similar dates' : '';
 
-  const safeExplanation =
-    matchingAttributes.length >= 2
-      ? `Potential match because both reports describe ${colorLabel}${itemLabel}${locationPhrase}${datePhrase}.`
-      : matchingAttributes.length > 0
-      ? `Alignment detected on: ${matchingAttributes.join(', ')}.`
-      : 'Low attribute similarity between reports.';
+  const safeExplanation = !eligible
+    ? ineligibilityReason || 'Pair is ineligible for matching.'
+    : matchingAttributes.length >= 2
+    ? `Potential match because both reports describe ${colorLabel}${itemLabel}${locationPhrase}${datePhrase}.`
+    : matchingAttributes.length > 0
+    ? `Alignment detected on: ${matchingAttributes.join(', ')}.`
+    : 'Low attribute similarity between reports.';
 
   return {
     totalScore,
     confidenceTier,
-    eligible: true,
+    eligible,
+    ineligibilityReason,
     breakdown: {
       category: categoryBreakdown,
       nameSimilarity: nameBreakdown,
@@ -554,7 +701,7 @@ export function evaluateItemMatch(lostItem: Item, foundItem: Item): MatchScoring
 /**
  * Awaited, serverless-safe bounded matching engine.
  * Evaluates opposite-type OPEN and POTENTIAL_MATCH candidates within the same college.
- * Preserves DISMISSED/RESOLVED match states and prevents duplicate notifications.
+ * Preserves DISMISSED/CLAIMED/RESOLVED match states and prevents duplicate notifications.
  */
 export async function triggerMatchingEngineForItem(
   newItemId: string,
@@ -623,8 +770,13 @@ export async function triggerMatchingEngineForItem(
       select: { id: true, status: true },
     });
 
-    // Do NOT resurrect user-dismissed or resolved matches
-    if (existingMatch && (existingMatch.status === 'DISMISSED' || existingMatch.status === 'RESOLVED')) {
+    // Do NOT resurrect user-dismissed, claimed, or resolved matches
+    if (
+      existingMatch &&
+      (existingMatch.status === 'DISMISSED' ||
+        existingMatch.status === 'RESOLVED' ||
+        existingMatch.status === 'CLAIMED')
+    ) {
       continue;
     }
 

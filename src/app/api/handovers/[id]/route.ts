@@ -48,7 +48,8 @@ export async function GET(
       );
     }
 
-    const isExpired = new Date() > challenge.expiresAt;
+    const isExpired =
+      new Date() > challenge.expiresAt || challenge.attempts >= challenge.maxAttempts;
 
     return NextResponse.json({
       handover: {
@@ -59,6 +60,9 @@ export async function GET(
         itemReportNumber: challenge.claim.item.reportNumber,
         status: challenge.status,
         verificationMethod: challenge.verificationMethod,
+        attempts: challenge.attempts,
+        maxAttempts: challenge.maxAttempts,
+        remainingAttempts: Math.max(0, challenge.maxAttempts - challenge.attempts),
         expiresAt: challenge.expiresAt.toISOString(),
         isExpired,
         handoverLocation: challenge.handoverLocation,

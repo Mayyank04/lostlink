@@ -2,15 +2,29 @@ import { ItemReport } from './report';
 
 export type ClaimStatus =
   | 'pending' // Claim submitted by claimant, awaiting finder/admin review
-  | 'under_review' // Being inspected / questions asked
+  | 'under_review' // Additional evidence requested or under custody inspection
   | 'approved' // Finder or Admin verified ownership answers
-  | 'rejected' // Rejected due to incorrect proof
+  | 'handover_pending' // Single-use pickup code issued, awaiting physical handover confirmation
+  | 'disputed' // Escalated for campus administrator custody resolution
+  | 'cancelled' // Withdrawn by claimant or cancelled by administrator
+  | 'rejected' // Declined due to insufficient or conflicting proof
   | 'completed'; // Handover confirmed, item returned
+
+export function isHandoverReadyStatus(status: ClaimStatus): boolean {
+  return status === 'approved' || status === 'handover_pending';
+}
 
 export interface VerificationAnswer {
   questionId: string;
   question: string;
   answer: string;
+}
+
+export interface SupplementalProofItem {
+  notes: string;
+  serialSnippet?: string | null;
+  fileUrl?: string | null;
+  submittedAt: string;
 }
 
 export interface ClaimTimelineEvent {
@@ -20,12 +34,19 @@ export interface ClaimTimelineEvent {
   actorRole: 'claimant' | 'finder' | 'campus_admin';
   action: string;
   notes?: string;
+  reasonCode?: string | null;
+  toStatus?: string;
 }
 
 export interface HandoverDetails {
+  challengeId?: string;
+  status?: string;
   handoverLocation: string; // e.g. "North Campus Lost & Found Office (Rm 102)"
   handoverTime?: string;
-  secretVerificationCode: string; // 6-digit handover exchange code
+  secretVerificationCode: string; // Decrypted 6-digit handover code (claimant/admin only)
+  expiresAt?: string;
+  attempts?: number;
+  maxAttempts?: number;
   claimantConfirmed: boolean;
   finderConfirmed: boolean;
   completedAt?: string;
@@ -35,6 +56,7 @@ export interface ClaimRequest {
   id: string;
   referenceNumber: string; // e.g. "CLM-2026-4419"
   reportId: string; // The found item report being claimed
+  linkedLostItemId?: string | null;
   report: ItemReport;
   claimantId: string;
   claimantName: string;
@@ -51,6 +73,7 @@ export interface ClaimRequest {
   answers: VerificationAnswer[];
   additionalProofNotes?: string;
   uploadedProofUrls?: string[];
+  supplementalProofs?: SupplementalProofItem[];
 
   status: ClaimStatus;
   rejectionReason?: string;
@@ -62,4 +85,3 @@ export interface ClaimRequest {
   createdAt: string;
   updatedAt: string;
 }
-

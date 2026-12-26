@@ -16,12 +16,14 @@ import { ShieldAlert, ShieldCheck } from 'lucide-react';
 
 interface ClaimFormProps {
   foundReport: ItemReport;
+  linkedLostReportId?: string | null;
   onSuccess: (claim: ClaimRequest) => void;
   onCancel: () => void;
 }
 
 export const ClaimForm: React.FC<ClaimFormProps> = ({
   foundReport,
+  linkedLostReportId = null,
   onSuccess,
   onCancel,
 }) => {
@@ -116,6 +118,7 @@ export const ClaimForm: React.FC<ClaimFormProps> = ({
         id: `claim-${Date.now()}`,
         referenceNumber: generateReferenceNumber('CLM'),
         reportId: foundReport.id,
+        linkedLostItemId: linkedLostReportId || null,
         report: foundReport,
         claimantId: user?.id || '',
         claimantName: user?.name || '',

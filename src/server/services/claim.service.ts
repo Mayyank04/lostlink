@@ -6,24 +6,73 @@ import {
   isCollegeAdminFor,
   getAdminCollegeIds,
 } from '@/lib/auth/tenant';
-import { encryptEvidence } from '@/lib/crypto/evidenceEncryption';
+import {
+  decryptEvidence,
+  decryptHandoverCode,
+  encryptEvidence,
+  encryptHandoverCode,
+} from '@/lib/crypto/evidenceEncryption';
+import { generateOTP, generateQrToken, hashToken } from '@/lib/handover/crypto';
 import { validateSafeUrl } from '@/lib/security/ssrf';
 import {
   extractStorageObjectKeyFromUrl,
   verifyAndActivateStoredFile,
 } from '@/lib/storage/objectStorage';
 import { NotFoundError, AuthorizationError, ConflictError, ValidationError } from '@/lib/errors';
-import { ClaimStatus, ItemStatus, Prisma, UserRole } from '@prisma/client';
+import { ClaimStatus, HandoverStatus, ItemStatus, Prisma, UserRole } from '@prisma/client';
 import { prisma } from '@/lib/db';
 
-const ACTIVE_CLAIM_STATUSES: ClaimStatus[] = [
+export const ACTIVE_CLAIM_STATUSES: ClaimStatus[] = [
   ClaimStatus.PENDING,
   ClaimStatus.UNDER_REVIEW,
   ClaimStatus.APPROVED,
   ClaimStatus.HANDOVER_PENDING,
 ];
 
-const REVIEWABLE_CLAIM_STATUSES = new Set<ClaimStatus>([
+const OPEN_OR_DISPUTED_CLAIM_STATUSES: ClaimStatus[] = [
+  ClaimStatus.PENDING,
+  ClaimStatus.UNDER_REVIEW,
+  ClaimStatus.APPROVED,
+  ClaimStatus.HANDOVER_PENDING,
+  ClaimStatus.DISPUTED,
+];
+
+const TERMINAL_CLAIM_STATUSES = new Set<ClaimStatus>([
+  ClaimStatus.RETURNED,
+  ClaimStatus.COMPLETED,
+  ClaimStatus.REJECTED,
+  ClaimStatus.CANCELLED,
+]);
+
+const APPROVAL_CONFLICT_STATUSES: ClaimStatus[] = [
+  ClaimStatus.APPROVED,
+  ClaimStatus.HANDOVER_PENDING,
+  ClaimStatus.RETURNED,
+  ClaimStatus.COMPLETED,
+];
+
+const CANCELLABLE_STATUSES = new Set<ClaimStatus>([
+  ClaimStatus.PENDING,
+  ClaimStatus.UNDER_REVIEW,
+  ClaimStatus.APPROVED,
+  ClaimStatus.HANDOVER_PENDING,
+  ClaimStatus.DISPUTED,
+]);
+
+const DISPUTABLE_STATUSES = new Set<ClaimStatus>([
+  ClaimStatus.PENDING,
+  ClaimStatus.UNDER_REVIEW,
+  ClaimStatus.APPROVED,
+  ClaimStatus.HANDOVER_PENDING,
+]);
+
+const EVIDENCE_SUBMIT_STATUSES = new Set<ClaimStatus>([
+  ClaimStatus.PENDING,
+  ClaimStatus.UNDER_REVIEW,
+  ClaimStatus.DISPUTED,
+]);
+
+const EVIDENCE_REQUEST_STATUSES = new Set<ClaimStatus>([
   ClaimStatus.PENDING,
   ClaimStatus.UNDER_REVIEW,
   ClaimStatus.DISPUTED,
@@ -35,6 +84,165 @@ export interface SubmitClaimInput {
   linkedLostItemId?: string | null;
   evidenceDetails?: Record<string, any>;
   evidenceFileUrl?: string | null;
+}
+
+export interface ReviewClaimInput {
+  decision?: 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'DISPUTED' | 'CANCELLED';
+  /** Backward-compatible alias for decision */
+  status?: 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'DISPUTED' | 'CANCELLED';
+  reviewNotes?: string;
+  reasonCode?: string;
+  handoverLocation?: string;
+}
+
+export interface SupplementalEvidenceInput {
+  notes: string;
+  fileUrl?: string | null;
+  serialSnippet?: string | null;
+}
+
+async function restoreItemStatusIfNoActiveClaims(
+  tx: Prisma.TransactionClient,
+  itemId: string,
+  excludeClaimId: string,
+  currentItemStatus: ItemStatus
+) {
+  if (
+    currentItemStatus === ItemStatus.RETURNED ||
+    currentItemStatus === ItemStatus.CLOSED ||
+    currentItemStatus === ItemStatus.RESOLVED
+  ) {
+    return;
+  }
+
+  const remainingActive = await tx.claim.count({
+    where: {
+      itemId,
+      id: { not: excludeClaimId },
+      status: { in: OPEN_OR_DISPUTED_CLAIM_STATUSES },
+    },
+  });
+
+  if (remainingActive > 0) return;
+
+  const activeMatchCount = await tx.match.count({
+    where: {
+      OR: [{ foundItemId: itemId }, { lostItemId: itemId }],
+      status: { in: ['ACTIVE', 'UNREVIEWED', 'CLAIMED'] },
+    },
+  });
+
+  await tx.item.update({
+    where: { id: itemId },
+    data: {
+      status: activeMatchCount > 0 ? ItemStatus.POTENTIAL_MATCH : ItemStatus.OPEN,
+    },
+  });
+}
+
+/**
+ * Projects a Claim record safely for an authorized viewer, ensuring encrypted
+ * privateEvidenceReference and Claim.handoverCode ciphertexts are NEVER leaked (M-11).
+ */
+export function serializeClaimForViewer(
+  claim: any,
+  viewer: AuthenticatedUser
+) {
+  const isClaimant = claim.claimantId === viewer.id;
+  const isFinder = claim.item.reporterId === viewer.id;
+  const isPlatformAdmin = viewer.role === UserRole.PLATFORM_ADMIN;
+  const isCollegeAdmin = isCollegeAdminFor(viewer, claim.item.collegeId);
+  const canViewPrivate = isClaimant || isFinder || isCollegeAdmin || isPlatformAdmin;
+
+  const parsedEvidence =
+    canViewPrivate && claim.privateEvidenceReference
+      ? decryptEvidence(claim.privateEvidenceReference)
+      : null;
+
+  const challenge = claim.handoverChallenge || null;
+  const challengePendingAndUnexpired = Boolean(
+    challenge &&
+      challenge.status === HandoverStatus.PENDING &&
+      new Date(challenge.expiresAt).getTime() > Date.now() &&
+      (typeof challenge.attempts !== 'number' ||
+        typeof challenge.maxAttempts !== 'number' ||
+        challenge.attempts < challenge.maxAttempts)
+  );
+
+  // Only the claimant (to present at pickup) or verified campus custodian sees decrypted handoverCode
+  // while the claim is in HANDOVER_PENDING and the challenge is active & unexpired.
+  const canSeeHandoverCode =
+    (isClaimant || isCollegeAdmin || isPlatformAdmin) &&
+    claim.status === ClaimStatus.HANDOVER_PENDING &&
+    challengePendingAndUnexpired;
+
+  const visibleHandoverCode = canSeeHandoverCode
+    ? decryptHandoverCode(claim.handoverCode)
+    : null;
+
+  return {
+    id: claim.id,
+    referenceNumber: claim.referenceNumber,
+    itemId: claim.itemId,
+    linkedLostItemId: claim.linkedLostItemId || null,
+    itemReportNumber: claim.item.reportNumber,
+    itemTitle: claim.item.name,
+    itemCategory: claim.item.category,
+    itemColor: claim.item.color || null,
+    itemStatus: claim.item.status,
+    itemImageUrl: claim.item.images?.[0]?.url || null,
+    collegeId: claim.item.collegeId,
+    campusId: claim.item.campusId || null,
+    collegeName: claim.item.college?.name || null,
+    campusName: claim.item.campus?.name || null,
+    locationBuilding: claim.item.locationBuilding || null,
+    custodyDesk: claim.item.campus?.lostFoundDeskRoom || null,
+    claimantId: claim.claimantId,
+    claimantName: claim.claimant?.name || 'Student',
+    claimantEmail: isClaimant || isCollegeAdmin || isPlatformAdmin ? claim.claimant?.email || null : null,
+    reporterId: claim.item.reporterId,
+    reporterName: claim.item.reporter?.name || 'Campus Finder',
+    status: claim.status,
+    additionalProofNotes: claim.additionalProofNotes || null,
+    rejectionReason: claim.rejectionReason || null,
+    evidenceDetails: parsedEvidence,
+    statusHistory: Array.isArray(claim.statusHistory)
+      ? claim.statusHistory.map((h: any) => ({
+          id: h.id,
+          fromStatus: h.fromStatus,
+          toStatus: h.toStatus,
+          actorId: h.actorId,
+          actorName: h.actor?.name || 'Reviewer',
+          notes: h.notes,
+          reasonCode: h.reasonCode,
+          createdAt:
+            h.createdAt instanceof Date ? h.createdAt.toISOString() : String(h.createdAt),
+        }))
+      : [],
+    handoverCode: visibleHandoverCode,
+    handoverLocation: claim.handoverLocation || challenge?.handoverLocation || null,
+    handoverChallenge: challenge
+      ? {
+          id: challenge.id,
+          status: challenge.status,
+          attempts: typeof challenge.attempts === 'number' ? challenge.attempts : 0,
+          maxAttempts: typeof challenge.maxAttempts === 'number' ? challenge.maxAttempts : 5,
+          expiresAt:
+            challenge.expiresAt instanceof Date
+              ? challenge.expiresAt.toISOString()
+              : String(challenge.expiresAt),
+          verificationMethod: challenge.verificationMethod || 'OTP',
+          handoverLocation: challenge.handoverLocation || null,
+          confirmedAt: challenge.confirmedAt
+            ? challenge.confirmedAt instanceof Date
+              ? challenge.confirmedAt.toISOString()
+              : String(challenge.confirmedAt)
+            : null,
+        }
+      : null,
+    createdAt: claim.createdAt instanceof Date ? claim.createdAt.toISOString() : String(claim.createdAt),
+    updatedAt: claim.updatedAt instanceof Date ? claim.updatedAt.toISOString() : String(claim.updatedAt),
+  };
 }
 
 export const claimService = {
@@ -65,7 +273,39 @@ export const claimService = {
   },
 
   async getClaimById(user: AuthenticatedUser, id: string) {
-    const claim = await claimRepository.findById(id);
+    const claim = await prisma.claim.findUnique({
+      where: { id },
+      include: {
+        item: {
+          include: {
+            college: { select: { id: true, name: true, slug: true } },
+            campus: { select: { id: true, name: true, lostFoundDeskRoom: true } },
+            images: { where: { visibility: 'PUBLIC' }, take: 3 },
+            reporter: { select: { id: true, name: true } },
+          },
+        },
+        claimant: { select: { id: true, name: true, email: true } },
+        statusHistory: {
+          include: {
+            actor: { select: { id: true, name: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+        },
+        handoverChallenge: {
+          select: {
+            id: true,
+            status: true,
+            attempts: true,
+            maxAttempts: true,
+            expiresAt: true,
+            verificationMethod: true,
+            handoverLocation: true,
+            confirmedAt: true,
+          },
+        },
+      },
+    });
+
     if (!claim) {
       throw new NotFoundError('Claim not found');
     }
@@ -75,7 +315,7 @@ export const claimService = {
     const isAdmin = isCollegeAdminFor(user, claim.item.collegeId);
 
     if (!isClaimant && !isReporter && !isAdmin) {
-      throw new AuthorizationError('Unauthorized to inspect this claim');
+      throw new AuthorizationError('You are not authorized to view this ownership claim.');
     }
 
     return claim;
@@ -106,13 +346,38 @@ export const claimService = {
       throw new ValidationError('This item has already been returned or closed.');
     }
 
-    if (input.linkedLostItemId) {
+    let resolvedLinkedLostItemId: string | null = input.linkedLostItemId || null;
+    if (resolvedLinkedLostItemId) {
       const linked = await prisma.item.findUnique({
-        where: { id: input.linkedLostItemId },
-        select: { id: true, reporterId: true, collegeId: true },
+        where: { id: resolvedLinkedLostItemId },
+        select: { id: true, reporterId: true, collegeId: true, type: true },
       });
-      if (!linked || linked.collegeId !== item.collegeId || linked.reporterId !== user.id) {
+      if (
+        !linked ||
+        linked.collegeId !== item.collegeId ||
+        linked.reporterId !== user.id ||
+        linked.type !== 'LOST'
+      ) {
         throw new ValidationError('Linked lost report must belong to you and the same institution.');
+      }
+    } else {
+      // Auto-link an active match between this claimant's lost item and this found item if one exists
+      const matchedPair = await prisma.match.findFirst({
+        where: {
+          foundItemId: item.id,
+          status: { in: ['ACTIVE', 'UNREVIEWED'] },
+          lostItem: {
+            reporterId: user.id,
+            collegeId: item.collegeId,
+            isArchived: false,
+            status: { in: [ItemStatus.OPEN, ItemStatus.POTENTIAL_MATCH, ItemStatus.CLAIM_PENDING] },
+          },
+        },
+        orderBy: { score: 'desc' },
+        select: { lostItemId: true },
+      });
+      if (matchedPair) {
+        resolvedLinkedLostItemId = matchedPair.lostItemId;
       }
     }
 
@@ -184,7 +449,7 @@ export const claimService = {
           where: {
             itemId: input.itemId,
             claimantId: user.id,
-            status: { in: ACTIVE_CLAIM_STATUSES },
+            status: { in: OPEN_OR_DISPUTED_CLAIM_STATUSES },
           },
           select: { id: true },
         });
@@ -210,7 +475,7 @@ export const claimService = {
             referenceNumber,
             itemId: input.itemId,
             claimantId: user.id,
-            linkedLostItemId: input.linkedLostItemId || null,
+            linkedLostItemId: resolvedLinkedLostItemId,
             additionalProofNotes: input.verificationNotes.trim(),
             privateEvidenceReference: encryptedProofPayload,
             status: ClaimStatus.PENDING,
@@ -273,7 +538,11 @@ export const claimService = {
             action: 'CREATE_CLAIM',
             resourceType: 'CLAIM',
             resourceId: claim.id,
-            metadata: JSON.stringify({ itemId: input.itemId, referenceNumber }),
+            metadata: JSON.stringify({
+              itemId: input.itemId,
+              linkedLostItemId: resolvedLinkedLostItemId,
+              referenceNumber,
+            }),
           },
         });
 
@@ -287,12 +556,431 @@ export const claimService = {
     }
   },
 
-  async reviewClaim(
+  async requestAdditionalEvidence(user: AuthenticatedUser, claimId: string, message: string) {
+    const claim = await prisma.claim.findUnique({
+      where: { id: claimId },
+      include: { item: true },
+    });
+
+    if (!claim) {
+      throw new NotFoundError('Claim not found');
+    }
+
+    const isFinder = claim.item.reporterId === user.id;
+    const isAdmin = isCollegeAdminFor(user, claim.item.collegeId);
+    if (!isFinder && !isAdmin) {
+      throw new AuthorizationError(
+        'Only the finder or a verified campus custodian may request additional proof.'
+      );
+    }
+
+    if (claim.status === ClaimStatus.DISPUTED && !isAdmin) {
+      throw new AuthorizationError(
+        'Disputed claims can only be reviewed by an authorized campus administrator.'
+      );
+    }
+
+    if (!EVIDENCE_REQUEST_STATUSES.has(claim.status)) {
+      throw new ValidationError(`Cannot request evidence for a claim in ${claim.status} status.`);
+    }
+
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Claim" WHERE "id" = ${claimId} FOR UPDATE`;
+
+      const current = await tx.claim.findUnique({ where: { id: claimId } });
+      if (!current || !EVIDENCE_REQUEST_STATUSES.has(current.status)) {
+        throw new ConflictError('Claim status no longer permits requesting additional evidence.');
+      }
+      if (current.status === ClaimStatus.DISPUTED && !isAdmin) {
+        throw new AuthorizationError(
+          'Disputed claims can only be reviewed by an authorized campus administrator.'
+        );
+      }
+
+      const nextStatus =
+        current.status === ClaimStatus.DISPUTED ? ClaimStatus.UNDER_REVIEW : ClaimStatus.UNDER_REVIEW;
+
+      const updatedClaim = await tx.claim.update({
+        where: { id: claimId },
+        data: {
+          status: nextStatus,
+          additionalProofNotes: `${current.additionalProofNotes || ''}\n[Custodian Request]: ${message.trim()}`.trim(),
+        },
+      });
+
+      await tx.claimStatusHistory.create({
+        data: {
+          claimId: claim.id,
+          fromStatus: current.status,
+          toStatus: nextStatus,
+          actorId: user.id,
+          reasonCode: 'EVIDENCE_REQUESTED',
+          notes: `Requested additional proof: ${message.trim()}`,
+        },
+      });
+
+      await tx.notification.create({
+        data: {
+          userId: claim.claimantId,
+          type: 'claim_received',
+          title: 'Additional Ownership Proof Requested',
+          message: `The reviewer requested more verification details for "${claim.item.name}".`,
+          resourceId: claim.id,
+          linkUrl: `/claims/${claim.id}`,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          collegeId: claim.item.collegeId,
+          action: 'CLAIM_EVIDENCE_REQUESTED',
+          resourceType: 'CLAIM',
+          resourceId: claim.id,
+          metadata: JSON.stringify({ fromStatus: current.status, toStatus: nextStatus }),
+        },
+      });
+
+      return updatedClaim;
+    });
+  },
+
+  async submitSupplementalEvidence(
     user: AuthenticatedUser,
     claimId: string,
-    decision: { status: 'APPROVED' | 'REJECTED'; reviewNotes?: string }
+    input: SupplementalEvidenceInput
   ) {
-    const claim = await claimRepository.findById(claimId);
+    const claim = await prisma.claim.findUnique({
+      where: { id: claimId },
+      include: { item: true },
+    });
+
+    if (!claim) {
+      throw new NotFoundError('Claim not found');
+    }
+
+    if (claim.claimantId !== user.id) {
+      throw new AuthorizationError('Only the claimant can submit supplemental ownership proof.');
+    }
+
+    if (!EVIDENCE_SUBMIT_STATUSES.has(claim.status)) {
+      throw new ValidationError(
+        `Cannot submit supplemental evidence for a claim in ${claim.status} status.`
+      );
+    }
+
+    let safeFileUrl: string | null = null;
+    let verifiedEvidenceKey: string | null = null;
+    if (input.fileUrl) {
+      const check = validateSafeUrl(input.fileUrl, {
+        allowedProtocols: ['https:', 'http:'],
+        allowRelative: true,
+      });
+      if (!check.safe) {
+        throw new ValidationError('Invalid evidence file URL.');
+      }
+      safeFileUrl = check.normalizedUrl || input.fileUrl;
+      const extractedKey = extractStorageObjectKeyFromUrl(safeFileUrl, 'PRIVATE_EVIDENCE');
+      if (extractedKey) {
+        await verifyAndActivateStoredFile({
+          objectKey: extractedKey,
+          uploaderId: user.id,
+          collegeId: claim.item.collegeId,
+          expectedVisibility: 'PRIVATE_EVIDENCE',
+        });
+        verifiedEvidenceKey = extractedKey;
+      }
+    }
+
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Claim" WHERE "id" = ${claimId} FOR UPDATE`;
+
+      const current = await tx.claim.findUnique({ where: { id: claimId } });
+      if (!current || !EVIDENCE_SUBMIT_STATUSES.has(current.status)) {
+        throw new ConflictError('Claim is no longer accepting supplemental evidence.');
+      }
+
+      const existingDecrypted = current.privateEvidenceReference
+        ? decryptEvidence(current.privateEvidenceReference)
+        : {};
+      const existingObj =
+        existingDecrypted && typeof existingDecrypted === 'object' ? existingDecrypted : {};
+      const supplementalList = Array.isArray(existingObj.supplementalProofs)
+        ? existingObj.supplementalProofs
+        : [];
+
+      supplementalList.push({
+        notes: input.notes.trim(),
+        serialSnippet: input.serialSnippet?.trim() || null,
+        fileUrl: safeFileUrl,
+        submittedAt: new Date().toISOString(),
+      });
+
+      const encrypted = encryptEvidence({
+        ...existingObj,
+        supplementalProofs: supplementalList,
+      });
+
+      const targetStatus =
+        current.status === ClaimStatus.DISPUTED ? ClaimStatus.DISPUTED : ClaimStatus.UNDER_REVIEW;
+
+      const updatedClaim = await tx.claim.update({
+        where: { id: claimId },
+        data: {
+          privateEvidenceReference: encrypted,
+          additionalProofNotes: `${current.additionalProofNotes || ''}\n[Supplemental Proof]: ${input.notes.trim()}`.trim(),
+          status: targetStatus,
+        },
+      });
+
+      if (verifiedEvidenceKey) {
+        await tx.storedFile.updateMany({
+          where: {
+            objectKey: verifiedEvidenceKey,
+            uploaderId: user.id,
+            visibility: 'PRIVATE_EVIDENCE',
+          },
+          data: { claimId: claim.id, status: 'ATTACHED' },
+        });
+      }
+
+      await tx.claimStatusHistory.create({
+        data: {
+          claimId: claim.id,
+          fromStatus: current.status,
+          toStatus: targetStatus,
+          actorId: user.id,
+          reasonCode: 'SUPPLEMENTAL_PROOF_SUBMITTED',
+          notes: 'Claimant submitted supplemental encrypted ownership evidence.',
+        },
+      });
+
+      await tx.notification.create({
+        data: {
+          userId: claim.item.reporterId,
+          type: 'claim_received',
+          title: 'Additional Ownership Proof Submitted',
+          message: `The claimant submitted additional verification proof for "${claim.item.name}".`,
+          resourceId: claim.id,
+          linkUrl: `/claims/${claim.id}`,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          collegeId: claim.item.collegeId,
+          action: 'CLAIM_EVIDENCE_SUBMITTED',
+          resourceType: 'CLAIM',
+          resourceId: claim.id,
+          metadata: JSON.stringify({ hasAttachment: Boolean(safeFileUrl), status: targetStatus }),
+        },
+      });
+
+      return updatedClaim;
+    });
+  },
+
+  async disputeClaim(user: AuthenticatedUser, claimId: string, reason: string) {
+    const claim = await prisma.claim.findUnique({
+      where: { id: claimId },
+      include: { item: true },
+    });
+
+    if (!claim) {
+      throw new NotFoundError('Claim not found');
+    }
+
+    const isClaimant = claim.claimantId === user.id;
+    const isFinder = claim.item.reporterId === user.id;
+    const isAdmin = isCollegeAdminFor(user, claim.item.collegeId);
+
+    if (!isClaimant && !isFinder && !isAdmin) {
+      throw new AuthorizationError('You are not authorized to dispute this claim.');
+    }
+
+    if (!DISPUTABLE_STATUSES.has(claim.status)) {
+      throw new ValidationError(`Cannot dispute a claim in ${claim.status} status.`);
+    }
+
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Claim" WHERE "id" = ${claimId} FOR UPDATE`;
+
+      const current = await tx.claim.findUnique({ where: { id: claimId } });
+      if (!current || !DISPUTABLE_STATUSES.has(current.status)) {
+        throw new ConflictError('Claim status no longer permits raising a dispute.');
+      }
+
+      const updatedClaim = await tx.claim.update({
+        where: { id: claimId },
+        data: {
+          status: ClaimStatus.DISPUTED,
+          handoverCode: null,
+        },
+      });
+
+      await tx.handoverChallenge.updateMany({
+        where: { claimId: claim.id, status: HandoverStatus.PENDING },
+        data: { status: HandoverStatus.CANCELLED },
+      });
+
+      await tx.claimStatusHistory.create({
+        data: {
+          claimId: claim.id,
+          fromStatus: current.status,
+          toStatus: ClaimStatus.DISPUTED,
+          actorId: user.id,
+          reasonCode: 'DISPUTE_OPENED',
+          notes: reason.trim(),
+        },
+      });
+
+      const otherUserId = isClaimant ? claim.item.reporterId : claim.claimantId;
+      if (otherUserId !== user.id) {
+        await tx.notification.create({
+          data: {
+            userId: otherUserId,
+            type: 'claim_disputed',
+            title: 'Claim Marked for Custody Review',
+            message: `A dispute has been raised on claim ${claim.referenceNumber}. Campus custodians will review the evidence.`,
+            resourceId: claim.id,
+            linkUrl: `/claims/${claim.id}`,
+          },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          collegeId: claim.item.collegeId,
+          action: 'CLAIM_DISPUTED',
+          resourceType: 'CLAIM',
+          resourceId: claim.id,
+          metadata: JSON.stringify({ fromStatus: current.status, reason: reason.trim() }),
+        },
+      });
+
+      return updatedClaim;
+    });
+  },
+
+  async cancelClaim(user: AuthenticatedUser, claimId: string, notes?: string) {
+    const claim = await prisma.claim.findUnique({
+      where: { id: claimId },
+      include: { item: true },
+    });
+
+    if (!claim) {
+      throw new NotFoundError('Claim not found');
+    }
+
+    const isClaimant = claim.claimantId === user.id;
+    const isAdmin = isCollegeAdminFor(user, claim.item.collegeId);
+
+    if (!isClaimant && !isAdmin) {
+      throw new AuthorizationError(
+        'Only the claimant or a verified campus custodian can cancel this claim.'
+      );
+    }
+
+    if (!CANCELLABLE_STATUSES.has(claim.status)) {
+      throw new ValidationError(`Cannot cancel a claim in ${claim.status} status.`);
+    }
+
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Item" WHERE "id" = ${claim.itemId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "Claim" WHERE "id" = ${claimId} FOR UPDATE`;
+
+      const current = await tx.claim.findUnique({ where: { id: claimId } });
+      if (!current || !CANCELLABLE_STATUSES.has(current.status)) {
+        throw new ConflictError('Claim state changed concurrently. Please refresh and try again.');
+      }
+
+      const updatedClaim = await tx.claim.update({
+        where: { id: claimId },
+        data: {
+          status: ClaimStatus.CANCELLED,
+          handoverCode: null,
+        },
+      });
+
+      await tx.handoverChallenge.updateMany({
+        where: { claimId: claim.id, status: HandoverStatus.PENDING },
+        data: { status: HandoverStatus.CANCELLED },
+      });
+
+      await tx.claimStatusHistory.create({
+        data: {
+          claimId: claim.id,
+          fromStatus: current.status,
+          toStatus: ClaimStatus.CANCELLED,
+          actorId: user.id,
+          reasonCode: 'CLAIM_WITHDRAWN',
+          notes: notes?.trim() || (isClaimant ? 'Claim withdrawn by claimant.' : 'Claim cancelled by campus administrator.'),
+        },
+      });
+
+      const currentItem = await tx.item.findUnique({
+        where: { id: claim.itemId },
+        select: { status: true },
+      });
+      if (currentItem) {
+        await restoreItemStatusIfNoActiveClaims(tx, claim.itemId, claim.id, currentItem.status);
+      }
+
+      if (claim.item.reporterId !== user.id) {
+        await tx.notification.create({
+          data: {
+            userId: claim.item.reporterId,
+            type: 'claim_cancelled',
+            title: 'Ownership Claim Withdrawn',
+            message: `Claim ${claim.referenceNumber} for "${claim.item.name}" was withdrawn.`,
+            resourceId: claim.id,
+            linkUrl: `/claims/${claim.id}`,
+          },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          collegeId: claim.item.collegeId,
+          action: 'CLAIM_CANCELLED',
+          resourceType: 'CLAIM',
+          resourceId: claim.id,
+          metadata: JSON.stringify({ fromStatus: current.status }),
+        },
+      });
+
+      return updatedClaim;
+    });
+  },
+
+  async reviewClaim(user: AuthenticatedUser, claimId: string, input: ReviewClaimInput) {
+    const decision = input.decision || input.status;
+    if (!decision) {
+      throw new ValidationError('Review decision status is required.');
+    }
+    if (decision === 'CANCELLED') {
+      return this.cancelClaim(user, claimId, input.reviewNotes);
+    }
+    if (decision === 'DISPUTED') {
+      return this.disputeClaim(
+        user,
+        claimId,
+        input.reviewNotes?.trim() || 'Escalated for campus custody review.'
+      );
+    }
+
+    const claim = await prisma.claim.findUnique({
+      where: { id: claimId },
+      include: {
+        item: { include: { campus: true } },
+        claimant: { select: { id: true, name: true } },
+        handoverChallenge: true,
+      },
+    });
+
     if (!claim) {
       throw new NotFoundError('Claim not found');
     }
@@ -301,44 +989,103 @@ export const claimService = {
     const isAdmin = isCollegeAdminFor(user, claim.item.collegeId);
 
     if (!isFinder && !isAdmin) {
-      throw new AuthorizationError('Only the finder or a verified campus administrator can review claims.');
-    }
-
-    if (!REVIEWABLE_CLAIM_STATUSES.has(claim.status)) {
-      throw new ValidationError(
-        `Cannot transition claim from ${claim.status} to ${decision.status}.`
+      throw new AuthorizationError(
+        'Only the finder or a verified institutional custodian may review this claim.'
       );
     }
 
-    const newClaimStatus =
-      decision.status === 'APPROVED' ? ClaimStatus.APPROVED : ClaimStatus.REJECTED;
+    if (claim.claimantId === user.id && decision === 'APPROVED') {
+      throw new AuthorizationError('You cannot approve your own ownership claim.');
+    }
+
+    if (TERMINAL_CLAIM_STATUSES.has(claim.status)) {
+      throw new ConflictError(
+        `Terminal claims in ${claim.status} status cannot be modified.`
+      );
+    }
+
+    // Disputed claims require college admin or platform admin resolution (finder cannot unilaterally decide)
+    if (claim.status === ClaimStatus.DISPUTED && !isAdmin) {
+      throw new AuthorizationError(
+        'Disputed claims can only be resolved by an authorized campus administrator.'
+      );
+    }
+
+    const targetStatus: ClaimStatus =
+      decision === 'APPROVED'
+        ? ClaimStatus.HANDOVER_PENDING
+        : decision === 'UNDER_REVIEW'
+        ? ClaimStatus.UNDER_REVIEW
+        : ClaimStatus.REJECTED;
+
+    // Validate transition legality before locking
+    const allowedFrom: Record<ClaimStatus, ClaimStatus[]> = {
+      [ClaimStatus.PENDING]: [
+        ClaimStatus.UNDER_REVIEW,
+        ClaimStatus.HANDOVER_PENDING,
+        ClaimStatus.REJECTED,
+      ],
+      [ClaimStatus.UNDER_REVIEW]: [
+        ClaimStatus.UNDER_REVIEW,
+        ClaimStatus.HANDOVER_PENDING,
+        ClaimStatus.REJECTED,
+      ],
+      [ClaimStatus.APPROVED]: [ClaimStatus.HANDOVER_PENDING, ClaimStatus.REJECTED],
+      [ClaimStatus.HANDOVER_PENDING]: [ClaimStatus.REJECTED],
+      [ClaimStatus.DISPUTED]: [
+        ClaimStatus.UNDER_REVIEW,
+        ClaimStatus.HANDOVER_PENDING,
+        ClaimStatus.REJECTED,
+      ],
+      [ClaimStatus.REJECTED]: [],
+      [ClaimStatus.RETURNED]: [],
+      [ClaimStatus.CANCELLED]: [],
+      [ClaimStatus.COMPLETED]: [],
+    };
+
+    if (!allowedFrom[claim.status]?.includes(targetStatus)) {
+      throw new ValidationError(
+        `Invalid transition: claim cannot move from ${claim.status} to ${targetStatus}.`
+      );
+    }
 
     try {
       return await prisma.$transaction(async (tx) => {
-        // Lock parent Item row to serialize concurrent claim approvals on the same item
+        // Lock parent Item row first to serialize concurrent claim approvals on the same item
         await tx.$queryRaw`SELECT "id" FROM "Item" WHERE "id" = ${claim.itemId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT "id" FROM "Claim" WHERE "id" = ${claimId} FOR UPDATE`;
 
-        const freshClaim = await tx.claim.findUnique({
-          where: { id: claimId },
-          select: { id: true, status: true },
-        });
-        if (!freshClaim || !REVIEWABLE_CLAIM_STATUSES.has(freshClaim.status)) {
-          throw new ConflictError('Claim state changed concurrently. Please refresh and try again.');
+        const current = await tx.claim.findUnique({ where: { id: claimId } });
+        if (!current) {
+          throw new NotFoundError('Claim not found');
+        }
+        if (TERMINAL_CLAIM_STATUSES.has(current.status)) {
+          throw new ConflictError(`Claim is already in terminal ${current.status} status.`);
+        }
+        if (current.status === ClaimStatus.DISPUTED && !isAdmin) {
+          throw new AuthorizationError(
+            'Disputed claims can only be resolved by an authorized campus administrator.'
+          );
+        }
+        if (!allowedFrom[current.status]?.includes(targetStatus)) {
+          throw new ConflictError(
+            'Claim state changed concurrently. Please refresh and try again.'
+          );
         }
 
-        if (decision.status === 'APPROVED') {
+        const defaultLocation =
+          input.handoverLocation?.trim() ||
+          claim.item.campus?.lostFoundDeskRoom ||
+          'Main Campus Security / Custody Desk';
+
+        let encryptedOtp: string | null | undefined = current.handoverCode;
+
+        if (decision === 'APPROVED') {
           const conflictingApproved = await tx.claim.findFirst({
             where: {
               itemId: claim.itemId,
-              id: { not: claimId },
-              status: {
-                in: [
-                  ClaimStatus.APPROVED,
-                  ClaimStatus.HANDOVER_PENDING,
-                  ClaimStatus.RETURNED,
-                  ClaimStatus.COMPLETED,
-                ],
-              },
+              id: { not: claim.id },
+              status: { in: APPROVAL_CONFLICT_STATUSES },
             },
             select: { id: true },
           });
@@ -347,77 +1094,137 @@ export const claimService = {
               'Another claim for this item has already been approved for handover.'
             );
           }
+
+          const generatedOtp = generateOTP();
+          const rawQrToken = generateQrToken();
+          const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+          encryptedOtp = encryptHandoverCode(generatedOtp);
+
+          await tx.handoverChallenge.upsert({
+            where: { claimId: claim.id },
+            update: {
+              codeHash: hashToken(generatedOtp),
+              qrTokenHash: hashToken(rawQrToken),
+              status: HandoverStatus.PENDING,
+              attempts: 0,
+              maxAttempts: 5,
+              expiresAt,
+              handoverLocation: defaultLocation,
+              confirmedAt: null,
+              confirmedByUserId: null,
+            },
+            create: {
+              claimId: claim.id,
+              itemId: claim.itemId,
+              codeHash: hashToken(generatedOtp),
+              qrTokenHash: hashToken(rawQrToken),
+              status: HandoverStatus.PENDING,
+              attempts: 0,
+              maxAttempts: 5,
+              expiresAt,
+              handoverLocation: defaultLocation,
+            },
+          });
+        } else if (decision === 'REJECTED') {
+          encryptedOtp = null;
+          await tx.handoverChallenge.updateMany({
+            where: { claimId: claim.id, status: HandoverStatus.PENDING },
+            data: { status: HandoverStatus.CANCELLED },
+          });
         }
 
-        const updated = await tx.claim.update({
+        const updatedClaim = await tx.claim.update({
           where: { id: claimId },
           data: {
-            status: newClaimStatus,
+            status: targetStatus,
+            additionalProofNotes: input.reviewNotes?.trim()
+              ? `${current.additionalProofNotes || ''}\n[Reviewer Note]: ${input.reviewNotes.trim()}`.trim()
+              : current.additionalProofNotes,
             reviewedBy: user.id,
             reviewedAt: new Date(),
-            rejectionReason: decision.status === 'REJECTED' ? decision.reviewNotes || null : null,
-            statusHistory: {
-              create: {
-                fromStatus: freshClaim.status,
-                toStatus: newClaimStatus,
-                actorId: user.id,
-                notes: decision.reviewNotes || `Claim ${decision.status.toLowerCase()} by reviewer.`,
-              },
-            },
+            handoverCode: encryptedOtp,
+            handoverLocation:
+              decision === 'APPROVED' ? defaultLocation : current.handoverLocation,
+            rejectionReason:
+              decision === 'REJECTED'
+                ? input.reasonCode?.trim() || input.reviewNotes?.trim() || 'Insufficient ownership proof'
+                : decision === 'APPROVED'
+                ? null
+                : current.rejectionReason,
           },
         });
 
-        if (decision.status === 'APPROVED') {
+        await tx.claimStatusHistory.create({
+          data: {
+            claimId: claim.id,
+            fromStatus: current.status,
+            toStatus: targetStatus,
+            actorId: user.id,
+            reasonCode: input.reasonCode?.trim() || null,
+            notes:
+              input.reviewNotes?.trim() ||
+              (decision === 'APPROVED'
+                ? `Claim approved for verified campus handover at ${defaultLocation}.`
+                : `Claim status updated to ${targetStatus}.`),
+          },
+        });
+
+        if (decision === 'APPROVED') {
           await tx.item.update({
             where: { id: claim.itemId },
             data: { status: ItemStatus.CLAIM_PENDING },
           });
-        } else {
-          const remainingActive = await tx.claim.count({
-            where: {
-              itemId: claim.itemId,
-              id: { not: claimId },
-              status: { in: ACTIVE_CLAIM_STATUSES },
+
+          await tx.notification.create({
+            data: {
+              userId: claim.claimantId,
+              type: 'claim_approved',
+              title: 'Claim Approved — Handover Ready',
+              message: `Your ownership claim for "${claim.item.name}" has been approved. Present your 6-digit pickup code at ${defaultLocation}.`,
+              resourceId: claim.id,
+              linkUrl: `/claims/${claim.id}`,
             },
           });
-
-          if (
-            remainingActive === 0 &&
-            claim.item.status !== ItemStatus.RETURNED &&
-            claim.item.status !== ItemStatus.CLOSED
-          ) {
-            await tx.item.update({
-              where: { id: claim.itemId },
-              data: { status: ItemStatus.OPEN },
-            });
+        } else if (decision === 'REJECTED') {
+          const currentItem = await tx.item.findUnique({
+            where: { id: claim.itemId },
+            select: { status: true },
+          });
+          if (currentItem) {
+            await restoreItemStatusIfNoActiveClaims(tx, claim.itemId, claim.id, currentItem.status);
           }
-        }
 
-        await tx.notification.create({
-          data: {
-            userId: claim.claimantId,
-            type: decision.status === 'APPROVED' ? 'claim_approved' : 'claim_rejected',
-            title: `Claim ${decision.status === 'APPROVED' ? 'Approved' : 'Declined'}`,
-            message:
-              decision.reviewNotes ||
-              `Your claim for "${claim.item.name}" was ${decision.status.toLowerCase()}.`,
-            resourceId: claim.id,
-            linkUrl: `/claims/${claim.id}`,
-          },
-        });
+          await tx.notification.create({
+            data: {
+              userId: claim.claimantId,
+              type: 'claim_rejected',
+              title: 'Claim Verification Declined',
+              message: `Your claim for "${claim.item.name}" could not be confirmed. Reason: ${
+                input.reasonCode || input.reviewNotes || 'Insufficient ownership proof'
+              }.`,
+              resourceId: claim.id,
+              linkUrl: `/claims/${claim.id}`,
+            },
+          });
+        }
 
         await tx.auditLog.create({
           data: {
             actorId: user.id,
             collegeId: claim.item.collegeId,
-            action: `CLAIM_${decision.status}`,
+            action: `CLAIM_${decision}`,
             resourceType: 'CLAIM',
             resourceId: claim.id,
-            metadata: JSON.stringify({ fromStatus: freshClaim.status, toStatus: newClaimStatus }),
+            metadata: JSON.stringify({
+              itemId: claim.itemId,
+              fromStatus: current.status,
+              toStatus: targetStatus,
+              reasonCode: input.reasonCode || null,
+            }),
           },
         });
 
-        return updated;
+        return updatedClaim;
       });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {

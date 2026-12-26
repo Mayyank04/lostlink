@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requireCollegeAdmin, errorResponse } from '@/lib/auth/tenant';
-import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
-import { ClaimStatus, ItemStatus } from '@prisma/client';
+import { decryptEvidence, decryptHandoverCode } from '@/lib/crypto/evidenceEncryption';
+import { claimService } from '@/server/services/claim.service';
+import { ClaimStatus, HandoverStatus } from '@prisma/client';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
@@ -13,10 +14,12 @@ const reviewClaimSchema = z.object({
     ClaimStatus.UNDER_REVIEW,
     ClaimStatus.APPROVED,
     ClaimStatus.REJECTED,
+    ClaimStatus.DISPUTED,
     ClaimStatus.CANCELLED,
   ]),
-  notes: z.string().max(1000).optional(),
-  rejectionReason: z.string().max(1000).optional(),
+  notes: z.string().trim().max(1000).optional(),
+  rejectionReason: z.string().trim().max(1000).optional(),
+  handoverLocation: z.string().trim().max(200).optional(),
 });
 
 export async function GET(
@@ -32,10 +35,10 @@ export async function GET(
       include: {
         item: {
           include: {
-            college: true,
-            campus: true,
+            college: { select: { id: true, name: true, slug: true } },
+            campus: { select: { id: true, name: true, lostFoundDeskRoom: true } },
             location: true,
-            images: true,
+            images: { where: { visibility: 'PUBLIC' }, select: { id: true, url: true } },
             reporter: { select: { id: true, name: true, email: true } },
           },
         },
@@ -51,7 +54,8 @@ export async function GET(
             attempts: true,
             maxAttempts: true,
             expiresAt: true,
-            completedAt: true,
+            confirmedAt: true,
+            handoverLocation: true,
           },
         },
       },
@@ -67,20 +71,44 @@ export async function GET(
       ? decryptEvidence(claim.privateEvidenceReference)
       : null;
 
+    const activeChallenge =
+      claim.handoverChallenge &&
+      claim.handoverChallenge.status === HandoverStatus.PENDING &&
+      claim.handoverChallenge.expiresAt > new Date() &&
+      claim.handoverChallenge.attempts < claim.handoverChallenge.maxAttempts;
+
     return NextResponse.json({
       success: true,
       claim: {
         id: claim.id,
         referenceNumber: claim.referenceNumber,
         status: claim.status,
+        linkedLostItemId: claim.linkedLostItemId,
         item: claim.item,
         claimant: claim.claimant,
         evidence: parsedEvidence,
         additionalProofNotes: claim.additionalProofNotes,
         rejectionReason: claim.rejectionReason,
-        handoverChallenge: claim.handoverChallenge,
+        handoverCode:
+          activeChallenge && claim.status === ClaimStatus.HANDOVER_PENDING
+            ? decryptHandoverCode(claim.handoverCode)
+            : null,
+        handoverChallenge: claim.handoverChallenge
+          ? {
+              id: claim.handoverChallenge.id,
+              status: claim.handoverChallenge.status,
+              attempts: claim.handoverChallenge.attempts,
+              maxAttempts: claim.handoverChallenge.maxAttempts,
+              expiresAt: claim.handoverChallenge.expiresAt.toISOString(),
+              confirmedAt: claim.handoverChallenge.confirmedAt
+                ? claim.handoverChallenge.confirmedAt.toISOString()
+                : null,
+              handoverLocation: claim.handoverChallenge.handoverLocation,
+            }
+          : null,
         statusHistory: claim.statusHistory,
         createdAt: claim.createdAt.toISOString(),
+        updatedAt: claim.updatedAt.toISOString(),
       },
     });
   } catch (error) {
@@ -96,119 +124,50 @@ export async function PATCH(
     const user = await requireAuth(req);
     const { id } = await params;
 
-    const claim = await prisma.claim.findUnique({
+    const existing = await prisma.claim.findUnique({
       where: { id },
-      include: { item: true, claimant: true },
+      select: { id: true, item: { select: { collegeId: true } } },
     });
 
-    if (!claim) {
+    if (!existing) {
       return NextResponse.json({ error: 'Claim not found' }, { status: 404 });
     }
 
-    requireCollegeAdmin(user, claim.item.collegeId);
+    requireCollegeAdmin(user, existing.item.collegeId);
 
-    if (claim.status === ClaimStatus.COMPLETED) {
-      return NextResponse.json(
-        { error: 'Completed claims cannot be modified after handover.' },
-        { status: 409 }
-      );
-    }
-
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const parsed = reviewClaimSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message || 'Validation failed', details: parsed.error.flatten() },
+        {
+          error: parsed.error.issues[0]?.message || 'Validation failed',
+          details: parsed.error.flatten(),
+        },
         { status: 400 }
       );
     }
 
-    const { status, notes, rejectionReason } = parsed.data;
+    const { status, notes, rejectionReason, handoverLocation } = parsed.data;
 
-    const updated = await prisma.$transaction(async (tx) => {
-      const updatedClaim = await tx.claim.update({
-        where: { id },
-        data: {
-          status,
-          reviewedBy: user.email,
-          reviewedAt: new Date(),
-          rejectionReason:
-            status === ClaimStatus.REJECTED ? rejectionReason || notes || 'Rejected by college administrator' : null,
-        },
-      });
-
-      await tx.claimStatusHistory.create({
-        data: {
-          claimId: id,
-          fromStatus: claim.status,
-          toStatus: status,
-          actorId: user.id,
-          notes: notes || `Status changed to ${status} by college administrator`,
-        },
-      });
-
-      if (status === ClaimStatus.APPROVED) {
-        await tx.item.update({
-          where: { id: claim.itemId },
-          data: { status: ItemStatus.CLAIM_PENDING },
-        });
-      } else if (status === ClaimStatus.REJECTED || status === ClaimStatus.CANCELLED) {
-        const remainingActive = await tx.claim.count({
-          where: {
-            itemId: claim.itemId,
-            id: { not: id },
-            status: { in: [ClaimStatus.PENDING, ClaimStatus.UNDER_REVIEW, ClaimStatus.APPROVED] },
-          },
-        });
-        if (remainingActive === 0 && claim.item.status === ItemStatus.CLAIM_PENDING) {
-          await tx.item.update({
-            where: { id: claim.itemId },
-            data: { status: ItemStatus.OPEN },
-          });
-        }
-      }
-
-      if (status === ClaimStatus.APPROVED || status === ClaimStatus.REJECTED) {
-        await tx.notification.create({
-          data: {
-            userId: claim.claimantId,
-            type: status === ClaimStatus.APPROVED ? 'CLAIM_APPROVED' : 'CLAIM_REJECTED',
-            title:
-              status === ClaimStatus.APPROVED
-                ? 'Ownership Claim Approved'
-                : 'Ownership Claim Update',
-            message:
-              status === ClaimStatus.APPROVED
-                ? `Your claim (${claim.referenceNumber}) for "${claim.item.name}" has been approved. Visit the campus Lost & Found desk to complete handover.`
-                : `Your claim (${claim.referenceNumber}) for "${claim.item.name}" was not approved.${rejectionReason ? ` Reason: ${rejectionReason}` : ''}`,
-            linkUrl: '/claims',
-          },
-        });
-      }
-
-      await tx.auditLog.create({
-        data: {
-          action: 'CLAIM_STATUS_CHANGED',
-          actorId: user.id,
-          collegeId: claim.item.collegeId,
-          resourceType: 'Claim',
-          resourceId: id,
-          metadata: JSON.stringify({
-            claimReference: claim.referenceNumber,
-            fromStatus: claim.status,
-            toStatus: status,
-            notes,
-          }),
-        },
-      });
-
-      return updatedClaim;
+    const updated = await claimService.reviewClaim(user, id, {
+      decision: status,
+      reviewNotes: notes,
+      reasonCode: rejectionReason,
+      handoverLocation,
     });
 
     return NextResponse.json({
       success: true,
-      message: `Claim status updated to ${status}`,
-      claim: updated,
+      message: `Claim status updated to ${updated.status}`,
+      claim: {
+        id: updated.id,
+        referenceNumber: updated.referenceNumber,
+        status: updated.status,
+        handoverLocation: updated.handoverLocation,
+        rejectionReason: updated.rejectionReason,
+        reviewedAt: updated.reviewedAt ? updated.reviewedAt.toISOString() : null,
+        updatedAt: updated.updatedAt.toISOString(),
+      },
     });
   } catch (error) {
     return errorResponse(error);

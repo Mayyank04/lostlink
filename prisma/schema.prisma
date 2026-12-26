@@ -489,10 +489,12 @@ model HandoverChallenge {
   id                 String         @id @default(cuid())
   claimId            String         @unique
   itemId             String
-  codeHash           String         // SHA-256 hash of 6-digit OTP
-  qrTokenHash        String?        // SHA-256 hash of secure QR verifier string
+  codeHash           String         // HMAC-SHA256 hash of 6-digit OTP
+  qrTokenHash        String?        // HMAC-SHA256 hash of secure QR verifier string
   status             HandoverStatus @default(PENDING)
   verificationMethod String         @default("OTP") // OTP, QR, MANUAL_MODERATOR
+  attempts           Int            @default(0)
+  maxAttempts        Int            @default(5)
   expiresAt          DateTime
   confirmedByUserId  String?
   confirmedAt        DateTime?

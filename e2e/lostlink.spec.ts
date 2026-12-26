@@ -371,4 +371,246 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('Multi-account core recovery lifecycle: Lost → Found → Match (compare/dismiss/restore) → Claim → Evidence → Approval → Handover OTP → Returned', async ({
+    browser,
+  }, testInfo) => {
+    test.setTimeout(90000);
+    const ownerEmail = process.env.E2E_STUDENT_EMAIL;
+    const ownerPassword = process.env.E2E_STUDENT_PASSWORD;
+    const finderEmail = process.env.E2E_FINDER_EMAIL;
+    const finderPassword = process.env.E2E_FINDER_PASSWORD || ownerPassword;
+
+    test.skip(
+      !ownerEmail || !ownerPassword || !finderEmail || !finderPassword,
+      'Set E2E_STUDENT_EMAIL, E2E_STUDENT_PASSWORD, and E2E_FINDER_EMAIL to run multi-account recovery E2E'
+    );
+
+    const viewport = testInfo.project.use.viewport || { width: 1440, height: 900 };
+    const ownerContext = await browser.newContext({ viewport });
+    const finderContext = await browser.newContext({ viewport });
+    const ownerPage = await ownerContext.newPage();
+    const finderPage = await finderContext.newPage();
+
+    const ownerErrors: string[] = [];
+    const finderErrors: string[] = [];
+    ownerPage.on('pageerror', (err) => ownerErrors.push(err.message));
+    finderPage.on('pageerror', (err) => finderErrors.push(err.message));
+
+    const signIn = async (p: typeof ownerPage, email: string, password: string) => {
+      await p.goto('/login');
+      const passwordTab = p.getByRole('tab', { name: /password/i }).first();
+      if (await passwordTab.isVisible()) {
+        await passwordTab.click();
+      }
+      await p.locator('input[type="email"]').first().fill(email);
+      await p.locator('input[type="password"]').first().fill(password);
+      await p.locator('main button[type="submit"]').first().click();
+      await p.waitForURL(/\/(dashboard|campus\/[^/]+\/dashboard|onboarding\/student)/, {
+        timeout: 15000,
+      });
+    };
+
+    const suffix = `${testInfo.project.name.slice(0, 3).toUpperCase()}-${Date.now().toString().slice(-4)}`;
+    const lostTitle = `Sony WF-1000XM5 Emerald Earbuds ${suffix}`;
+    const foundTitle = `Sony Emerald Wireless Earbuds ${suffix}`;
+
+    try {
+      await signIn(ownerPage, ownerEmail!, ownerPassword!);
+      await signIn(finderPage, finderEmail!, finderPassword!);
+
+      // Step 1: Student A (Owner) submits Lost report via 5-step wizard
+      await ownerPage.goto('/report/lost');
+      await ownerPage.getByLabel(/Item name \*/i).fill(lostTitle);
+      await ownerPage.getByLabel(/Category \*/i).selectOption('earphones');
+      await ownerPage.getByLabel(/Brand/i).fill('Sony');
+      await ownerPage.getByLabel(/Primary color \*/i).fill('Forest Green');
+      await ownerPage.getByRole('button', { name: /Continue/i }).click();
+
+      const ownerLocSelect = ownerPage.getByLabel(/Campus location \*/i);
+      if (await ownerLocSelect.isVisible()) {
+        await ownerLocSelect.selectOption('__other__');
+      }
+      await ownerPage.getByLabel(/Building or campus area \*/i).fill('Central Library');
+      await ownerPage.getByLabel(/Specific room, table, or landmark/i).fill('2nd Floor Desk 7');
+      await ownerPage.getByRole('button', { name: /Continue/i }).click();
+
+      await ownerPage
+        .getByLabel(/Public description \*/i)
+        .fill('Forest green Sony wireless earbuds in compact matte charging case left at Central Library.');
+      await ownerPage.getByRole('button', { name: /Continue/i }).click();
+
+      await ownerPage
+        .getByLabel(/Unique physical marks/i)
+        .fill('Engraved initials AS inside charging lid');
+      await ownerPage.getByRole('button', { name: /Continue/i }).click();
+
+      await ownerPage.getByRole('button', { name: /Publish lost report/i }).click();
+      await expect(ownerPage.getByRole('heading', { name: /Lost report published/i })).toBeVisible({
+        timeout: 15000,
+      });
+
+      // Step 2: Student B (Finder) submits matching Found report via 5-step wizard
+      await finderPage.goto('/report/found');
+      await finderPage.getByLabel(/Item name \*/i).fill(foundTitle);
+      await finderPage.getByLabel(/Category \*/i).selectOption('earphones');
+      await finderPage.getByLabel(/Brand/i).fill('Sony');
+      await finderPage.getByLabel(/Primary color \*/i).fill('Forest Green');
+      await finderPage.getByRole('button', { name: /Continue/i }).click();
+
+      const finderLocSelect = finderPage.getByLabel(/Campus location \*/i);
+      if (await finderLocSelect.isVisible()) {
+        await finderLocSelect.selectOption('__other__');
+      }
+      await finderPage.getByLabel(/Building or campus area \*/i).fill('Central Library');
+      await finderPage.getByLabel(/Specific room, table, or landmark/i).fill('2nd Floor Study Table');
+      await finderPage.getByRole('button', { name: /Continue/i }).click();
+
+      await finderPage
+        .getByLabel(/Public description \*/i)
+        .fill('Found forest green Sony wireless earbuds inside matte charging case near Central Library study desk.');
+      await finderPage.getByRole('button', { name: /Continue/i }).click();
+
+      await finderPage.getByRole('button', { name: /Continue/i }).click();
+      await finderPage.getByRole('button', { name: /Publish found report/i }).click();
+      await expect(
+        finderPage.getByRole('heading', { name: /Found item listed|Found report published/i })
+      ).toBeVisible({
+        timeout: 15000,
+      });
+
+      // Step 3: Student A opens /matches, checks 7-factor score modal, tests Dismiss & Restore, and initiates Claim
+      await ownerPage.goto('/matches');
+      const matchCard = ownerPage
+        .locator('article')
+        .filter({ hasText: lostTitle })
+        .filter({ hasText: foundTitle })
+        .first();
+      await expect(matchCard).toBeVisible({ timeout: 15000 });
+
+      // Ensure zero nested interactive elements on /matches
+      const matchesNested = await ownerPage.evaluate(
+        () => document.querySelectorAll('a button, button a').length
+      );
+      expect(matchesNested).toBe(0);
+
+      // Open 7-factor deterministic explanation modal
+      await matchCard.getByRole('button', { name: /Explain score/i }).click();
+      const scoreDialog = ownerPage.getByRole('dialog');
+      await expect(scoreDialog).toBeVisible();
+      await expect(scoreDialog.getByText(/Rule-based match score breakdown/i)).toBeVisible();
+      await expect(scoreDialog.getByText(/Timeline Plausibility/i)).toBeVisible();
+      await scoreDialog.getByRole('button', { name: /Close dialog/i }).click();
+      await expect(scoreDialog).toBeHidden();
+
+      // Dismiss then Restore match cleanly
+      await matchCard.getByRole('button', { name: /Not my item/i }).click();
+      await expect(matchCard).toBeHidden({ timeout: 10000 });
+
+      await ownerPage.getByRole('tab', { name: /Dismissed/i }).click();
+      const dismissedCard = ownerPage
+        .locator('article')
+        .filter({ hasText: lostTitle })
+        .filter({ hasText: foundTitle })
+        .first();
+      await expect(dismissedCard).toBeVisible({ timeout: 10000 });
+      await dismissedCard.getByRole('button', { name: /Restore match/i }).click();
+      await expect(dismissedCard).toBeHidden({ timeout: 10000 });
+
+      await ownerPage.getByRole('tab', { name: /Active matches/i }).click();
+      const restoredCard = ownerPage
+        .locator('article')
+        .filter({ hasText: lostTitle })
+        .filter({ hasText: foundTitle })
+        .first();
+      await expect(restoredCard).toBeVisible({ timeout: 10000 });
+
+      // Initiate claim from Match Comparison
+      await restoredCard.getByRole('link', { name: /Claim this belonging/i }).click();
+      await ownerPage.waitForURL(/\/claims\?initiateFoundId=/, { timeout: 15000 });
+      const claimDialog = ownerPage.getByRole('dialog');
+      await expect(claimDialog).toBeVisible({ timeout: 15000 });
+      await claimDialog
+        .getByLabel(/Distinctive physical marks/i)
+        .fill('Engraved initials AS inside lid and matte green shell.');
+      await claimDialog
+        .getByLabel(/Interior contents or lock-screen clue/i)
+        .fill('Paired as Aarav Sony Earbuds with black foam ear tips.');
+      await claimDialog.getByRole('button', { name: /Submit ownership claim/i }).click();
+
+      await ownerPage.waitForURL(/\/claims\/[a-zA-Z0-9_-]+$/, { timeout: 15000 });
+      const claimUrl = ownerPage.url();
+
+      // Step 4: Finder opens /claims/[id] and requests additional ownership proof
+      await finderPage.goto(claimUrl);
+      await expect(finderPage.getByRole('heading', { level: 1 })).toContainText(foundTitle, {
+        timeout: 15000,
+      });
+      await finderPage.getByRole('button', { name: /Request more proof/i }).click();
+      const reqDialog = finderPage.getByRole('dialog');
+      await reqDialog
+        .getByLabel(/What additional proof do you need/i)
+        .fill('Please share the last 4 characters of the charging case serial number.');
+      await reqDialog.getByRole('button', { name: /Send request/i }).click();
+      await expect(reqDialog).toBeHidden({ timeout: 10000 });
+      await expect(finderPage.getByText(/Under review/i).first()).toBeVisible({ timeout: 10000 });
+
+      // Step 5: Owner submits supplemental encrypted evidence
+      await ownerPage.reload();
+      await ownerPage.getByRole('button', { name: /Add ownership proof/i }).click();
+      const addEvDialog = ownerPage.getByRole('dialog');
+      await addEvDialog
+        .getByLabel(/Additional ownership details/i)
+        .fill('Purchased at authorized Sony outlet; serial suffix confirmed below.');
+      await addEvDialog.getByLabel(/Serial number snippet/i).fill('8K4P');
+      await addEvDialog.getByRole('button', { name: /Submit proof/i }).click();
+      await expect(addEvDialog).toBeHidden({ timeout: 10000 });
+      await expect(ownerPage.getByText('8K4P')).toBeVisible({ timeout: 10000 });
+
+      // Step 6: Finder approves claim for campus handover
+      await finderPage.reload();
+      await expect(finderPage.getByText('8K4P')).toBeVisible({ timeout: 10000 });
+      await finderPage.getByRole('button', { name: /Approve for handover/i }).click();
+      await expect(finderPage.getByText(/Ready for handover/i).first()).toBeVisible({
+        timeout: 15000,
+      });
+
+      // Step 7: Owner reads their single-use 6-digit pickup code
+      await ownerPage.reload();
+      await expect(ownerPage.getByText(/Your single-use pickup verification code/i)).toBeVisible({
+        timeout: 15000,
+      });
+      const codeText = await ownerPage
+        .locator('p.ll-mono')
+        .filter({ hasText: /^\d{6}$/ })
+        .first()
+        .textContent();
+      const pickupCode = (codeText || '').trim();
+      expect(pickupCode).toMatch(/^\d{6}$/);
+
+      // Step 8: Finder enters 6-digit pickup code in HandoverModal and confirms physical return
+      await finderPage.reload();
+      await finderPage.getByRole('button', { name: /Verify 6-digit pickup code/i }).click();
+      const handoverDialog = finderPage.getByRole('dialog');
+      await expect(handoverDialog).toBeVisible();
+      await handoverDialog.getByLabel(/Claimant's 6-digit pickup code/i).fill(pickupCode);
+      await handoverDialog.getByRole('button', { name: /Confirm handover complete/i }).click();
+      await expect(handoverDialog).toBeHidden({ timeout: 15000 });
+      await expect(finderPage.getByText(/Belonging returned and recorded/i)).toBeVisible({
+        timeout: 15000,
+      });
+
+      // Owner verifies final Returned status
+      await ownerPage.reload();
+      await expect(ownerPage.getByText(/Belonging returned and recorded/i)).toBeVisible({
+        timeout: 15000,
+      });
+
+      expect(ownerErrors).toEqual([]);
+      expect(finderErrors).toEqual([]);
+    } finally {
+      await ownerContext.close();
+      await finderContext.close();
+    }
+  });
 });

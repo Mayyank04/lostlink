@@ -59,8 +59,8 @@ function matchConfidenceLabel(tier: MatchResult['confidenceTier']): {
   label: string;
   variant: 'success' | 'warning' | 'info';
 } {
-  if (tier === 'high') return { label: 'Strong match', variant: 'success' };
-  if (tier === 'medium') return { label: 'Likely match', variant: 'info' };
+  if (tier === 'strong') return { label: 'Strong match', variant: 'success' };
+  if (tier === 'possible') return { label: 'Possible match', variant: 'info' };
   return { label: 'Worth checking', variant: 'warning' };
 }
 
@@ -133,7 +133,10 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({ collegeOverr
 
       setActiveClaims(
         claims
-          .filter((c) => c.status !== 'completed' && c.status !== 'rejected')
+          .filter(
+            (c) =>
+              c.status !== 'completed' && c.status !== 'rejected' && c.status !== 'cancelled'
+          )
           .slice(0, 6)
       );
     } catch {

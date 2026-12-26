@@ -98,6 +98,7 @@ export async function GET(req: Request) {
       collegeId: c.item.collegeId,
       collegeName: c.item.college.name,
       campusName: c.item.campus?.name || null,
+      locationBuilding: c.item.locationBuilding || null,
       claimantId: c.claimantId,
       claimantName: c.claimant.name,
       claimantEmail: isAdminViewer || c.claimantId === user.id ? c.claimant.email : null,

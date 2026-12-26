@@ -598,7 +598,10 @@ describe('Phase 01 — Database, Migration, RLS, Readiness Contract & Concurrenc
       expect(approvedConflict[0].reason).toBeInstanceOf(ConflictError);
 
       const dbApprovedCount = await prisma.claim.count({
-        where: { itemId: item.id, status: ClaimStatus.APPROVED },
+        where: {
+          itemId: item.id,
+          status: { in: [ClaimStatus.APPROVED, ClaimStatus.HANDOVER_PENDING] },
+        },
       });
       expect(dbApprovedCount).toBe(1);
     });

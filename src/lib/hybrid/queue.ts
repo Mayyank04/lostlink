@@ -27,6 +27,7 @@ export interface MatchEvaluationResult {
   totalScore: number;
   confidenceTier: string;
   matchingAttributes: string[];
+  differingAttributes?: string[];
   safeExplanation: string;
   breakdown: Record<string, any>;
 }
@@ -317,6 +318,12 @@ export async function completeMatchingJob(
       if (lostItem.id !== job.reportId && foundItem.id !== job.reportId) continue;
       if (lostItem.reporterId === foundItem.reporterId) continue;
 
+      // Server-authoritative deterministic verification prevents invalid category/date or inflated scores
+      const verified = evaluateItemMatch(lostItem, foundItem);
+      if (!verified.eligible || verified.totalScore < MATCH_CONFIG.THRESHOLDS.MINIMUM_PERSISTENCE) {
+        continue;
+      }
+
       const existing = await tx.match.findUnique({
         where: {
           lostItemId_foundItemId: {
@@ -327,15 +334,21 @@ export async function completeMatchingJob(
         select: { id: true, status: true },
       });
 
-      if (existing && (existing.status === 'DISMISSED' || existing.status === 'RESOLVED')) {
+      if (
+        existing &&
+        (existing.status === 'DISMISSED' ||
+          existing.status === 'RESOLVED' ||
+          existing.status === 'CLAIMED')
+      ) {
         continue;
       }
 
       const explanation = JSON.stringify({
-        confidenceTier: match.confidenceTier,
-        breakdown: match.breakdown,
-        matchingAttributes: match.matchingAttributes,
-        safeExplanation: match.safeExplanation,
+        confidenceTier: verified.confidenceTier,
+        breakdown: verified.breakdown,
+        matchingAttributes: verified.matchingAttributes,
+        differingAttributes: verified.differingAttributes,
+        safeExplanation: verified.safeExplanation,
         computedBy: workerId,
         computedAt: new Date().toISOString(),
       });
@@ -348,14 +361,16 @@ export async function completeMatchingJob(
           },
         },
         update: {
-          score: match.totalScore,
+          score: verified.totalScore,
+          ruleVersion: MATCH_CONFIG.RULE_VERSION,
           explanation,
         },
         create: {
           collegeId: job.collegeId,
           lostItemId: lostItem.id,
           foundItemId: foundItem.id,
-          score: match.totalScore,
+          score: verified.totalScore,
+          ruleVersion: MATCH_CONFIG.RULE_VERSION,
           status: 'ACTIVE',
           explanation,
         },
@@ -461,6 +476,7 @@ export async function processQueuedMatchingJobsServerless(maxJobs = 5): Promise<
           totalScore: evaluation.totalScore,
           confidenceTier: evaluation.confidenceTier,
           matchingAttributes: evaluation.matchingAttributes,
+          differingAttributes: evaluation.differingAttributes,
           safeExplanation: evaluation.safeExplanation,
           breakdown: evaluation.breakdown,
         });

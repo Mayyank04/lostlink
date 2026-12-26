@@ -1,10 +1,10 @@
-# LostLink 3.0 — Master Implementation Tracker (`final/05-student-marketplace-experience`)
+# LostLink 3.0 — Master Implementation Tracker (`final/06-core-recovery-workflow`)
 
 - **Repository:** `https://github.com/Mayyank04/lostlink`
 - **Live Deployments Verified (`2026-12-26`):** `https://lostlink.cv` (`308` → `https://www.lostlink.cv/`) and `https://lostlink-virid.vercel.app`
 - **Launch Institution:** IILM University, Greater Noida, Uttar Pradesh, India
-- **Approved Integration Baseline (`origin/main`):** `a202c4e` (Merged PRs #1–#8 including `final/00`, `final/01`, `final/02`; GitHub Actions CI: **SUCCESS**)
-- **Active Phase Branch:** `final/05-student-marketplace-experience` (stacked cleanly on `final/04-public-auth-onboarding` `99d5c90` → `final/03-design-system-shell` `ebd0ab1` → `origin/main` `a202c4e`)
+- **Approved Integration Baseline (`origin/main`):** `65d6f23` (Merged PRs #1–#9 including `final/00`, `final/01`, `final/02`, `final/03`; GitHub Actions CI: **SUCCESS**)
+- **Active Phase Branch:** `final/06-core-recovery-workflow` (stacked cleanly on `final/05-student-marketplace-experience` `cc2f53e` → `final/04-public-auth-onboarding` `99d5c90` → merged `origin/main` `65d6f23`)
 - **Allowed Status Values:** `PENDING` | `IN_PROGRESS` | `AUDITING` | `TESTING` | `BLOCKED` | `READY_FOR_REVIEW` | `COMPLETE`
 
 ---
@@ -48,11 +48,11 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 | **Phase 00** | `final/00-baseline-audit` | `COMPLETE` | `4491bb5` → merged `f94c01a` | https://github.com/Mayyank04/lostlink/pull/6 |
 | **Phase 01** | `final/01-database-infrastructure` | `COMPLETE` | `e1de574` → merged `3db5319` | https://github.com/Mayyank04/lostlink/pull/7 |
 | **Phase 02** | `final/02-auth-institutional-verification` | `COMPLETE` | `3fa1d0f` → merged `a202c4e` | https://github.com/Mayyank04/lostlink/pull/8 |
-| **Phase 03** | `final/03-design-system-shell` | `READY_FOR_REVIEW` | `ebd0ab1` | https://github.com/Mayyank04/lostlink/pull/new/final/03-design-system-shell |
+| **Phase 03** | `final/03-design-system-shell` | `COMPLETE` | `ebd0ab1` → merged `65d6f23` | https://github.com/Mayyank04/lostlink/pull/9 |
 | **Phase 04** | `final/04-public-auth-onboarding` | `READY_FOR_REVIEW` | `99d5c90` | https://github.com/Mayyank04/lostlink/pull/new/final/04-public-auth-onboarding |
-| **Phase 05** | `final/05-student-marketplace-experience` | `READY_FOR_REVIEW` | Branch HEAD (`final/05-student-marketplace-experience`) | https://github.com/Mayyank04/lostlink/pull/new/final/05-student-marketplace-experience |
-| **Phase 06** | `final/06-campus-crud-seo-ops` | `PENDING` | — | Pending Phase 05 merge |
-| **Phase 07** | `final/07-report-discover` | `PENDING` | — | Pending Phase 06 merge |
+| **Phase 05** | `final/05-student-marketplace-experience` | `READY_FOR_REVIEW` | `cc2f53e` | https://github.com/Mayyank04/lostlink/pull/new/final/05-student-marketplace-experience |
+| **Phase 06** | `final/06-core-recovery-workflow` | `READY_FOR_REVIEW` | Branch HEAD (`final/06-core-recovery-workflow`) | https://github.com/Mayyank04/lostlink/pull/new/final/06-core-recovery-workflow |
+| **Phase 07** | `final/07-messaging-notifications` | `PENDING` | — | Pending Phase 06 merge |
 | **Phase 08** | `final/08-matching-engine` | `PENDING` | — | Pending Phase 07 merge |
 | **Phase 09** | `final/09-claims-handover` | `PENDING` | — | Pending Phase 08 merge |
 | **Phase 10** | `final/10-messaging-notifications` | `PENDING` | — | Pending Phase 09 merge |
@@ -168,20 +168,27 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 
 ---
 
-### Phase 06 — Campus & Location Admin CRUD + Canonical SEO Ops (`final/06-campus-crud-seo-ops`)
+### Phase 06 — Core Recovery Workflow: Explainable Matching, Transactional Claims, Private Proof, Disputes & Verified Handover (`final/06-core-recovery-workflow`)
 - **Phase ID:** `Phase 06`
-- **Branch Name:** `final/06-campus-crud-seo-ops`
-- **Objective:** Add missing `PATCH`/`DELETE` APIs for campuses and campus locations (`A-16` remaining CRUD), remove remaining legacy `src/data/*` top-level imports (`A-14`), block `PENDING` users from direct `PLATFORM_ADMIN` DM initiation (`M-4` remaining scope), and finalize canonical domain alignment once Vercel primary domain (`B-8`) is set.
-- **Dependencies:** Phase 05 merged.
-- **Implementation Requirements:** Campus & location `PATCH`/`DELETE` routes with strict college admin auth; `M-4` DM guard; SEO/canonical verification.
-- **Acceptance Criteria:** Campus/location CRUD tests and `M-4` regression tests pass.
-- **Test Results:** Pending execution.
-- **Security Findings:** Closes remaining `M-4` DM edge case and `A-16` CRUD gap.
-- **Completion Status:** `PENDING`
-- **Commit Hash:** —
-- **Pull Request URL:** —
-- **Remaining Blockers:** Waiting for Phase 04 merge and operator Vercel primary-domain toggle (`B-8`).
-- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
+- **Branch Name:** `final/06-core-recovery-workflow`
+- **Objective:** Complete and harden the end-to-end LostLink recovery lifecycle (`Lost → Found → Deterministic Match → Claim → Evidence Request → Supplemental Private Proof → Approval → Single-Use Handover OTP → Returned`), eliminating `A-1`, `A-2`, `A-3`, `A-6`, `B-9` (matching contracts), `B-10` (claim lifecycle controls), `B-11` (legacy `engine.test.ts`), `A-15` (dead `src/lib/matching/engine.ts`), `H-5` (app-layer claim/handover concurrency & persistent 5-attempt lockout), `M-11` (encrypted `Claim.handoverCode` & safe field projection), `L-4` (`decryptEvidence` tampered GCM fail-closed & handover RL), and `L-3` (platform-admin claim status enum validation).
+- **Dependencies:** Phase 05 (`final/05-student-marketplace-experience`, `cc2f53e`) + merged `origin/main` (`65d6f23`, PR #9).
+- **Implementation Requirements:** Add additive forward migration `20261226120000_phase06_handover_attempt_lockout` (`HandoverChallenge.attempts`, `maxAttempts`); harden `src/lib/crypto/evidenceEncryption.ts` (`L-4`, `M-11`); enforce incompatible-category and `>48h` premature-found rejection + `secondaryColor` scoring + `DISMISSED`/`CLAIMED`/`RESOLVED` preservation in `matchEngine.ts` & `hybrid/queue.ts`; add `POST /api/matches/[id]/restore` and `?includeDismissed=true`; delete dead `src/lib/matching/engine.ts` and rewrite `engine.test.ts` against `matchEngine.ts`; fix `A-6` (`error: null`); unify all 11 student, college-admin, and platform-admin claim & handover routes onto row-locked `claim.service.ts` + `handover.service.ts` with committed 5-attempt OTP lockout, dispute admin-only resolution, automatic linked lost-item `RESOLVED` & competing claim rejection; redesign `/matches`, `/claims`, `/claims/[id]`, `MatchComparison`, `MatchScore`, `ClaimStatusTimeline`, and `HandoverModal` onto LostLink 3.0 tokens with zero nested interactive controls.
+- **Acceptance Criteria:** Forward migration deploys cleanly; `typecheck`, `lint` (`0` warnings in Phase 06 files), `next build`, `npm run test:unit`, all 36 Vitest suites (`381/381` tests including new 7-scenario multi-account `phase06-core-recovery-workflow.test.ts`), Playwright multi-account Desktop & Mobile E2E (`22/22` active tests), `impeccable detect`, and 30-check 5-viewport Light & Dark visual inspections pass.
+- **Test Results:** Freshly executed `2026-12-26` on `final/06-core-recovery-workflow`: `prisma:validate` & `prisma migrate deploy` (`5/5` migrations) PASS; `typecheck` PASS (`0` errors); `lint` PASS (`0` errors, `0` warnings in Phase 06 files); `next build` PASS (`102 kB` shared First Load JS); `npm run test:unit` PASS (`5/5` suites, `28/28` tests); `npm test` PASS (**`36/36` Vitest suites, `381/381` tests**); Playwright E2E PASS (**`22/22` active passed, `2` sandbox-skipped** across Desktop Chrome `1440×900` & Mobile Chrome `390×844` including full multi-account Lost → Found → Match → Claim → Evidence → Approval → Handover OTP → Returned lifecycle); 30-check 5-viewport Light & Dark audit PASS (`0` horizontal overflows, `0` nested `a button`, `0` page errors) + 14 Light & Dark screenshots inspected via `read_file` with 3 visual polish fixes verified.
+- **Security Findings:** Closes **`H-5`** (app-layer row-locked state machine + persistent 5-attempt OTP lockout), **`M-11`** (AES-256-GCM encrypted `Claim.handoverCode` at rest + projected safe responses), **`L-4`** (`decryptEvidence` tampered-tag fail-closed + handover rate limiting), **`L-3`** (`GET /api/platform-admin/claims` enum validation), and enforces private evidence authorization (`403` for unauthorized students/rivals) and dispute admin-only resolution.
+- **Completion Status:** `READY_FOR_REVIEW`
+- **Commit Hash:** Recorded on `origin/final/06-core-recovery-workflow` (see final push output)
+- **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/06-core-recovery-workflow
+- **Remaining Blockers:** Manual PR creation/merge (`gh` CLI unavailable); operator must apply additive migration `20261226120000_phase06_handover_attempt_lockout` to production Supabase during controlled release.
+- **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>`; migration `20261226120000` is strictly additive (`ADD COLUMN IF NOT EXISTS`) with default values and zero destructive DDL.
+
+---
+
+### Legacy Phase Mapping Note (Phases 06–09 Consolidated into Phases 05 & 06 Above)
+- Original granular Phase 06 (Unified Dashboard) & Phase 07 (Report/Discover) were completed in `final/05-student-marketplace-experience` (`cc2f53e`).
+- Original granular Phase 08 (Matching Engine) & Phase 09 (Atomic Claims & Handover) were completed together in `final/06-core-recovery-workflow`.
+- Remaining upcoming phases: Messaging & Notifications (`final/07-messaging-notifications`), Admin Portals & Campus CRUD (`final/08-admin-portals`), Mobile/PWA/Offline (`final/09-mobile-pwa-offline`), Final Security/RLS/Launch (`final/10-production-launch`).
 
 ---
 
