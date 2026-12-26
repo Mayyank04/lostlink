@@ -1,9 +1,10 @@
 import React from 'react';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Info } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
-interface ConfirmDialogProps {
+export interface ConfirmDialogProps {
   isOpen: boolean;
   onClose: () => void;
   onConfirm: () => void;
@@ -11,7 +12,7 @@ interface ConfirmDialogProps {
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
-  variant?: 'destructive' | 'primary';
+  variant?: 'destructive' | 'warning' | 'primary';
   isLoading?: boolean;
 }
 
@@ -26,19 +27,21 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   variant = 'destructive',
   isLoading = false,
 }) => {
-  return (
-    <Modal isOpen={isOpen} onClose={onClose} title={title} maxWidth="sm">
-      <div className="space-y-4">
-        <div className="flex items-start gap-3">
-          <div className="p-2 rounded-full bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 shrink-0">
-            <AlertTriangle className="w-5 h-5" />
-          </div>
-          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            {message}
-          </p>
-        </div>
+  const iconStyle =
+    variant === 'destructive'
+      ? 'bg-[var(--ll-danger-bg)] text-[var(--ll-danger)] border border-[var(--ll-danger-border)]'
+      : variant === 'warning'
+      ? 'bg-[var(--ll-warning-bg)] text-[var(--ll-warning)] border border-[var(--ll-warning-border)]'
+      : 'bg-[var(--ll-info-bg)] text-[var(--ll-info)] border border-[var(--ll-info-border)]';
 
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={title}
+      maxWidth="sm"
+      footer={
+        <>
           <Button variant="outline" size="sm" onClick={onClose} disabled={isLoading}>
             {cancelLabel}
           </Button>
@@ -50,9 +53,25 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           >
             {confirmLabel}
           </Button>
+        </>
+      }
+    >
+      <div className="flex items-start gap-3.5">
+        <div
+          className={cn(
+            'w-10 h-10 rounded-xl flex items-center justify-center shrink-0',
+            iconStyle
+          )}
+          aria-hidden="true"
+        >
+          {variant === 'primary' ? (
+            <Info className="w-5 h-5" />
+          ) : (
+            <AlertTriangle className="w-5 h-5" />
+          )}
         </div>
+        <p className="text-[14px] text-[var(--ll-ink-muted)] leading-relaxed">{message}</p>
       </div>
     </Modal>
   );
 };
-

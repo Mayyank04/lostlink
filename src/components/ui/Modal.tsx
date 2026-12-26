@@ -9,6 +9,7 @@ export interface ModalProps {
   onClose: () => void;
   title: string;
   description?: string;
+  footer?: React.ReactNode;
   children: React.ReactNode;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
 }
@@ -21,6 +22,7 @@ export const Modal: React.FC<ModalProps> = ({
   onClose,
   title,
   description,
+  footer,
   children,
   maxWidth = 'md',
 }) => {
@@ -36,7 +38,6 @@ export const Modal: React.FC<ModalProps> = ({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
-    // Focus first interactive child inside dialog (or the container itself)
     const focusables = modalRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
     if (focusables && focusables.length > 0) {
       focusables[0].focus();
@@ -54,7 +55,7 @@ export const Modal: React.FC<ModalProps> = ({
       if (e.key === 'Tab' && modalRef.current) {
         const items = Array.from(
           modalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-        ).filter((el) => el.offsetParent !== null);
+        ).filter((el) => !el.hasAttribute('disabled'));
 
         if (items.length === 0) {
           e.preventDefault();
@@ -93,7 +94,8 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#111713]/60 animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in"
+      style={{ backgroundColor: 'var(--ll-overlay-scrim)' }}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -104,11 +106,11 @@ export const Modal: React.FC<ModalProps> = ({
         ref={modalRef}
         tabIndex={-1}
         className={cn(
-          'relative w-full rounded-2xl bg-[var(--ll-surface)] border border-[var(--ll-border)] shadow-hover p-6 overflow-hidden z-10 focus:outline-none',
+          'll-dialog-enter relative w-full rounded-2xl bg-[var(--ll-surface)] border border-[var(--ll-border)] shadow-hover overflow-hidden z-10 focus:outline-none flex flex-col max-h-[88vh]',
           widthClasses
         )}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className="flex items-start justify-between gap-3 px-6 pt-5 pb-4 border-b border-[var(--ll-border)]">
           <div className="min-w-0">
             <h2
               id={titleId}
@@ -117,7 +119,7 @@ export const Modal: React.FC<ModalProps> = ({
               {title}
             </h2>
             {description && (
-              <p id={descriptionId} className="text-[13px] text-[var(--ll-ink-muted)] mt-1">
+              <p id={descriptionId} className="text-[13px] text-[var(--ll-ink-muted)] mt-1 leading-relaxed">
                 {description}
               </p>
             )}
@@ -132,7 +134,13 @@ export const Modal: React.FC<ModalProps> = ({
           </button>
         </div>
 
-        <div className="max-h-[75vh] overflow-y-auto pr-1">{children}</div>
+        <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
+
+        {footer && (
+          <div className="px-6 py-4 border-t border-[var(--ll-border)] bg-[var(--ll-surface-subtle)]/50 flex items-center justify-end gap-2.5">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );

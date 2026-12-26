@@ -2,8 +2,9 @@
 
 import React, { useState, useRef } from 'react';
 import { UploadCloud, Camera, X, RefreshCw, AlertCircle, Lock } from 'lucide-react';
+import { ProgressBar } from '@/components/ui/Progress';
 
-interface PhotoUploaderProps {
+export interface PhotoUploaderProps {
   images: string[];
   onChange: (images: string[]) => void;
   maxImages?: number;
@@ -11,6 +12,7 @@ interface PhotoUploaderProps {
   helperText?: string;
   isPrivate?: boolean;
   prefix?: string;
+  customUploadHandler?: (file: File, onProgress: (pct: number) => void) => Promise<string>;
 }
 
 interface PendingUpload {
@@ -24,11 +26,11 @@ interface PendingUpload {
 
 const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
-const PUBLIC_MAX_DIMENSION = 1280; // Section 27: ~1280px long edge, ~100-200 KB average
-const PRIVATE_MAX_DIMENSION = 1800; // Preserve higher detail for private ownership evidence
+const PUBLIC_MAX_DIMENSION = 1280;
+const PRIVATE_MAX_DIMENSION = 1800;
 
 /**
- * Resizes and re-encodes an image on an HTML canvas, reducing bandwidth (100-200 KB target)
+ * Resizes and re-encodes an image on an HTML canvas, reducing bandwidth
  * and stripping EXIF/GPS camera metadata before upload.
  */
 async function compressAndStripExif(file: File, isPrivate = false): Promise<File> {
@@ -57,7 +59,6 @@ async function compressAndStripExif(file: File, isPrivate = false): Promise<File
       }
 
       ctx.drawImage(img, 0, 0, width, height);
-      // Prefer WebP for smaller footprint when supported; fall back to JPEG cleanly
       const supportsWebp = canvas.toDataURL('image/webp').startsWith('data:image/webp');
       const outputType = isPrivate
         ? file.type === 'image/png'
@@ -67,7 +68,8 @@ async function compressAndStripExif(file: File, isPrivate = false): Promise<File
         ? 'image/webp'
         : 'image/jpeg';
       const quality = isPrivate ? 0.88 : 0.76;
-      const ext = outputType === 'image/webp' ? '.webp' : outputType === 'image/png' ? '.png' : '.jpg';
+      const ext =
+        outputType === 'image/webp' ? '.webp' : outputType === 'image/png' ? '.png' : '.jpg';
 
       canvas.toBlob(
         (blob) => {
@@ -96,14 +98,16 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
   images,
   onChange,
   maxImages = 3,
-  label = 'Item Photographs (Optional)',
-  helperText = 'Upload up to 3 clear JPEG, PNG, or WebP images (max 5 MB each). Images are compressed to ~1280px and GPS/EXIF metadata is stripped automatically.',
+  label = 'Item photographs (optional)',
+  helperText = 'Upload up to 3 clear JPEG, PNG, or WebP images (max 5 MB each). Photos are compressed and camera GPS/EXIF metadata is stripped automatically.',
   isPrivate = false,
   prefix = 'items',
+  customUploadHandler,
 }) => {
   const [dragOver, setDragOver] = useState(false);
   const [uploads, setUploads] = useState<PendingUpload[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const imagesRef = useRef<string[]>(images);
   imagesRef.current = images;
 
@@ -119,19 +123,25 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
     setUploadError(null);
 
     const lowerName = rawFile.name.toLowerCase();
-    if (lowerName.endsWith('.heic') || lowerName.endsWith('.heif') || rawFile.type === 'image/heic' || rawFile.type === 'image/heif') {
+    if (
+      lowerName.endsWith('.heic') ||
+      lowerName.endsWith('.heif') ||
+      rawFile.type === 'image/heic' ||
+      rawFile.type === 'image/heif'
+    ) {
       setUploadError(
-        `"${rawFile.name}" is in Apple HEIC format. On iPhone/iPad, select "Most Compatible" (JPEG) in Camera settings or share/export as JPEG before uploading.`
+        `"${rawFile.name}" is in Apple HEIC format. Export as JPEG or enable "Most Compatible" in Camera settings before uploading.`
       );
       return;
     }
 
     if (!ALLOWED_TYPES.has(rawFile.type)) {
-      setUploadError(`"${rawFile.name}" is not a supported image format. Please use JPEG, PNG, or WebP.`);
+      setUploadError(`"${rawFile.name}" is not a supported image format. Use JPEG, PNG, or WebP.`);
       return;
     }
 
-    const pendingId = existingPendingId || `up-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const pendingId =
+      existingPendingId || `up-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     if (!existingPendingId) {
       setUploads((prev) => [
         ...prev,
@@ -151,16 +161,28 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
         return;
       }
 
+      if (customUploadHandler) {
+        const previewUrl = await customUploadHandler(processedFile, (pct) => {
+          updatePending(pendingId, { progress: pct });
+        });
+        removePending(pendingId);
+        if (imagesRef.current.length < maxImages) {
+          const next = [...imagesRef.current, previewUrl];
+          imagesRef.current = next;
+          onChange(next);
+        }
+        return;
+      }
+
       updatePending(pendingId, { progress: 15 });
 
-      // Step 1: Request authorized direct-to-storage upload grant
       const presignRes = await fetch('/api/uploads/presign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           filename: processedFile.name,
           contentType: processedFile.type,
-          sizeBytes: processedFile.size,
+          fileSize: processedFile.size,
           isPrivate,
           prefix,
         }),
@@ -178,7 +200,6 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
         accessUrl: string;
       };
 
-      // Step 2: Upload via XHR for real progress and cancellation support
       const finalUrl = await new Promise<string>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         updatePending(pendingId, { xhr, progress: 25 });
@@ -273,21 +294,22 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
   const canAddMore = images.length + uploads.length < maxImages;
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-          {isPrivate && <Lock className="w-3.5 h-3.5 text-amber-600" />}
-          <span>
-            {label} ({images.length}/{maxImages})
-          </span>
-        </label>
+        <span className="text-[13px] font-medium text-[var(--ll-ink)] inline-flex items-center gap-1.5">
+          {isPrivate && <Lock className="w-3.5 h-3.5 text-[var(--ll-warning)]" aria-hidden="true" />}
+          <span>{label}</span>
+        </span>
+        <span className="font-mono text-[12px] text-[var(--ll-ink-muted)] tabular-nums">
+          {images.length}/{maxImages}
+        </span>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {images.map((img, index) => (
           <div
             key={`${img}-${index}`}
-            className="relative h-28 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden group bg-slate-100 dark:bg-slate-800"
+            className="relative h-28 rounded-xl border border-[var(--ll-border)] overflow-hidden group bg-[var(--ll-surface-subtle)]"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
@@ -298,7 +320,7 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
             <button
               type="button"
               onClick={() => handleRemove(index)}
-              className="absolute top-1.5 right-1.5 p-1 rounded-full bg-slate-900/80 text-white hover:bg-rose-600 transition-colors"
+              className="absolute top-2 right-2 h-7 w-7 rounded-full bg-[#111713]/85 text-white hover:bg-[#B91C1C] transition-colors flex items-center justify-center"
               aria-label={`Remove image ${index + 1}`}
             >
               <X className="w-3.5 h-3.5" />
@@ -309,16 +331,16 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
         {uploads.map((item) => (
           <div
             key={item.id}
-            className="relative h-28 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-2.5 flex flex-col justify-between"
+            className="relative h-28 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] p-3 flex flex-col justify-between"
           >
-            <div className="flex items-start justify-between gap-1">
-              <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300 truncate">
+            <div className="flex items-start justify-between gap-1.5">
+              <span className="text-[12px] font-medium text-[var(--ll-ink)] truncate">
                 {item.name}
               </span>
               <button
                 type="button"
                 onClick={() => handleCancelUpload(item)}
-                className="p-0.5 rounded text-slate-400 hover:text-rose-600"
+                className="p-0.5 rounded text-[var(--ll-ink-muted)] hover:text-[var(--ll-danger)]"
                 aria-label="Cancel upload"
               >
                 <X className="w-3.5 h-3.5" />
@@ -327,27 +349,22 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
 
             {item.error ? (
               <div className="space-y-1.5">
-                <p className="text-[10px] text-rose-600 dark:text-rose-400 line-clamp-2 leading-tight">
+                <p className="text-[12px] text-[var(--ll-danger)] line-clamp-2 leading-snug">
                   {item.error}
                 </p>
                 <button
                   type="button"
                   onClick={() => void uploadSingleFile(item.file, item.id)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-brandTeal-700 dark:text-brandTeal-400 hover:underline"
+                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
                 >
-                  <RefreshCw className="w-3 h-3" /> Retry
+                  <RefreshCw className="w-3 h-3" aria-hidden="true" /> Retry
                 </button>
               </div>
             ) : (
-              <div className="space-y-1">
-                <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className="h-full bg-brandTeal-600 transition-all duration-150"
-                    style={{ width: `${item.progress}%` }}
-                  />
-                </div>
-                <p className="text-[10px] font-mono text-slate-500 tabular-nums">
-                  Uploading {item.progress}%
+              <div className="space-y-1.5">
+                <ProgressBar value={item.progress} size="sm" label={`Uploading ${item.name}`} />
+                <p className="text-[12px] font-mono text-[var(--ll-ink-muted)] tabular-nums">
+                  {item.progress}%
                 </p>
               </div>
             )}
@@ -356,7 +373,16 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
 
         {canAddMore && (
           <>
-            <label
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
               onDragOver={(e) => {
                 e.preventDefault();
                 setDragOver(true);
@@ -369,38 +395,41 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
               }}
               className={`h-28 rounded-xl border-2 border-dashed flex flex-col items-center justify-center p-3 cursor-pointer transition-colors ${
                 dragOver
-                  ? 'border-brandTeal-600 bg-brandTeal-50/50 dark:bg-brandTeal-950/20'
-                  : 'border-slate-300 dark:border-slate-700 hover:border-slate-400 bg-slate-50/50 dark:bg-slate-900/50'
+                  ? 'border-[#163D30] dark:border-[#DAF69A] bg-[var(--ll-info-bg)]'
+                  : 'border-[var(--ll-border-strong)] hover:border-[#163D30] dark:hover:border-[#DAF69A] bg-[var(--ll-surface-subtle)]/60'
               }`}
             >
-              <UploadCloud className="w-5 h-5 text-slate-500 mb-1" />
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300 text-center">
-                Upload Photo
+              <UploadCloud className="w-5 h-5 text-[#163D30] dark:text-[#DAF69A] mb-1.5" aria-hidden="true" />
+              <span className="text-[13px] font-semibold text-[var(--ll-ink)] text-center">
+                Upload photo
               </span>
-              <span className="text-[10px] text-slate-500">JPEG, PNG, WebP (5 MB)</span>
+              <span className="text-[12px] text-[var(--ll-ink-muted)]">JPEG, PNG, WebP</span>
               <input
+                ref={fileInputRef}
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 multiple={maxImages - images.length > 1}
-                className="hidden"
+                className="sr-only"
+                tabIndex={-1}
+                aria-label="Choose image files to upload"
                 onChange={(e) => {
                   handleFilesSelected(e.target.files);
                   e.target.value = '';
                 }}
               />
-            </label>
+            </div>
 
-            <label className="sm:hidden h-28 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-slate-400 bg-slate-50/50 dark:bg-slate-900/50 flex flex-col items-center justify-center p-3 cursor-pointer transition-colors">
-              <Camera className="w-5 h-5 text-brandTeal-600 dark:text-brandTeal-400 mb-1" />
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300 text-center">
-                Take Photo
+            <label className="sm:hidden h-28 rounded-xl border-2 border-dashed border-[var(--ll-border-strong)] hover:border-[#163D30] dark:hover:border-[#DAF69A] bg-[var(--ll-surface-subtle)]/60 flex flex-col items-center justify-center p-3 cursor-pointer transition-colors">
+              <Camera className="w-5 h-5 text-[#163D30] dark:text-[#DAF69A] mb-1.5" aria-hidden="true" />
+              <span className="text-[13px] font-semibold text-[var(--ll-ink)] text-center">
+                Take photo
               </span>
-              <span className="text-[10px] text-slate-500">Rear camera</span>
+              <span className="text-[12px] text-[var(--ll-ink-muted)]">Rear camera</span>
               <input
                 type="file"
                 accept="image/*"
                 capture="environment"
-                className="hidden"
+                className="sr-only"
                 onChange={(e) => {
                   handleFilesSelected(e.target.files);
                   e.target.value = '';
@@ -412,16 +441,17 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
       </div>
 
       {uploadError && (
-        <div className="flex items-start gap-2 text-xs text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 rounded-lg px-3 py-2">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 text-[13px] text-[var(--ll-danger)] bg-[var(--ll-danger-bg)] border border-[var(--ll-danger-border)] rounded-xl px-3.5 py-2.5"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{uploadError}</span>
         </div>
       )}
 
       {helperText && (
-        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-          {helperText}
-        </p>
+        <p className="text-[13px] text-[var(--ll-ink-muted)] leading-relaxed">{helperText}</p>
       )}
     </div>
   );
