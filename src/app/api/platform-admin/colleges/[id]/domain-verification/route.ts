@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
+import { requireRecentAdminReauth } from '@/lib/auth/reauth';
 import { PUBLIC_EMAIL_PROVIDERS } from '@/lib/college/resolve-college';
 import { CollegeStatus, DomainStatus } from '@prisma/client';
 import { z } from 'zod';
@@ -106,6 +107,10 @@ export async function POST(
     }
 
     const { action, reason, domain, metadata } = result.data;
+
+    if (action === 'APPROVE' || action === 'REVOKE') {
+      requireRecentAdminReauth(req, user);
+    }
 
     const college = await prisma.college.findUnique({ where: { id } });
     if (!college) {

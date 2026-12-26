@@ -157,8 +157,11 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      // Security fix (H-4): Block ALL non-STUDENT roles and MFA accounts from passwordless Google OAuth
-      if (user.mfaEnabled || user.role !== UserRole.STUDENT) {
+      // Security fix (H-4 & C-2): Block ALL non-STUDENT roles (global or membership-scoped) and MFA accounts from passwordless Google OAuth
+      const hasStaffMembershipRole = user.memberships.some(
+        (m) => m.role != null && m.role !== UserRole.STUDENT
+      );
+      if (user.mfaEnabled || user.role !== UserRole.STUDENT || hasStaffMembershipRole) {
         return clearOAuthCookie(
           NextResponse.redirect(`${appOrigin}/login?error=admin_password_mfa_required`)
         );
@@ -264,6 +267,7 @@ export async function GET(req: NextRequest) {
         data: {
           userId: created.id,
           collegeId: resolution.collegeId,
+          role: UserRole.STUDENT,
           status: MembershipStatus.VERIFIED,
           verifiedAt: new Date(),
           verificationMethod: 'GOOGLE_OAUTH_INSTITUTIONAL',

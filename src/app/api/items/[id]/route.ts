@@ -9,6 +9,7 @@ import {
 } from '@/lib/auth/tenant';
 import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
 import { itemService, extractTimeIncident } from '@/server/services/item.service';
+import { assertNotInMaintenanceMode } from '@/lib/config/platformSettings';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -170,6 +171,7 @@ export async function PATCH(
 ) {
   try {
     const user = await requireAuth(req);
+    await assertNotInMaintenanceMode(user);
     const { id } = await params;
 
     const body = await req.json().catch(() => null);

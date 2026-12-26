@@ -1,26 +1,39 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, requireCollegeAdmin, errorResponse } from '@/lib/auth/tenant';
+import {
+  requireAuth,
+  requireCollegeAdmin,
+  requireCampusCustodyStaff,
+  getHighestInstitutionalRoleFor,
+  errorResponse,
+} from '@/lib/auth/tenant';
 import { decryptEvidence, decryptHandoverCode } from '@/lib/crypto/evidenceEncryption';
 import { claimService } from '@/server/services/claim.service';
-import { ClaimStatus, HandoverStatus } from '@prisma/client';
+import { ClaimStatus, HandoverStatus, UserRole } from '@prisma/client';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const reviewClaimSchema = z.object({
-  status: z.enum([
-    ClaimStatus.UNDER_REVIEW,
-    ClaimStatus.APPROVED,
-    ClaimStatus.REJECTED,
-    ClaimStatus.DISPUTED,
-    ClaimStatus.CANCELLED,
-  ]),
-  notes: z.string().trim().max(1000).optional(),
-  rejectionReason: z.string().trim().max(1000).optional(),
-  handoverLocation: z.string().trim().max(200).optional(),
-});
+const reviewClaimSchema = z
+  .object({
+    action: z.enum(['REQUEST_EVIDENCE']).optional(),
+    status: z
+      .enum([
+        ClaimStatus.UNDER_REVIEW,
+        ClaimStatus.APPROVED,
+        ClaimStatus.REJECTED,
+        ClaimStatus.DISPUTED,
+        ClaimStatus.CANCELLED,
+      ])
+      .optional(),
+    notes: z.string().trim().max(1000).optional(),
+    rejectionReason: z.string().trim().max(1000).optional(),
+    handoverLocation: z.string().trim().max(200).optional(),
+  })
+  .refine((d) => Boolean(d.action || d.status), {
+    message: 'Either action or status is required.',
+  });
 
 export async function GET(
   req: NextRequest,
@@ -65,11 +78,15 @@ export async function GET(
       return NextResponse.json({ error: 'Claim not found' }, { status: 404 });
     }
 
-    requireCollegeAdmin(user, claim.item.collegeId);
+    // A-4 FIX: Allows CAMPUS_SECURITY to inspect desk handover details while redacting private proof & OTP
+    requireCampusCustodyStaff(user, claim.item.collegeId);
+    const viewerRole = getHighestInstitutionalRoleFor(user, claim.item.collegeId);
+    const isSecurityOnly = viewerRole === UserRole.CAMPUS_SECURITY;
 
-    const parsedEvidence = claim.privateEvidenceReference
-      ? decryptEvidence(claim.privateEvidenceReference)
-      : null;
+    const parsedEvidence =
+      !isSecurityOnly && claim.privateEvidenceReference
+        ? decryptEvidence(claim.privateEvidenceReference)
+        : null;
 
     const activeChallenge =
       claim.handoverChallenge &&
@@ -87,10 +104,11 @@ export async function GET(
         item: claim.item,
         claimant: claim.claimant,
         evidence: parsedEvidence,
-        additionalProofNotes: claim.additionalProofNotes,
+        additionalProofNotes: isSecurityOnly ? null : claim.additionalProofNotes,
         rejectionReason: claim.rejectionReason,
+        handoverLocation: claim.handoverLocation,
         handoverCode:
-          activeChallenge && claim.status === ClaimStatus.HANDOVER_PENDING
+          !isSecurityOnly && activeChallenge && claim.status === ClaimStatus.HANDOVER_PENDING
             ? decryptHandoverCode(claim.handoverCode)
             : null,
         handoverChallenge: claim.handoverChallenge
@@ -147,18 +165,28 @@ export async function PATCH(
       );
     }
 
-    const { status, notes, rejectionReason, handoverLocation } = parsed.data;
+    const { action, status, notes, rejectionReason, handoverLocation } = parsed.data;
 
-    const updated = await claimService.reviewClaim(user, id, {
-      decision: status,
-      reviewNotes: notes,
-      reasonCode: rejectionReason,
-      handoverLocation,
-    });
+    const updated =
+      action === 'REQUEST_EVIDENCE'
+        ? await claimService.requestAdditionalEvidence(
+            user,
+            id,
+            notes || 'Campus administrator requested additional ownership verification details.'
+          )
+        : await claimService.reviewClaim(user, id, {
+            decision: status!,
+            reviewNotes: notes,
+            reasonCode: rejectionReason,
+            handoverLocation,
+          });
 
     return NextResponse.json({
       success: true,
-      message: `Claim status updated to ${updated.status}`,
+      message:
+        action === 'REQUEST_EVIDENCE'
+          ? 'Additional ownership proof requested from claimant.'
+          : `Claim status updated to ${updated.status}`,
       claim: {
         id: updated.id,
         referenceNumber: updated.referenceNumber,

@@ -261,6 +261,7 @@ model CollegeMembership {
   id                 String           @id @default(cuid())
   userId             String
   collegeId          String
+  role               UserRole?        // Institution-scoped role (STUDENT, CAMPUS_SECURITY, COLLEGE_MODERATOR, COLLEGE_ADMIN)
   studentIdentifier  String?          // Private student ID (never exposed publicly)
   verificationMethod String           @default("EMAIL_DOMAIN")
   verificationNotes  String?
@@ -277,6 +278,7 @@ model CollegeMembership {
   @@index([userId])
   @@index([collegeId])
   @@index([status])
+  @@index([collegeId, role])
 }
 
 model StudentProfile {

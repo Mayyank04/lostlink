@@ -29,8 +29,10 @@ export async function GET(req: NextRequest) {
     const collegeId = searchParams.get('collegeId');
     const type = searchParams.get('type');
     const status = searchParams.get('status');
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
-    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '20', 10)));
+    const rawPage = parseInt(searchParams.get('page') || '1', 10);
+    const rawLimit = parseInt(searchParams.get('limit') || '20', 10);
+    const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 20;
     const skip = (page - 1) * limit;
 
     const where: Record<string, unknown> = {};
@@ -45,9 +47,15 @@ export async function GET(req: NextRequest) {
       where.collegeId = collegeId;
     }
     if (type && type !== 'ALL') {
+      if (!Object.values(ItemReportType).includes(type as ItemReportType)) {
+        return NextResponse.json({ error: `Invalid report type filter: ${type}` }, { status: 400 });
+      }
       where.type = type as ItemReportType;
     }
     if (status && status !== 'ALL') {
+      if (!Object.values(ItemStatus).includes(status as ItemStatus)) {
+        return NextResponse.json({ error: `Invalid report status filter: ${status}` }, { status: 400 });
+      }
       where.status = status as ItemStatus;
     }
 

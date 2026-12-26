@@ -809,4 +809,158 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
       await recipientContext.close();
     }
   });
+
+  test('Phase 08 dedicated university admin and platform governance portals work end-to-end on desktop and mobile', async ({
+    browser,
+  }, testInfo) => {
+    test.setTimeout(90000);
+    const collegeAdminEmail = process.env.E2E_COLLEGE_ADMIN_EMAIL;
+    const collegeAdminPassword = process.env.E2E_COLLEGE_ADMIN_PASSWORD;
+    const platformAdminEmail = process.env.E2E_PLATFORM_ADMIN_EMAIL;
+    const platformAdminPassword = process.env.E2E_PLATFORM_ADMIN_PASSWORD || collegeAdminPassword;
+
+    test.skip(
+      !collegeAdminEmail || !collegeAdminPassword || !platformAdminEmail || !platformAdminPassword,
+      'Set E2E_COLLEGE_ADMIN_EMAIL, E2E_COLLEGE_ADMIN_PASSWORD, and E2E_PLATFORM_ADMIN_EMAIL to run Phase 08 admin portals E2E'
+    );
+
+    const vp = testInfo.project.use.viewport || { width: 1440, height: 900 };
+    const isMobileOrTablet = vp.width < 1024;
+    const collegeCtx = await browser.newContext({ viewport: vp });
+    const platformCtx = await browser.newContext({ viewport: vp });
+    const collegePage = await collegeCtx.newPage();
+    const platformPage = await platformCtx.newPage();
+
+    const pageErrors: string[] = [];
+    const serverErrors: string[] = [];
+    collegePage.on('pageerror', (err) => pageErrors.push(`college: ${err.message}`));
+    platformPage.on('pageerror', (err) => pageErrors.push(`platform: ${err.message}`));
+    collegePage.on('response', (res) => {
+      if (res.status() >= 500) serverErrors.push(`college ${res.status()} ${res.url()}`);
+    });
+    platformPage.on('response', (res) => {
+      if (res.status() >= 500) serverErrors.push(`platform ${res.status()} ${res.url()}`);
+    });
+
+    const pickCollegeNav = async (label: RegExp) => {
+      if (isMobileOrTablet) {
+        await collegePage.getByRole('button', { name: /Open university administration menu/i }).click();
+        await collegePage.getByRole('dialog').getByRole('button', { name: label }).click();
+      } else {
+        await collegePage
+          .locator('aside')
+          .getByRole('button', { name: label })
+          .click();
+      }
+    };
+
+    const pickPlatformNav = async (label: RegExp) => {
+      if (isMobileOrTablet) {
+        await platformPage.getByRole('button', { name: /Open platform governance menu/i }).click();
+        await platformPage.getByRole('dialog').getByRole('button', { name: label }).click();
+      } else {
+        await platformPage
+          .locator('aside')
+          .getByRole('button', { name: label })
+          .click();
+      }
+    };
+
+    try {
+      // 1. University Administrator Console (/college-admin)
+      await collegePage.goto('/college-admin/login');
+      await collegePage.locator('input[type="email"]').first().fill(collegeAdminEmail!);
+      await collegePage.locator('input[type="password"]').first().fill(collegeAdminPassword!);
+      await collegePage.locator('main button[type="submit"]').first().click();
+      await collegePage.waitForURL(/\/college-admin$/, { timeout: 15000 });
+
+      // Dedicated operational shell — student marketplace header & bottom bar must be absent
+      await expect(collegePage.locator('nav[aria-label="Mobile bottom navigation"]')).toHaveCount(0);
+      await expect(collegePage.getByRole('link', { name: /LostLink University Operations/i })).toBeVisible({
+        timeout: 15000,
+      });
+      await expect(
+        collegePage.getByRole('button', { name: /^Verify handover code$|^Handover$/i })
+      ).toBeVisible();
+
+      // Navigate across Campus Locations, Approved Domains, Moderation, and Analytics
+      await pickCollegeNav(/Campuses & locations/i);
+      await expect(collegePage.getByRole('heading', { level: 1, name: /Campuses & custody locations/i })).toBeVisible({
+        timeout: 10000,
+      });
+
+      await pickCollegeNav(/Email domains/i);
+      await expect(collegePage.getByRole('heading', { level: 1, name: /Approved student email domains/i })).toBeVisible({
+        timeout: 10000,
+      });
+
+      await pickCollegeNav(/Flags & abuse/i);
+      await expect(collegePage.getByRole('heading', { level: 1, name: /Content & safety moderation/i })).toBeVisible({
+        timeout: 10000,
+      });
+
+      await pickCollegeNav(/Analytics/i);
+      await expect(collegePage.getByRole('heading', { level: 1, name: /Campus recovery analytics/i })).toBeVisible({
+        timeout: 10000,
+      });
+
+      // 2. Platform Governance Console (/platform-admin)
+      await platformPage.goto('/platform-admin/login');
+      await platformPage.locator('input[type="email"]').first().fill(platformAdminEmail!);
+      await platformPage.locator('input[type="password"]').first().fill(platformAdminPassword!);
+      await platformPage.locator('main button[type="submit"]').first().click();
+      await platformPage.waitForURL(/\/platform-admin$/, { timeout: 15000 });
+
+      await expect(platformPage.locator('nav[aria-label="Mobile bottom navigation"]')).toHaveCount(0);
+      await expect(platformPage.getByRole('heading', { level: 1, name: /Platform operations overview/i })).toBeVisible({
+        timeout: 15000,
+      });
+
+      // A-8 verification: Users directory uses valid UserStatus enum (ACTIVE / PENDING / SUSPENDED) and renders real report counts
+      await pickPlatformNav(/Users & students/i);
+      await expect(platformPage.getByRole('heading', { level: 1, name: /Users & student directory/i })).toBeVisible({
+        timeout: 10000,
+      });
+      await platformPage.getByLabel(/Filter users by status/i).selectOption('PENDING');
+      await platformPage.getByLabel(/Filter users by status/i).selectOption('ACTIVE');
+      await expect(platformPage.getByText(/mvance@apex\.edu/i)).toBeVisible({ timeout: 10000 });
+
+      // Staff & Invitations directory
+      await pickPlatformNav(/Staff & invitations/i);
+      await expect(platformPage.getByRole('heading', { level: 1, name: /Staff & administrator invitations/i })).toBeVisible({
+        timeout: 10000,
+      });
+      await expect(
+        platformPage
+          .locator('section[aria-label="Platform governance content"]')
+          .getByText(/ereed@lostlink\.org/i)
+      ).toBeVisible({ timeout: 10000 });
+
+      // A-9 verification: Platform settings integer 25-95% match threshold persists across reload
+      await pickPlatformNav(/^Settings$/i);
+      await expect(platformPage.getByRole('heading', { level: 1, name: /Platform configuration/i })).toBeVisible({
+        timeout: 10000,
+      });
+      const thresholdInput = platformPage.getByLabel(/Default match confidence threshold/i);
+      await expect(thresholdInput).toBeVisible();
+      await thresholdInput.fill('60');
+      await platformPage.getByRole('button', { name: /Save platform settings/i }).click();
+      await expect(platformPage.getByText(/Platform settings saved/i)).toBeVisible({ timeout: 10000 });
+
+      await platformPage.reload();
+      await expect(platformPage.getByLabel(/Default match confidence threshold/i)).toHaveValue('60', {
+        timeout: 15000,
+      });
+      // Restore default 55 cleanly
+      await platformPage.getByLabel(/Default match confidence threshold/i).fill('55');
+      await platformPage.getByRole('button', { name: /Save platform settings/i }).click();
+      await expect(platformPage.getByText(/Platform settings saved/i)).toBeVisible({ timeout: 10000 });
+
+      expect(pageErrors).toEqual([]);
+      expect(serverErrors).toEqual([]);
+    } finally {
+      await collegeCtx.close();
+      await platformCtx.close();
+    }
+  });
 });

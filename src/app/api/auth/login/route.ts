@@ -210,6 +210,15 @@ export async function POST(req: Request) {
         !m.college.isArchived
     );
 
+    const hasStaffMembershipRole = user.memberships.some(
+      (m) =>
+        m.status === MembershipStatus.VERIFIED &&
+        m.college.status === CollegeStatus.ACTIVE &&
+        !m.college.isArchived &&
+        m.role != null &&
+        m.role !== UserRole.STUDENT
+    );
+
     if (
       (user.role === UserRole.COLLEGE_ADMIN ||
         user.role === UserRole.COLLEGE_MODERATOR ||
@@ -297,7 +306,8 @@ export async function POST(req: Request) {
     } else if (
       user.role === UserRole.COLLEGE_ADMIN ||
       user.role === UserRole.COLLEGE_MODERATOR ||
-      user.role === UserRole.CAMPUS_SECURITY
+      user.role === UserRole.CAMPUS_SECURITY ||
+      hasStaffMembershipRole
     ) {
       redirectTo = '/college-admin';
     } else {
@@ -344,6 +354,7 @@ export async function POST(req: Request) {
         memberships: user.memberships.map((m) => ({
           id: m.id,
           collegeId: m.collegeId,
+          role: m.role,
           status: m.status,
           verifiedAt: m.verifiedAt,
           college: {

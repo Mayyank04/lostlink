@@ -2,22 +2,26 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import {
   requireAuth,
-  resolveAuthorizedAdminCollegeId,
+  resolveAuthorizedCustodyCollegeId,
+  getHighestInstitutionalRoleFor,
   errorResponse,
   AuthError,
 } from '@/lib/auth/tenant';
 import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
-import { ClaimStatus } from '@prisma/client';
+import { ClaimStatus, UserRole } from '@prisma/client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const VALID_CLAIM_STATUSES = new Set<string>(Object.values(ClaimStatus));
 
 export async function GET(req: NextRequest) {
   try {
     const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
 
-    let collegeId = resolveAuthorizedAdminCollegeId(user, searchParams.get('collegeId'));
+    // A-4 FIX: Allows CAMPUS_SECURITY to inspect custody/handover queue with private proof redacted
+    let collegeId = resolveAuthorizedCustodyCollegeId(user, searchParams.get('collegeId'));
     if (!collegeId) {
       const firstCollege = await prisma.college.findFirst({
         where: { isArchived: false },
@@ -28,18 +32,33 @@ export async function GET(req: NextRequest) {
       collegeId = firstCollege.id;
     }
 
-    const statusParam = searchParams.get('status') as ClaimStatus | null;
+    const viewerRole = getHighestInstitutionalRoleFor(user, collegeId);
+    const isSecurityOnly = viewerRole === UserRole.CAMPUS_SECURITY;
+
+    const statusParam = searchParams.get('status');
     const search = searchParams.get('search')?.trim();
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
-    const limit = Math.min(50, Math.max(1, parseInt(searchParams.get('limit') || '20', 10)));
+    const rawPage = parseInt(searchParams.get('page') || '1', 10);
+    const rawLimit = parseInt(searchParams.get('limit') || '20', 10);
+    const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
+    const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, rawLimit)) : 20;
     const skip = (page - 1) * limit;
 
     const where: Record<string, unknown> = {
       item: { collegeId },
     };
 
-    if (statusParam && Object.values(ClaimStatus).includes(statusParam)) {
-      where.status = statusParam;
+    if (statusParam && statusParam !== 'ALL') {
+      if (!VALID_CLAIM_STATUSES.has(statusParam)) {
+        return NextResponse.json(
+          { error: `Invalid claim status filter: ${statusParam}` },
+          { status: 400 }
+        );
+      }
+      where.status = statusParam as ClaimStatus;
+    } else if (isSecurityOnly) {
+      where.status = {
+        in: [ClaimStatus.APPROVED, ClaimStatus.HANDOVER_PENDING, ClaimStatus.RETURNED],
+      };
     }
 
     if (search) {
@@ -73,15 +92,25 @@ export async function GET(req: NextRequest) {
             take: 1,
             include: { actor: { select: { name: true } } },
           },
-          handoverChallenge: { select: { id: true, status: true, expiresAt: true } },
+          handoverChallenge: {
+            select: {
+              id: true,
+              status: true,
+              attempts: true,
+              maxAttempts: true,
+              expiresAt: true,
+              handoverLocation: true,
+            },
+          },
         },
       }),
     ]);
 
     const formatted = claims.map((c) => {
-      const evidence = c.privateEvidenceReference
-        ? decryptEvidence(c.privateEvidenceReference)
-        : null;
+      const evidence =
+        !isSecurityOnly && c.privateEvidenceReference
+          ? decryptEvidence(c.privateEvidenceReference)
+          : null;
 
       return {
         id: c.id,
@@ -91,15 +120,18 @@ export async function GET(req: NextRequest) {
         itemReportNumber: c.item.reportNumber,
         itemTitle: c.item.name,
         itemCategory: c.item.category,
+        itemCustodyStatus: c.item.custodyStatus,
         itemImageUrl: c.item.images[0]?.url || null,
         campusName: c.item.campus?.name || null,
         claimant: c.claimant,
         finder: c.item.reporter,
         evidence,
-        additionalProofNotes: c.additionalProofNotes,
+        additionalProofNotes: isSecurityOnly ? null : c.additionalProofNotes,
         rejectionReason: c.rejectionReason,
+        handoverLocation: c.handoverLocation || c.handoverChallenge?.handoverLocation || null,
         handoverStatus: c.handoverChallenge?.status || null,
         handoverChallengeId: c.handoverChallenge?.id || null,
+        handoverExpiresAt: c.handoverChallenge?.expiresAt?.toISOString() || null,
         lastAction: c.statusHistory[0]
           ? {
               action: c.statusHistory[0].toStatus,
@@ -120,7 +152,7 @@ export async function GET(req: NextRequest) {
         page,
         limit,
         total,
-        totalPages: Math.ceil(total / limit),
+        totalPages: Math.max(1, Math.ceil(total / limit)),
       },
     });
   } catch (error) {

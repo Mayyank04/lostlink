@@ -71,18 +71,22 @@ export async function POST(req: Request) {
         role: true,
         status: true,
         memberships: {
-          where: { collegeId: resolution.collegeId },
-          select: { status: true },
+          select: { collegeId: true, status: true, role: true },
         },
       },
     });
+
+    const hasStaffMembershipRole = Boolean(
+      existingUser?.memberships.some((m) => m.role != null && m.role !== UserRole.STUDENT)
+    );
 
     if (
       existingUser &&
       (existingUser.role === UserRole.PLATFORM_ADMIN ||
         existingUser.role === UserRole.COLLEGE_ADMIN ||
         existingUser.role === UserRole.COLLEGE_MODERATOR ||
-        existingUser.role === UserRole.CAMPUS_SECURITY)
+        existingUser.role === UserRole.CAMPUS_SECURITY ||
+        hasStaffMembershipRole)
     ) {
       return NextResponse.json(
         {
@@ -100,7 +104,9 @@ export async function POST(req: Request) {
       );
     }
 
-    const existingMembershipStatus = existingUser?.memberships[0]?.status;
+    const existingMembershipStatus = existingUser?.memberships.find(
+      (m) => m.collegeId === resolution.collegeId
+    )?.status;
     if (
       existingMembershipStatus === MembershipStatus.SUSPENDED ||
       existingMembershipStatus === MembershipStatus.REJECTED

@@ -5,6 +5,7 @@ import {
   dispatchExternalAlerts,
   QueuedExternalAlert,
 } from '@/server/services/notification.service';
+import { normalizeMatchThresholdValue } from '@/lib/config/platformSettings';
 
 function readThresholdEnv(key: string, fallback: number): number {
   const raw = Number(process.env[key]);
@@ -724,15 +725,17 @@ export async function triggerMatchingEngineForItem(
     return 0;
   }
 
-  // Respect dynamic platform threshold if configured
+  // Respect dynamic platform threshold if configured (handles both 25-95 integer and legacy 0.25-0.95 float)
   let minThreshold: number = MATCH_CONFIG.THRESHOLDS.MINIMUM_PERSISTENCE;
   try {
     const thresholdSetting = await prisma.platformSetting.findUnique({
       where: { key: 'defaultMatchThreshold' },
     });
-    const parsed = Number(thresholdSetting?.value);
-    if (Number.isFinite(parsed) && parsed >= 25 && parsed <= 95) {
-      minThreshold = parsed;
+    if (thresholdSetting?.value !== undefined) {
+      minThreshold = normalizeMatchThresholdValue(
+        thresholdSetting.value,
+        MATCH_CONFIG.THRESHOLDS.MINIMUM_PERSISTENCE
+      );
     }
   } catch {
     // Use default threshold

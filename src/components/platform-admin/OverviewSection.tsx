@@ -8,19 +8,55 @@ import {
   ShieldCheck,
   GitCompare,
   CheckCircle2,
-  AlertTriangle,
   Server,
-  Activity,
   ArrowUpRight,
+  ScrollText,
+  Scale,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { DashboardStatsSkeleton } from '@/components/common/LoadingSkeleton';
+import type { PlatformAdminSection } from '@/components/platform-admin/AdminSidebar';
+
+interface OverviewStats {
+  totalColleges: number;
+  activeColleges: number;
+  pendingColleges: number;
+  pendingApplications?: number;
+  registeredStudents: number;
+  verifiedStudents: number;
+  lostReports: number;
+  foundReports: number;
+  activeMatches: number;
+  pendingClaims: number;
+  disputedClaims?: number;
+  returnedItems: number;
+  suspendedAccounts: number;
+  totalWorkers: number;
+  activeWorkers: number;
+  pendingMessageReports?: number;
+  recoveryRate: number;
+}
+
+interface AuditEntry {
+  id: string;
+  action: string;
+  timestamp: string;
+  actor?: { name?: string | null; email?: string | null } | null;
+  college?: { name?: string | null } | null;
+}
+
+interface OverviewPayload {
+  stats?: OverviewStats;
+  summary?: OverviewStats;
+  recentAuditLogs?: AuditEntry[];
+  queue?: { QUEUED?: number; FAILED?: number; COMPLETED?: number };
+}
 
 interface OverviewSectionProps {
-  overviewData: any;
+  overviewData: Record<string, unknown> | null;
   isLoading: boolean;
   onRefresh: () => void;
-  onNavigateSection: (section: any) => void;
+  onNavigateSection: (section: PlatformAdminSection) => void;
 }
 
 export function OverviewSection({
@@ -29,227 +65,267 @@ export function OverviewSection({
   onRefresh,
   onNavigateSection,
 }: OverviewSectionProps) {
-  if (isLoading && !overviewData) {
+  const payload = overviewData as OverviewPayload | null;
+
+  if (isLoading && !payload) {
     return (
       <div className="space-y-6">
-        <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 text-white animate-pulse h-28" />
+        <div className="h-24 rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] animate-pulse" />
         <DashboardStatsSkeleton />
       </div>
     );
   }
 
-  const stats = overviewData?.stats || {
-    totalColleges: 0,
-    activeColleges: 0,
-    pendingColleges: 0,
-    registeredStudents: 0,
-    verifiedStudents: 0,
-    lostReports: 0,
-    foundReports: 0,
-    activeMatches: 0,
-    pendingClaims: 0,
-    returnedItems: 0,
-    suspendedAccounts: 0,
-    totalWorkers: 0,
-    activeWorkers: 0,
-    recoveryRate: 0,
-  };
+  const stats: OverviewStats = payload?.stats ||
+    payload?.summary || {
+      totalColleges: 0,
+      activeColleges: 0,
+      pendingColleges: 0,
+      pendingApplications: 0,
+      registeredStudents: 0,
+      verifiedStudents: 0,
+      lostReports: 0,
+      foundReports: 0,
+      activeMatches: 0,
+      pendingClaims: 0,
+      disputedClaims: 0,
+      returnedItems: 0,
+      suspendedAccounts: 0,
+      totalWorkers: 0,
+      activeWorkers: 0,
+      pendingMessageReports: 0,
+      recoveryRate: 0,
+    };
 
-  const cards = [
+  const recentLogs = payload?.recentAuditLogs || [];
+  const queueQueued = payload?.queue?.QUEUED ?? 0;
+  const queueFailed = payload?.queue?.FAILED ?? 0;
+
+  const cards: Array<{
+    title: string;
+    value: string | number;
+    sub: string;
+    icon: React.ComponentType<{ className?: string }>;
+    target: PlatformAdminSection;
+    tone: string;
+  }> = [
     {
-      title: 'Federated Colleges',
+      title: 'Institutions',
       value: stats.totalColleges,
-      sub: `${stats.activeColleges} active • ${stats.pendingColleges} pending`,
+      sub: `${stats.activeColleges} active · ${stats.pendingApplications ?? stats.pendingColleges} pending`,
       icon: Building2,
-      color: 'text-purple-600 bg-purple-50 dark:bg-purple-950/40',
-      action: () => onNavigateSection('colleges'),
+      target: 'colleges',
+      tone: 'bg-[#163D30]/10 text-[#163D30] dark:bg-[#DAF69A]/15 dark:text-[#DAF69A]',
     },
     {
-      title: 'Registered Students',
+      title: 'Students & memberships',
       value: stats.registeredStudents.toLocaleString(),
-      sub: `${stats.verifiedStudents} institutional memberships`,
+      sub: `${stats.verifiedStudents} verified campus memberships`,
       icon: Users,
-      color: 'text-blue-600 bg-blue-50 dark:bg-blue-950/40',
-      action: () => onNavigateSection('students'),
+      target: 'students',
+      tone: 'bg-[var(--ll-info-bg)] text-[var(--ll-info)]',
     },
     {
-      title: 'Active Reports',
+      title: 'Active reports',
       value: (stats.lostReports + stats.foundReports).toLocaleString(),
-      sub: `${stats.lostReports} lost • ${stats.foundReports} found`,
+      sub: `${stats.lostReports} lost · ${stats.foundReports} found`,
       icon: FileText,
-      color: 'text-amber-600 bg-amber-50 dark:bg-amber-950/40',
-      action: () => onNavigateSection('reports'),
+      target: 'reports',
+      tone: 'bg-[var(--ll-warning-bg)] text-[var(--ll-warning)]',
     },
     {
-      title: 'Ownership Claims',
-      value: stats.pendingClaims,
-      sub: 'Pending review across colleges',
-      icon: ShieldCheck,
-      color: 'text-rose-600 bg-rose-50 dark:bg-rose-950/40',
-      action: () => onNavigateSection('claims'),
+      title: 'Claims & disputes',
+      value: stats.pendingClaims + (stats.disputedClaims ?? 0),
+      sub: `${stats.pendingClaims} awaiting review · ${stats.disputedClaims ?? 0} disputed`,
+      icon: Scale,
+      target: 'claims',
+      tone: 'bg-[var(--ll-danger-bg)] text-[var(--ll-danger)]',
     },
     {
-      title: 'Active Matches',
+      title: 'Recorded matches',
       value: stats.activeMatches,
-      sub: 'Rule-based engine calculations',
+      sub: `${queueQueued} queued · ${queueFailed} failed jobs`,
       icon: GitCompare,
-      color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40',
-      action: () => onNavigateSection('matching'),
+      target: 'matching',
+      tone: 'bg-[var(--ll-surface-subtle)] text-[var(--ll-ink)]',
     },
     {
-      title: 'Platform Recovery Rate',
+      title: 'Recovery rate',
       value: `${stats.recoveryRate}%`,
-      sub: `${stats.returnedItems} confirmed item returns`,
+      sub: `${stats.returnedItems} confirmed item handovers`,
       icon: CheckCircle2,
-      color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40',
-      action: () => onNavigateSection('analytics'),
+      target: 'analytics',
+      tone: 'bg-[var(--ll-success-bg)] text-[var(--ll-success)]',
     },
   ];
 
   return (
     <div className="space-y-6">
-      {/* Top Banner / Actions */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5 rounded-2xl bg-slate-900 border border-slate-800 text-white shadow-sm">
-        <div>
-          <h2 className="text-lg font-black tracking-tight">Super Admin Command Center</h2>
-          <p className="text-xs text-slate-400 mt-1">
-            Real-time PostgreSQL telemetry, multi-institution federation and RBAC governance.
+      {/* Header Bar */}
+      <div className="rounded-2xl border border-[var(--ll-border)] bg-[#163D30] text-white p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="font-display text-[22px] font-extrabold tracking-[-0.02em]">
+            Platform operations overview
+          </h1>
+          <p className="text-[13.5px] text-white/80">
+            Live PostgreSQL telemetry across institutions, student memberships, claims, and moderation.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Button
+            type="button"
             size="sm"
             variant="outline"
             onClick={onRefresh}
-            className="text-white border-slate-700 hover:bg-slate-800 text-xs rounded-lg"
+            className="border-white/25 bg-white/10 text-white hover:bg-white/20"
           >
-            Refresh Telemetry
+            Refresh telemetry
           </Button>
           <Button
+            type="button"
             size="sm"
-            variant="primary"
-            onClick={() => onNavigateSection('colleges')}
-            className="bg-brandTeal-600 hover:bg-brandTeal-700 text-white text-xs font-bold rounded-lg"
+            variant="accent"
+            onClick={() => onNavigateSection('add-college')}
           >
-            + Onboard College
+            Add institution
           </Button>
         </div>
       </div>
 
-      {/* Grid of 6 Key Stat Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
-        {cards.map((card, i) => {
+      {/* 6 Primary KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {cards.map((card) => {
           const Icon = card.icon;
           return (
             <button
               type="button"
-              key={i}
-              onClick={card.action}
-              className="text-left p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-brandTeal-400 dark:hover:border-brandTeal-700 transition-colors cursor-pointer group"
+              key={card.title}
+              onClick={() => onNavigateSection(card.target)}
+              className="text-left p-5 rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] hover:border-[#163D30] dark:hover:border-[#DAF69A] transition-colors group"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold text-[var(--ll-ink-muted)]">
                   {card.title}
                 </span>
-                <div className={`p-2 rounded-xl ${card.color}`}>
-                  <Icon className="w-4 h-4" />
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${card.tone}`}>
+                  <Icon className="w-4 h-4" aria-hidden="true" />
                 </div>
               </div>
-              <p className="text-2xl font-bold text-slate-900 dark:text-white mt-2 tabular-nums group-hover:text-brandTeal-700 dark:group-hover:text-brandTeal-400 transition-colors">
+              <p className="font-display text-[28px] font-extrabold text-[var(--ll-ink)] mt-2 tabular-nums leading-none">
                 {card.value}
               </p>
-              <div className="flex items-center justify-between mt-1 text-xs text-slate-500">
-                <span>{card.sub}</span>
-                <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity" />
+              <div className="flex items-center justify-between gap-2 mt-2.5 text-[12.5px] text-[var(--ll-ink-muted)]">
+                <span className="truncate">{card.sub}</span>
+                <ArrowUpRight
+                  className="w-4 h-4 shrink-0 opacity-50 group-hover:opacity-100 transition-opacity"
+                  aria-hidden="true"
+                />
               </div>
             </button>
           );
         })}
       </div>
 
-      {/* Recent Audit Logs & System Health Preview */}
+      {/* Activity & System Posture */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Recent Audit Activity */}
-        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-card space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-purple-600" />
-              Recent Audit Log Activity
-            </h3>
+        <div className="rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] p-5 space-y-3.5">
+          <div className="flex items-center justify-between pb-3 border-b border-[var(--ll-border)]">
+            <h2 className="font-display text-[15px] font-bold text-[var(--ll-ink)] flex items-center gap-2">
+              <ScrollText className="w-4 h-4 text-[#163D30] dark:text-[#DAF69A]" aria-hidden="true" />
+              Recent audit events
+            </h2>
             <button
+              type="button"
               onClick={() => onNavigateSection('audit')}
-              className="text-xs text-purple-600 hover:underline font-semibold"
+              className="text-[13px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
             >
-              View all
+              View ledger
             </button>
           </div>
+
           <div className="space-y-2">
-            {overviewData?.recentAuditLogs?.length > 0 ? (
-              overviewData.recentAuditLogs.slice(0, 5).map((log: any) => (
+            {recentLogs.length > 0 ? (
+              recentLogs.slice(0, 6).map((log) => (
                 <div
                   key={log.id}
-                  className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs"
+                  className="p-3 rounded-xl bg-[var(--ll-surface-subtle)]/70 border border-[var(--ll-border)] flex items-center justify-between gap-3 text-[13px]"
                 >
-                  <div>
-                    <p className="font-semibold text-slate-800 dark:text-slate-200">
+                  <div className="min-w-0">
+                    <p className="font-mono text-[12px] font-semibold text-[var(--ll-ink)] truncate">
                       {log.action}
                     </p>
-                    <p className="text-[10px] text-slate-400">
-                      by {log.actor?.name || 'System'} ({log.actor?.email || 'N/A'})
+                    <p className="text-[12px] text-[var(--ll-ink-muted)] truncate mt-0.5">
+                      {log.actor?.name || 'System'}
+                      {log.actor?.email ? ` (${log.actor.email})` : ''}
+                      {log.college?.name ? ` · ${log.college.name}` : ''}
                     </p>
                   </div>
-                  <span className="text-[10px] font-mono text-slate-400">
-                    {new Date(log.timestamp).toLocaleTimeString()}
+                  <span className="text-[12px] font-mono text-[var(--ll-ink-subtle)] shrink-0 tabular-nums">
+                    {new Date(log.timestamp).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
                   </span>
                 </div>
               ))
             ) : (
-              <p className="text-xs text-slate-400 py-4 text-center">No recent audit logs</p>
+              <p className="text-[13px] text-[var(--ll-ink-muted)] py-6 text-center">
+                No audit events logged yet.
+              </p>
             )}
           </div>
         </div>
 
-        {/* System Health Status */}
-        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-card space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Server className="w-4 h-4 text-emerald-600" />
-              Infrastructure & Worker Status
-            </h3>
+        <div className="rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] p-5 space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-[var(--ll-border)]">
+            <h2 className="font-display text-[15px] font-bold text-[var(--ll-ink)] flex items-center gap-2">
+              <Server className="w-4 h-4 text-[#163D30] dark:text-[#DAF69A]" aria-hidden="true" />
+              Operational posture
+            </h2>
             <button
+              type="button"
               onClick={() => onNavigateSection('infrastructure')}
-              className="text-xs text-purple-600 hover:underline font-semibold"
+              className="text-[13px] font-semibold text-[#163D30] dark:text-[#DAF69A] hover:underline"
             >
-              Details
+              Health checks
             </button>
           </div>
-          <div className="space-y-3 text-xs">
-            <div className="flex items-center justify-between p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 text-emerald-800 dark:text-emerald-300">
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="font-semibold">PostgreSQL Database Connection</span>
+
+          <div className="space-y-3 text-[13px]">
+            <div className="flex items-center justify-between p-3.5 rounded-xl bg-[var(--ll-success-bg)] border border-[var(--ll-success-border)] text-[var(--ll-success)]">
+              <div className="flex items-center gap-2 font-semibold">
+                <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>PostgreSQL database pool</span>
               </div>
-              <span className="font-mono text-[11px] font-bold">ONLINE (Pool Healthy)</span>
+              <span className="font-mono text-[12px] font-semibold">Connected</span>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800">
-                <span className="text-slate-400 text-[11px]">Campus Worker Keys</span>
-                <p className="text-lg font-bold text-slate-900 dark:text-white mt-1">
-                  {stats.activeWorkers} / {stats.totalWorkers} Active
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => onNavigateSection('moderation')}
+                className="text-left p-3.5 rounded-xl bg-[var(--ll-surface-subtle)]/70 border border-[var(--ll-border)] hover:border-[#163D30] dark:hover:border-[#DAF69A] transition-colors"
+              >
+                <span className="text-[12px] text-[var(--ll-ink-muted)]">Open message reports</span>
+                <p className="font-display text-[22px] font-bold text-[var(--ll-ink)] mt-1 tabular-nums">
+                  {stats.pendingMessageReports ?? 0}
                 </p>
-              </div>
+              </button>
 
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800">
-                <span className="text-slate-400 text-[11px]">Suspended Accounts</span>
-                <p className="text-lg font-bold text-slate-900 dark:text-white mt-1">
+              <button
+                type="button"
+                onClick={() => onNavigateSection('students')}
+                className="text-left p-3.5 rounded-xl bg-[var(--ll-surface-subtle)]/70 border border-[var(--ll-border)] hover:border-[#163D30] dark:hover:border-[#DAF69A] transition-colors"
+              >
+                <span className="text-[12px] text-[var(--ll-ink-muted)]">Suspended accounts</span>
+                <p className="font-display text-[22px] font-bold text-[var(--ll-ink)] mt-1 tabular-nums">
                   {stats.suspendedAccounts}
                 </p>
-              </div>
+              </button>
             </div>
 
-            <div className="p-3 rounded-xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800/40 text-[11px] text-purple-800 dark:text-purple-300">
-              <strong>Super Admin Scope:</strong> You have platform-wide governance authority across all institutions.
+            <div className="p-3.5 rounded-xl bg-[var(--ll-surface-subtle)] border border-[var(--ll-border)] text-[12.5px] text-[var(--ll-ink-muted)] leading-relaxed">
+              <strong className="text-[var(--ll-ink)]">Governance scope:</strong> High-risk actions (institution suspension, archival, domain approval, role promotion, and maintenance mode) enforce step-up password + MFA verification.
             </div>
           </div>
         </div>
@@ -257,4 +333,3 @@ export function OverviewSection({
     </div>
   );
 }
-

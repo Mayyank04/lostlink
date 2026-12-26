@@ -9,6 +9,7 @@ import {
   errorResponse,
 } from '@/lib/auth/tenant';
 import { checkDistributedRateLimit } from '@/lib/auth/rateLimit';
+import { assertNotInMaintenanceMode } from '@/lib/config/platformSettings';
 import { broadcastConversationPing } from '@/lib/realtime/supabaseRealtime';
 import {
   recordInAppNotification,
@@ -259,6 +260,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const user = await requireAuth(req);
+    await assertNotInMaintenanceMode(user);
     const rate = await checkDistributedRateLimit(`conv-create:${user.id}`, 15, 5 * 60 * 1000);
     if (!rate.allowed) {
       return NextResponse.json(

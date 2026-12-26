@@ -123,9 +123,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const data = await res.json();
         if (data.user) {
           const u = data.user;
-          const verifiedMembership =
-            u.memberships?.find((m: { status: string }) => m.status === 'VERIFIED') ||
-            u.memberships?.[0];
+          const verifiedMemberships: Array<{ status: string; role?: string | null; college?: any; collegeId?: string; studentIdentifier?: string | null }> =
+            (u.memberships || []).filter((m: { status: string }) => m.status === 'VERIFIED');
+          const staffMembership =
+            verifiedMemberships.find((m) => m.role === 'COLLEGE_ADMIN') ||
+            verifiedMemberships.find((m) => m.role === 'COLLEGE_MODERATOR') ||
+            verifiedMemberships.find((m) => m.role === 'CAMPUS_SECURITY');
+          const verifiedMembership = staffMembership || verifiedMemberships[0] || u.memberships?.[0];
+          const effectiveRawRole =
+            u.role === 'PLATFORM_ADMIN'
+              ? 'PLATFORM_ADMIN'
+              : staffMembership?.role || u.role;
           const membershipCollege = verifiedMembership?.college;
           const catalog = knownColleges || [];
 
@@ -159,13 +167,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             name: u.name,
             email: u.email,
             avatarUrl: u.image || u.avatarUrl || u.studentProfile?.avatarUrl || undefined,
-            role: (u.role === 'PLATFORM_ADMIN'
+            role: (effectiveRawRole === 'PLATFORM_ADMIN'
               ? 'platform_admin'
-              : u.role === 'COLLEGE_ADMIN'
+              : effectiveRawRole === 'COLLEGE_ADMIN'
               ? 'college_admin'
-              : u.role === 'COLLEGE_MODERATOR'
+              : effectiveRawRole === 'COLLEGE_MODERATOR'
               ? 'college_moderator'
-              : u.role === 'CAMPUS_SECURITY'
+              : effectiveRawRole === 'CAMPUS_SECURITY'
               ? 'campus_security'
               : 'student') as UserRole,
             mfaEnabled: Boolean(u.mfaEnabled),

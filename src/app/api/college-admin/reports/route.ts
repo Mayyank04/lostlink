@@ -3,15 +3,21 @@ import { prisma } from '@/lib/db';
 import {
   requireAuth,
   requireCollegeAdmin,
-  resolveAuthorizedAdminCollegeId,
+  requireCampusCustodyStaff,
+  resolveAuthorizedCustodyCollegeId,
+  isCollegeAdminFor,
   errorResponse,
   AuthError,
 } from '@/lib/auth/tenant';
-import { ItemReportType, ItemStatus } from '@prisma/client';
+import { CustodyStatus, ItemReportType, ItemStatus } from '@prisma/client';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const VALID_ITEM_TYPES = new Set<string>(Object.values(ItemReportType));
+const VALID_ITEM_STATUSES = new Set<string>(Object.values(ItemStatus));
+const VALID_CUSTODY_STATUSES = new Set<string>(Object.values(CustodyStatus));
 
 const updateReportSchema = z.object({
   reportId: z.string().min(1, 'Report ID is required'),
@@ -25,9 +31,17 @@ const updateReportSchema = z.object({
       ItemStatus.CLOSED,
     ])
     .optional(),
+  custodyStatus: z
+    .enum([
+      CustodyStatus.WITH_FINDER,
+      CustodyStatus.DEPOSITED_SECURITY_DESK,
+      CustodyStatus.DEPOSITED_LOST_FOUND_OFFICE,
+    ])
+    .optional(),
   depositedWithOffice: z.boolean().optional(),
-  officeLocationNotes: z.string().max(500).optional(),
+  officeLocationNotes: z.string().trim().max(500).optional().nullable(),
   isArchived: z.boolean().optional(),
+  moderationReason: z.string().trim().max(500).optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -35,7 +49,8 @@ export async function GET(req: NextRequest) {
     const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
 
-    let collegeId = resolveAuthorizedAdminCollegeId(user, searchParams.get('collegeId'));
+    // A-4 FIX: Allows CAMPUS_SECURITY alongside COLLEGE_MODERATOR, COLLEGE_ADMIN, PLATFORM_ADMIN
+    let collegeId = resolveAuthorizedCustodyCollegeId(user, searchParams.get('collegeId'));
     if (!collegeId) {
       const firstCollege = await prisma.college.findFirst({
         where: { isArchived: false },
@@ -46,24 +61,45 @@ export async function GET(req: NextRequest) {
       collegeId = firstCollege.id;
     }
 
-    const type = searchParams.get('type') as ItemReportType | null;
-    const status = searchParams.get('status') as ItemStatus | null;
+    const typeParam = searchParams.get('type');
+    const statusParam = searchParams.get('status');
+    const custodyParam = searchParams.get('custodyStatus');
     const campusId = searchParams.get('campusId');
+    const archivedParam = searchParams.get('archived');
     const search = searchParams.get('search');
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
-    const limit = Math.min(50, Math.max(1, parseInt(searchParams.get('limit') || '20', 10)));
+    const rawPage = parseInt(searchParams.get('page') || '1', 10);
+    const rawLimit = parseInt(searchParams.get('limit') || '20', 10);
+    const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
+    const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, rawLimit)) : 20;
     const skip = (page - 1) * limit;
 
     const where: Record<string, unknown> = { collegeId };
 
-    if (type && Object.values(ItemReportType).includes(type)) {
-      where.type = type;
+    if (typeParam && typeParam !== 'ALL') {
+      if (!VALID_ITEM_TYPES.has(typeParam)) {
+        return NextResponse.json({ error: `Invalid report type filter: ${typeParam}` }, { status: 400 });
+      }
+      where.type = typeParam as ItemReportType;
     }
-    if (status && Object.values(ItemStatus).includes(status)) {
-      where.status = status;
+    if (statusParam && statusParam !== 'ALL') {
+      if (!VALID_ITEM_STATUSES.has(statusParam)) {
+        return NextResponse.json({ error: `Invalid report status filter: ${statusParam}` }, { status: 400 });
+      }
+      where.status = statusParam as ItemStatus;
     }
-    if (campusId) {
+    if (custodyParam && custodyParam !== 'ALL') {
+      if (!VALID_CUSTODY_STATUSES.has(custodyParam)) {
+        return NextResponse.json({ error: `Invalid custody filter: ${custodyParam}` }, { status: 400 });
+      }
+      where.custodyStatus = custodyParam as CustodyStatus;
+    }
+    if (campusId && campusId !== 'ALL') {
       where.campusId = campusId;
+    }
+    if (archivedParam === 'true') {
+      where.isArchived = true;
+    } else if (archivedParam === 'false') {
+      where.isArchived = false;
     }
     if (search && search.trim()) {
       const term = search.trim();
@@ -88,12 +124,27 @@ export async function GET(req: NextRequest) {
           reporter: { select: { id: true, name: true, email: true } },
           campus: { select: { id: true, name: true } },
           location: { select: { id: true, name: true } },
-          images: { select: { id: true, url: true, visibility: true } },
+          images: { where: { visibility: 'PUBLIC' }, select: { id: true, url: true, visibility: true } },
           claims: { select: { id: true, status: true } },
           privateEvidence: { select: { id: true } },
         },
       }),
     ]);
+
+    const itemIds = reports.map((r) => r.id);
+    const flagCounts =
+      itemIds.length > 0
+        ? await prisma.moderationAction.groupBy({
+            by: ['targetId'],
+            where: {
+              targetType: 'ITEM',
+              action: 'FLAG',
+              targetId: { in: itemIds },
+            },
+            _count: { _all: true },
+          })
+        : [];
+    const flagMap = new Map(flagCounts.map((f) => [f.targetId, f._count._all]));
 
     return NextResponse.json({
       success: true,
@@ -111,6 +162,7 @@ export async function GET(req: NextRequest) {
         locationBuilding: r.locationBuilding,
         locationSpecifics: r.locationSpecifics,
         status: r.status,
+        custodyStatus: r.custodyStatus,
         depositedWithOffice: r.depositedWithOffice,
         officeLocationNotes: r.officeLocationNotes,
         isArchived: r.isArchived,
@@ -119,6 +171,7 @@ export async function GET(req: NextRequest) {
         location: r.location,
         images: r.images,
         claimsCount: r.claims.length,
+        flaggedCount: flagMap.get(r.id) || 0,
         hasEvidence: Boolean(r.privateEvidence),
         createdAt: r.createdAt.toISOString(),
       })),
@@ -126,7 +179,7 @@ export async function GET(req: NextRequest) {
         page,
         limit,
         total,
-        totalPages: Math.ceil(total / limit),
+        totalPages: Math.max(1, Math.ceil(total / limit)),
       },
     });
   } catch (error) {
@@ -137,29 +190,58 @@ export async function GET(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const user = await requireAuth(req);
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const parsed = updateReportSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: 'Validation failed', details: parsed.error.flatten() },
+        { error: parsed.error.issues[0]?.message || 'Validation failed', details: parsed.error.flatten() },
         { status: 400 }
       );
     }
 
-    const { reportId, status, depositedWithOffice, officeLocationNotes, isArchived } = parsed.data;
+    const {
+      reportId,
+      status,
+      custodyStatus,
+      depositedWithOffice,
+      officeLocationNotes,
+      isArchived,
+      moderationReason,
+    } = parsed.data;
 
     const report = await prisma.item.findUnique({ where: { id: reportId } });
     if (!report) {
       return NextResponse.json({ error: 'Report not found' }, { status: 404 });
     }
 
-    requireCollegeAdmin(user, report.collegeId);
+    const isModerationMutation = status !== undefined || isArchived !== undefined;
+    if (isModerationMutation) {
+      // Only COLLEGE_MODERATOR, COLLEGE_ADMIN, or PLATFORM_ADMIN may moderate status/archive
+      requireCollegeAdmin(user, report.collegeId);
+    } else {
+      // CAMPUS_SECURITY may update physical custody check-in and office desk storage notes
+      requireCampusCustodyStaff(user, report.collegeId);
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
       const dataToUpdate: Record<string, unknown> = {};
       if (status !== undefined) dataToUpdate.status = status;
-      if (depositedWithOffice !== undefined) dataToUpdate.depositedWithOffice = depositedWithOffice;
-      if (officeLocationNotes !== undefined) dataToUpdate.officeLocationNotes = officeLocationNotes;
+      if (custodyStatus !== undefined) {
+        dataToUpdate.custodyStatus = custodyStatus;
+        dataToUpdate.depositedWithOffice =
+          custodyStatus === CustodyStatus.DEPOSITED_SECURITY_DESK ||
+          custodyStatus === CustodyStatus.DEPOSITED_LOST_FOUND_OFFICE;
+      } else if (depositedWithOffice !== undefined) {
+        dataToUpdate.depositedWithOffice = depositedWithOffice;
+        if (depositedWithOffice && report.custodyStatus === CustodyStatus.WITH_FINDER) {
+          dataToUpdate.custodyStatus = CustodyStatus.DEPOSITED_SECURITY_DESK;
+        } else if (!depositedWithOffice && report.custodyStatus !== CustodyStatus.RETURNED_TO_OWNER) {
+          dataToUpdate.custodyStatus = CustodyStatus.WITH_FINDER;
+        }
+      }
+      if (officeLocationNotes !== undefined) {
+        dataToUpdate.officeLocationNotes = officeLocationNotes || null;
+      }
       if (isArchived !== undefined) dataToUpdate.isArchived = isArchived;
 
       const updatedItem = await tx.item.update({
@@ -167,9 +249,25 @@ export async function PATCH(req: NextRequest) {
         data: dataToUpdate,
       });
 
+      if (isArchived !== undefined && isCollegeAdminFor(user, report.collegeId)) {
+        await tx.moderationAction.create({
+          data: {
+            actorId: user.id,
+            collegeId: report.collegeId,
+            targetType: 'ITEM',
+            targetId: reportId,
+            action: isArchived ? 'HIDE' : 'RESTORE',
+            reason:
+              moderationReason ||
+              (isArchived ? 'Hidden by campus moderation' : 'Restored by campus moderation'),
+            metadata: JSON.stringify({ reportNumber: report.reportNumber }),
+          },
+        });
+      }
+
       await tx.auditLog.create({
         data: {
-          action: 'REPORT_STATUS_CHANGED',
+          action: isModerationMutation ? 'REPORT_STATUS_CHANGED' : 'ITEM_CUSTODY_UPDATED',
           actorId: user.id,
           collegeId: report.collegeId,
           resourceType: 'Item',
@@ -178,6 +276,8 @@ export async function PATCH(req: NextRequest) {
             reportNumber: report.reportNumber,
             previousStatus: report.status,
             newStatus: status || report.status,
+            previousCustody: report.custodyStatus,
+            newCustody: dataToUpdate.custodyStatus || report.custodyStatus,
             isArchived,
           }),
         },
@@ -188,7 +288,9 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: 'Report updated successfully',
+      message: isModerationMutation
+        ? 'Report updated successfully.'
+        : 'Physical custody details updated.',
       report: updated,
     });
   } catch (error) {

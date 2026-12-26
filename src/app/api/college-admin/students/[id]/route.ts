@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, requireCollegeAdmin, errorResponse } from '@/lib/auth/tenant';
+import {
+  requireAuth,
+  requireCollegeAdmin,
+  requireStrictCollegeAdmin,
+  isStrictCollegeAdminFor,
+  errorResponse,
+} from '@/lib/auth/tenant';
+import { syncUserHighestStaffRole } from '@/lib/auth/session';
+import { requireRecentAdminReauth } from '@/lib/auth/reauth';
 import {
   recordInAppNotification,
   dispatchExternalAlerts,
@@ -14,12 +22,17 @@ export const dynamic = 'force-dynamic';
 
 const updateMembershipSchema = z.object({
   status: z
-    .enum([MembershipStatus.VERIFIED, MembershipStatus.REJECTED, MembershipStatus.SUSPENDED])
+    .enum([
+      MembershipStatus.PENDING,
+      MembershipStatus.VERIFIED,
+      MembershipStatus.REJECTED,
+      MembershipStatus.SUSPENDED,
+    ])
     .optional(),
   role: z
     .enum([UserRole.STUDENT, UserRole.CAMPUS_SECURITY, UserRole.COLLEGE_MODERATOR])
     .optional(),
-  notes: z.string().max(500).optional(),
+  notes: z.string().trim().max(500).optional(),
 });
 
 export async function PATCH(
@@ -44,12 +57,17 @@ export async function PATCH(
 
     requireCollegeAdmin(user, membership.collegeId);
 
-    // Security fix (C-2 immediate guard): Non-platform administrators may never modify
-    // a PLATFORM_ADMIN or peer COLLEGE_ADMIN account/membership.
+    const targetMembershipRole =
+      membership.role ??
+      (membership.user.role === UserRole.PLATFORM_ADMIN
+        ? UserRole.PLATFORM_ADMIN
+        : membership.user.role);
+
+    // Security fix (C-2): Non-platform administrators may never modify a PLATFORM_ADMIN or COLLEGE_ADMIN
     if (
       user.role !== UserRole.PLATFORM_ADMIN &&
       (membership.user.role === UserRole.PLATFORM_ADMIN ||
-        membership.user.role === UserRole.COLLEGE_ADMIN)
+        targetMembershipRole === UserRole.COLLEGE_ADMIN)
     ) {
       return NextResponse.json(
         { error: 'Only a Platform Administrator may modify administrator memberships or roles.' },
@@ -57,7 +75,19 @@ export async function PATCH(
       );
     }
 
-    const body = await req.json();
+    // Security fix (M-1): COLLEGE_MODERATOR may only verify/reject/suspend STUDENT memberships,
+    // never peer moderators or campus security staff.
+    if (
+      targetMembershipRole !== UserRole.STUDENT &&
+      !isStrictCollegeAdminFor(user, membership.collegeId)
+    ) {
+      return NextResponse.json(
+        { error: 'Only a University Administrator may modify campus staff memberships.' },
+        { status: 403 }
+      );
+    }
+
+    const body = await req.json().catch(() => null);
     const parsed = updateMembershipSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -74,49 +104,58 @@ export async function PATCH(
       );
     }
 
-    // Strict least-privilege: only COLLEGE_ADMIN or PLATFORM_ADMIN may assign staff roles,
-    // and never to themselves or to promote into COLLEGE_ADMIN/PLATFORM_ADMIN.
+    // Strict least-privilege (M-1) + step-up reauth for institutional staff role assignment
     if (role) {
-      if (user.role !== UserRole.COLLEGE_ADMIN && user.role !== UserRole.PLATFORM_ADMIN) {
-        return NextResponse.json(
-          { error: 'Only a University Administrator may assign Campus Moderator or Security roles.' },
-          { status: 403 }
-        );
-      }
+      requireStrictCollegeAdmin(user, membership.collegeId);
       if (membership.userId === user.id) {
         return NextResponse.json(
           { error: 'You cannot modify your own role.' },
           { status: 400 }
         );
       }
+      requireRecentAdminReauth(req, user);
+    }
+
+    if (
+      (status === MembershipStatus.SUSPENDED || status === MembershipStatus.REJECTED) &&
+      membership.userId === user.id
+    ) {
+      return NextResponse.json(
+        { error: 'You cannot suspend or reject your own membership.' },
+        { status: 400 }
+      );
     }
 
     const queuedAlerts: QueuedExternalAlert[] = [];
 
     const updated = await prisma.$transaction(async (tx) => {
-      const result = status
-        ? await tx.collegeMembership.update({
-            where: { id: membershipId },
-            data: {
-              status,
-              verifiedAt: status === MembershipStatus.VERIFIED ? new Date() : null,
-              verifiedBy: status === MembershipStatus.VERIFIED ? user.email : membership.verifiedBy,
-              verificationNotes: notes ?? membership.verificationNotes,
-            },
-          })
-        : membership;
+      const nextRole = role ?? membership.role ?? UserRole.STUDENT;
+      const result = await tx.collegeMembership.update({
+        where: { id: membershipId },
+        data: {
+          ...(status
+            ? {
+                status,
+                verifiedAt: status === MembershipStatus.VERIFIED ? new Date() : null,
+                verifiedBy:
+                  status === MembershipStatus.VERIFIED ? user.email : membership.verifiedBy,
+              }
+            : {}),
+          ...(role ? { role: nextRole } : membership.role == null ? { role: nextRole } : {}),
+          ...(notes !== undefined ? { verificationNotes: notes } : {}),
+        },
+      });
 
-      if (role) {
-        await tx.user.update({
-          where: { id: membership.userId },
-          data: { role },
-        });
-        // Force session refresh so updated permissions take effect immediately
-        await tx.session.deleteMany({ where: { userId: membership.userId } });
-      }
+      // C-2 FIX: Recompute User.role ONLY from highest active VERIFIED CollegeMembership.role.
+      // Other colleges' memberships remain untouched with their own per-institution roles!
+      await syncUserHighestStaffRole(tx, membership.userId);
 
-      // Immediately revoke active sessions when a student's campus membership is suspended or rejected
-      if (status === MembershipStatus.SUSPENDED || status === MembershipStatus.REJECTED) {
+      // Force session refresh immediately when staff role changes or membership is revoked
+      if (
+        role ||
+        status === MembershipStatus.SUSPENDED ||
+        status === MembershipStatus.REJECTED
+      ) {
         await tx.session.deleteMany({ where: { userId: membership.userId } });
       }
 
@@ -170,6 +209,7 @@ export async function PATCH(
           metadata: JSON.stringify({
             previousStatus: membership.status,
             newStatus: status || membership.status,
+            previousMembershipRole: targetMembershipRole,
             assignedRole: role || null,
             targetUserId: membership.userId,
             targetUserName: membership.user.name,
@@ -188,7 +228,7 @@ export async function PATCH(
     return NextResponse.json({
       success: true,
       message: role
-        ? `Campus member role updated to ${role}`
+        ? `Campus member role updated to ${role} for ${membership.college.name}`
         : `Membership status updated to ${status}`,
       membership: updated,
     });

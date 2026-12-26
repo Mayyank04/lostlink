@@ -5,7 +5,7 @@ import { prisma } from '@/lib/db';
 import { getAuthSecret } from '@/lib/config/env';
 import { authConfig } from '@/lib/config/auth';
 import { getClientIp } from './rateLimit';
-import { CollegeStatus, UserRole, MembershipStatus, UserStatus } from '@prisma/client';
+import { CollegeStatus, UserRole, MembershipStatus, UserStatus, Prisma } from '@prisma/client';
 
 export const SESSION_COOKIE_NAME = authConfig.cookieName;
 
@@ -24,6 +24,8 @@ export interface SessionPayload {
 
 export interface AuthenticatedUser {
   id: string;
+  sessionId?: string;
+  sessionCreatedAt?: Date;
   name: string;
   email: string;
   role: UserRole;
@@ -53,6 +55,7 @@ export interface AuthenticatedUser {
   memberships: {
     id: string;
     collegeId: string;
+    role?: UserRole | null;
     status: MembershipStatus;
     verifiedAt: Date | null;
     studentIdentifier: string | null;
@@ -296,6 +299,8 @@ export async function getCurrentUser(req?: Request): Promise<AuthenticatedUser |
 
     return {
       id: session.user.id,
+      sessionId: session.id,
+      sessionCreatedAt: session.createdAt,
       name: session.user.name,
       email: session.user.email,
       role: session.user.role,
@@ -327,6 +332,7 @@ export async function getCurrentUser(req?: Request): Promise<AuthenticatedUser |
       memberships: session.user.memberships.map((m) => ({
         id: m.id,
         collegeId: m.collegeId,
+        role: m.role,
         status: m.status,
         verifiedAt: m.verifiedAt,
         studentIdentifier: m.studentIdentifier,
@@ -419,4 +425,58 @@ export async function revokeOtherUserSessions(
 export async function revokeAllUserSessions(userId: string): Promise<number> {
   const result = await prisma.session.deleteMany({ where: { userId } });
   return result.count;
+}
+
+const INSTITUTIONAL_ROLE_RANK: Record<UserRole, number> = {
+  [UserRole.STUDENT]: 1,
+  [UserRole.CAMPUS_SECURITY]: 2,
+  [UserRole.COLLEGE_MODERATOR]: 3,
+  [UserRole.COLLEGE_ADMIN]: 4,
+  [UserRole.PLATFORM_ADMIN]: 5,
+};
+
+/**
+ * Recomputes a non-PLATFORM_ADMIN user's routing role (`User.role`) from their highest
+ * active verified `CollegeMembership.role`. Never promotes into PLATFORM_ADMIN and never
+ * grants cross-institution permissions (all tenant checks authorize against CollegeMembership.role).
+ */
+export async function syncUserHighestStaffRole(
+  tx: Prisma.TransactionClient,
+  userId: string
+): Promise<UserRole> {
+  const user = await tx.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      role: true,
+      memberships: {
+        where: {
+          status: MembershipStatus.VERIFIED,
+          college: { status: CollegeStatus.ACTIVE, isArchived: false },
+        },
+        select: { role: true },
+      },
+    },
+  });
+
+  if (!user) return UserRole.STUDENT;
+  if (user.role === UserRole.PLATFORM_ADMIN) return UserRole.PLATFORM_ADMIN;
+
+  let highest: UserRole = UserRole.STUDENT;
+  for (const m of user.memberships) {
+    const candidate =
+      m.role && m.role !== UserRole.PLATFORM_ADMIN ? m.role : UserRole.STUDENT;
+    if (INSTITUTIONAL_ROLE_RANK[candidate] > INSTITUTIONAL_ROLE_RANK[highest]) {
+      highest = candidate;
+    }
+  }
+
+  if (user.role !== highest) {
+    await tx.user.update({
+      where: { id: userId },
+      data: { role: highest },
+    });
+  }
+
+  return highest;
 }

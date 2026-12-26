@@ -292,3 +292,33 @@ Canonical ledger of completed and review-ready phase reports in Master Controlle
 - **External blockers:** Manual PR creation/merge (`gh` CLI unavailable); operator Supabase migration, Resend DNS, optional VAPID keys, and IILM launch gates (`OPERATOR_ACTIONS.md`).
 - **Merge status:** `READY_FOR_REVIEW`
 - **Next eligible phase:** Phase 08 — College & Platform Administration Consoles (`final/08-admin-portals`).
+
+
+---
+
+## Phase 08 — University & Platform Administration Portals, Membership-Scoped RBAC & Sudo Security (`final/08-admin-portals`)
+
+- **Phase Name:** Phase 08 — University & Platform Administration Portals, Membership-Scoped RBAC & Sudo Security
+- **Branch:** `final/08-admin-portals` (stacked cleanly on `final/07-messaging-notifications` `f343c40`)
+- **Commit:** Recorded on `origin/final/08-admin-portals`
+- **Pull Request Link:** https://github.com/Mayyank04/lostlink/pull/new/final/08-admin-portals
+- **Implementation Summary:**
+  - **Additive Membership-Scoped Role Migration (`C-2`):** Added nullable `CollegeMembership.role UserRole?` and composite index `@@index([collegeId, role])` via `prisma/migrations/20261226210000_phase08_membership_scoped_roles/migration.sql` (zero new tables, preserving 35-table Supabase RLS parity) with explicit `role` assignment across all membership-creation routes and scripts.
+  - **3-Tier Institutional Authorization, MFA & Step-Up Sudo Mode (`C-2`, `M-1`, `A-4`, `H-4`):** Refactored `src/lib/auth/session.ts` and `src/lib/auth/tenant.ts` into Tier-1 Campus Custody (`CAMPUS_SECURITY`+), Tier-2 Campus Operations (`COLLEGE_MODERATOR`+), and Tier-3 Strict Executive (`COLLEGE_ADMIN` / `PLATFORM_ADMIN` only); blocked student OTP & Google OAuth for any membership-scoped staff role; implemented 15-minute signed step-up Sudo Mode (`src/lib/auth/reauth.ts`, `GET/POST /api/auth/reauthenticate`, `AdminReauthModal.tsx`) enforcing password + TOTP MFA on role promotions, institution suspend/archive, domain approval/revocation, invitation revocation, and maintenance mode.
+  - **Security Hygiene & API Completeness (`M-6`, `A-8`, `A-9`, `A-15`, `A-16`, `L-2`, `L-3`):** Added `src/lib/validation/url.ts` rejecting `javascript:`/`data:` URLs; enforced `PlatformSetting.maintenanceMode` (`503 MAINTENANCE_MODE`) across student write routes & surfaced calm notice banners in `StudentWorkspace.tsx`; aligned match threshold to integer `25–95%`; added full campus/location CRUD (`campuses/[id]`, `locations/[id]`), candidate domain submission (`domains`), unified moderation (`moderation`), claim `REQUEST_EVIDENCE` & custody-role proof/OTP redaction, platform staff invitations `GET/DELETE` (`invitations`), and real analytics breakdowns; removed 4 dead duplicate legacy `/api/admin/{claims,memberships,reports,stats}` routes & `analytics.client.ts` while hardening retained `/api/admin/memberships/[id]`.
+  - **Dedicated University & Platform Admin Consoles:** Separated `/college-admin` and `/platform-admin` completely from student `Navbar`/`Footer`/`MobileBottomNav`; built `CollegeAdminShell`, `CollegeAdminSections`, `PlatformAdminShell`, and redesigned `/college-admin` (11 tabs + tailored 4-tab `CAMPUS_SECURITY` Desk), `/platform-admin`, `AdminSidebar`, and all 14 `src/components/platform-admin/*.tsx` sections onto LostLink 3.0 Warm Forest/Lime/Cream/Dark tokens (`0` purple classes, `>= 12px` typography, `0` admin React Hook lint warnings).
+- **Bugs & Security Findings Fixed:** `C-2` (CRITICAL), `A-4` (CRITICAL), `M-1` (MEDIUM), `M-6` (MEDIUM), `A-8` (HIGH), `A-9` (HIGH), `A-16` (MEDIUM), `A-15` (legacy `/api/admin/*` + `analytics.client.ts`), `A-19` (all 9 admin hook lint warnings resolved), `L-2` (`maintenanceMode`), `L-3` (admin enum/pagination validation), plus `accept-invite` UI/API contract mismatch. **Zero Critical, High, or Medium security findings remain open.**
+- **Actual Test Results (Freshly Executed `2026-12-26`):**
+  - `npx prisma generate && npm run prisma:validate`: **PASS**
+  - `npx prisma migrate deploy && npx prisma migrate status` (disposable PostgreSQL 16 `lostlink_p08_test` & `lostlink_p08_e2e`): **PASS (`7/7` migrations, zero drift)**
+  - `npm run typecheck`: **PASS (`0` errors)**
+  - `npm run lint`: **PASS (`0` errors, `0` warnings across all admin files)**
+  - `npm run test:unit`: **PASS (`5/5` suites, `28/28` tests)**
+  - `npm test` (full Vitest suite against PostgreSQL 16): **PASS (`38/38` suites, `396/396` tests**, including `10/10` in `src/tests/phase08-admin-portals.test.ts`)
+  - `NODE_ENV=production npm run build`: **PASS (`0` errors, shared First Load JS `102 kB`, middleware `40.8 kB`)**
+  - `npx playwright test` (production `next start`, Desktop `1440×900` & Mobile `390×844`): **PASS (`26/26` active passed, `2` sandbox-skipped, `0` failed)**
+  - `impeccable detect` across all 22 modified/new admin `.tsx` files: **PASS (`0` findings)**
+- **Visual Evidence:** 30-check 5-viewport Light & Dark visual audit (`1440×900`, `1280×800`, `768×1024`, `390×844`, `360×800` × Light & Dark × `COLLEGE_ADMIN`, `CAMPUS_SECURITY`, `PLATFORM_ADMIN`) passed **`30/30` (`0` overflow, `0` `403`s, `0` `5xx`s, `0` student nav leaks)**; inspected 18 rendered PNGs via `read_file` and verified mobile header mark/spacing polish across `390px` and `360px`.
+- **Remaining Limitations & External Blockers:** Live production Supabase requires operator execution of `prisma migrate deploy` (applying additive migrations `20261226120000`, `20261226180000`, and `20261226210000`), live administrator TOTP MFA enrollment before enforcing `REQUIRE_ADMIN_MFA=true`, Resend DNS verification (`mail.lostlink.cv`), and written IILM IT domain approval (`OPERATOR_ACTIONS.md`).
+- **Merge Status:** `READY_FOR_REVIEW` (pushed to `origin/final/08-admin-portals`; manual PR creation & merge required because `gh` CLI is not installed locally).
+- **Next Eligible Phase:** Phase 09 — Mobile, PWA & Offline Hardening (`final/09-mobile-pwa-offline`, fixing `A-11`).

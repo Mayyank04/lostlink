@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import {
   requireAuth,
-  resolveAuthorizedAdminCollegeId,
+  resolveAuthorizedCustodyCollegeId,
+  resolveAuthorizedStrictCollegeId,
   errorResponse,
   AuthError,
 } from '@/lib/auth/tenant';
@@ -13,16 +14,16 @@ export const dynamic = 'force-dynamic';
 
 const createCampusSchema = z.object({
   collegeId: z.string().optional(),
-  name: z.string().trim().min(2, 'Campus name must be at least 2 characters'),
+  name: z.string().trim().min(2, 'Campus name must be at least 2 characters').max(120),
   code: z
     .string()
     .trim()
     .min(2)
     .max(20)
     .transform((c) => c.toUpperCase().replace(/\s+/g, '-')),
-  addressLabel: z.string().trim().min(3, 'Address label is required'),
-  lostFoundDeskRoom: z.string().trim().optional(),
-  operatingHours: z.string().trim().optional(),
+  addressLabel: z.string().trim().min(3, 'Address label is required').max(250),
+  lostFoundDeskRoom: z.string().trim().max(160).optional(),
+  operatingHours: z.string().trim().max(160).optional(),
   contactEmail: z.string().email().optional().or(z.literal('')),
 });
 
@@ -31,7 +32,8 @@ export async function GET(req: NextRequest) {
     const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
 
-    let collegeId = resolveAuthorizedAdminCollegeId(user, searchParams.get('collegeId'));
+    // A-4 FIX: Campus custody staff can view campuses & desk locations
+    let collegeId = resolveAuthorizedCustodyCollegeId(user, searchParams.get('collegeId'));
     if (!collegeId) {
       const firstCollege = await prisma.college.findFirst({
         where: { isArchived: false },
@@ -45,7 +47,12 @@ export async function GET(req: NextRequest) {
     const campuses = await prisma.campus.findMany({
       where: { collegeId },
       include: {
-        locations: { orderBy: { name: 'asc' } },
+        locations: {
+          orderBy: [{ active: 'desc' }, { name: 'asc' }],
+          include: {
+            _count: { select: { items: true } },
+          },
+        },
         _count: { select: { items: true } },
       },
       orderBy: { name: 'asc' },
@@ -64,7 +71,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const user = await requireAuth(req);
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const parsed = createCampusSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -73,7 +80,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let collegeId = resolveAuthorizedAdminCollegeId(user, parsed.data.collegeId);
+    // M-1 FIX: Strict COLLEGE_ADMIN / PLATFORM_ADMIN only
+    const collegeId = resolveAuthorizedStrictCollegeId(user, parsed.data.collegeId);
     if (!collegeId) {
       throw new AuthError('collegeId is required for Platform Admin campus creation.', 400);
     }
@@ -112,7 +120,7 @@ export async function POST(req: NextRequest) {
           campusId: newCampus.id,
           name: 'Main Desk / Office',
           building: 'Main Hall',
-          locationType: 'desk',
+          locationType: 'security_desk',
           hasDesk: true,
         },
       });
@@ -131,11 +139,14 @@ export async function POST(req: NextRequest) {
       return newCampus;
     });
 
-    return NextResponse.json({
-      success: true,
-      message: 'Campus created successfully with default location',
-      campus,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        message: 'Campus created successfully with default location',
+        campus,
+      },
+      { status: 201 }
+    );
   } catch (error) {
     return errorResponse(error);
   }

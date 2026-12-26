@@ -18,6 +18,7 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { EmptyState } from '@/components/common/EmptyState';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { ItemCardSkeleton } from '@/components/common/LoadingSkeleton';
+import { InlineNotice } from '@/components/feedback/InlineNotice';
 import { formatDate } from '@/lib/utils';
 import {
   ArrowRight,
@@ -78,6 +79,29 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({ collegeOverr
   const [isLoading, setIsLoading] = useState(true);
   const [closingReportId, setClosingReportId] = useState<string | null>(null);
   const [isClosing, setIsClosing] = useState(false);
+  const [platformNotice, setPlatformNotice] = useState<{
+    maintenanceMode: boolean;
+    announcement: string;
+  }>({ maintenanceMode: false, announcement: '' });
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/config/public', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setPlatformNotice({
+          maintenanceMode: Boolean(data.maintenanceMode),
+          announcement: typeof data.platformAnnouncement === 'string' ? data.platformAnnouncement.trim() : '',
+        });
+      })
+      .catch(() => {
+        // Non-blocking notice check
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const resolvedCollegeId = collegeOverride?.id || activeCollege?.id || undefined;
   const resolvedCollegeName =
@@ -227,6 +251,18 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({ collegeOverr
 
   return (
     <PageContainer size="wide" className="py-6 sm:py-8 space-y-8">
+      {/* Platform Maintenance or Campus Announcement Notice */}
+      {platformNotice.maintenanceMode && (
+        <InlineNotice tone="warning" title="Scheduled platform maintenance in progress">
+          New reports, claims, and messages are temporarily paused while campus administrators complete maintenance. You can still browse existing listings.
+        </InlineNotice>
+      )}
+      {!platformNotice.maintenanceMode && platformNotice.announcement && (
+        <InlineNotice tone="info" title="Campus notice">
+          {platformNotice.announcement}
+        </InlineNotice>
+      )}
+
       {/* Subtle Academic Profile Completion Prompt */}
       {user && !user.isOnboarded && !user.studentProfile?.isOnboardingDone && (
         <div className="rounded-2xl border border-[var(--ll-warning-border)] bg-[var(--ll-warning-bg)] px-5 py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">

@@ -1168,6 +1168,7 @@ async function main() {
       {
         userId: maya.id,
         collegeId: apexCollege.id,
+        role: UserRole.STUDENT,
         studentIdentifier: 'APX-2027-4921',
         verificationMethod: 'EMAIL_DOMAIN',
         status: MembershipStatus.VERIFIED,
@@ -1175,6 +1176,7 @@ async function main() {
       {
         userId: jordan.id,
         collegeId: apexCollege.id,
+        role: UserRole.STUDENT,
         studentIdentifier: 'APX-2026-3108',
         verificationMethod: 'EMAIL_DOMAIN',
         status: MembershipStatus.VERIFIED,
@@ -1182,6 +1184,7 @@ async function main() {
       {
         userId: marcus.id,
         collegeId: apexCollege.id,
+        role: UserRole.COLLEGE_ADMIN,
         studentIdentifier: 'STAFF-VANCE-04',
         verificationMethod: 'STAFF_APPOINTMENT',
         status: MembershipStatus.VERIFIED,
@@ -1189,6 +1192,7 @@ async function main() {
       {
         userId: evelyn.id,
         collegeId: apexCollege.id,
+        role: UserRole.COLLEGE_ADMIN,
         studentIdentifier: 'SUPER-REED-01',
         verificationMethod: 'PLATFORM_GOVERNANCE',
         status: MembershipStatus.VERIFIED,
@@ -1196,6 +1200,7 @@ async function main() {
       {
         userId: aarav.id,
         collegeId: iilmUniversity.id,
+        role: UserRole.STUDENT,
         studentIdentifier: 'IILM-2026-8801',
         verificationMethod: 'EMAIL_DOMAIN',
         status: MembershipStatus.VERIFIED,
@@ -1205,6 +1210,7 @@ async function main() {
             {
               userId: demoUserRecord.id,
               collegeId: iilmUniversity.id,
+              role: UserRole.STUDENT,
               studentIdentifier: 'DEMO-2027-0001',
               verificationMethod: 'EMAIL_DOMAIN',
               status: MembershipStatus.VERIFIED,

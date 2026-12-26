@@ -10,6 +10,8 @@ import {
   SESSION_COOKIE_NAME,
 } from '@/lib/auth/session';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { assertNotInMaintenanceMode } from '@/lib/config/platformSettings';
+import { errorResponse } from '@/lib/auth/tenant';
 import { UserRole, MembershipStatus, UserStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
@@ -78,10 +80,17 @@ export async function POST(req: Request) {
       );
     }
 
+    await assertNotInMaintenanceMode(null);
+
     // 2. Check existing user BEFORE OTP verification for admin-only restriction
     const preLookupUser = await prisma.user.findUnique({
       where: { email },
-      select: { id: true, role: true, status: true },
+      select: {
+        id: true,
+        role: true,
+        status: true,
+        memberships: { select: { role: true } },
+      },
     });
 
     const isAdminRole =
@@ -89,7 +98,8 @@ export async function POST(req: Request) {
       (preLookupUser.role === UserRole.PLATFORM_ADMIN ||
         preLookupUser.role === UserRole.COLLEGE_ADMIN ||
         preLookupUser.role === UserRole.COLLEGE_MODERATOR ||
-        preLookupUser.role === UserRole.CAMPUS_SECURITY);
+        preLookupUser.role === UserRole.CAMPUS_SECURITY ||
+        preLookupUser.memberships.some((m) => m.role != null && m.role !== UserRole.STUDENT));
 
     if (isAdminRole) {
       return NextResponse.json(
@@ -154,6 +164,7 @@ export async function POST(req: Request) {
             data: {
               userId: user!.id,
               collegeId: targetCollegeId,
+              role: UserRole.STUDENT,
               status: MembershipStatus.VERIFIED,
               verifiedAt: new Date(),
               verificationMethod: otpResult.isSandbox ? 'SANDBOX_OTP' : 'EMAIL_OTP',
@@ -164,6 +175,7 @@ export async function POST(req: Request) {
           await tx.collegeMembership.update({
             where: { id: existingMembership.id },
             data: {
+              role: existingMembership.role ?? UserRole.STUDENT,
               status: MembershipStatus.VERIFIED,
               verifiedAt: new Date(),
               verificationMethod: otpResult.isSandbox ? 'SANDBOX_OTP' : 'EMAIL_OTP',
@@ -238,6 +250,7 @@ export async function POST(req: Request) {
           data: {
             userId: newUser.id,
             collegeId: targetCollegeId,
+            role: UserRole.STUDENT,
             status: MembershipStatus.VERIFIED,
             verifiedAt: new Date(),
             verificationMethod: otpResult.isSandbox ? 'SANDBOX_OTP' : 'EMAIL_OTP',
@@ -296,10 +309,6 @@ export async function POST(req: Request) {
     response.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(expiresAt));
     return response;
   } catch (error) {
-    console.error('Error during OTP login:', error);
-    return NextResponse.json(
-      { error: 'An unexpected error occurred during verification' },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

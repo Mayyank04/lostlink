@@ -17,13 +17,23 @@ function isSplitAuthRoute(pathname: string): boolean {
   );
 }
 
+function isDedicatedAdminConsoleRoute(pathname: string): boolean {
+  const isCollegeConsole =
+    pathname === '/college-admin' ||
+    (pathname.startsWith('/college-admin/') && pathname !== '/college-admin/login');
+  const isPlatformConsole =
+    pathname === '/platform-admin' ||
+    (pathname.startsWith('/platform-admin/') && pathname !== '/platform-admin/login');
+  return isCollegeConsole || isPlatformConsole;
+}
+
 export const Footer: React.FC = () => {
   const pathname = usePathname();
   const { allColleges, activeCollege, user, serverAuthenticated, isDemoMode } = useAuth();
   const multiUniversityEnabled = process.env.NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY === 'true';
   const isSignedIn = Boolean(user && (serverAuthenticated || isDemoMode));
 
-  if (isSplitAuthRoute(pathname)) {
+  if (isSplitAuthRoute(pathname) || isDedicatedAdminConsoleRoute(pathname)) {
     return null;
   }
 

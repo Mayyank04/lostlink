@@ -1,10 +1,10 @@
-# LostLink 3.0 — Master Implementation Tracker (`final/07-messaging-notifications`)
+# LostLink 3.0 — Master Implementation Tracker (`final/08-admin-portals`)
 
 - **Repository:** `https://github.com/Mayyank04/lostlink`
 - **Live Deployments Verified (`2026-12-26`):** `https://lostlink.cv` (`308` → `https://www.lostlink.cv/`) and `https://lostlink-virid.vercel.app`
 - **Launch Institution:** IILM University, Greater Noida, Uttar Pradesh, India
 - **Approved Integration Baseline (`origin/main`):** `65d6f23` (Merged PRs #1–#9 including `final/00`, `final/01`, `final/02`, `final/03`; GitHub Actions CI: **SUCCESS**)
-- **Active Phase Branch:** `final/07-messaging-notifications` (stacked cleanly on `final/06-core-recovery-workflow` `a49dc7a` → `final/05-student-marketplace-experience` `cc2f53e` → `final/04-public-auth-onboarding` `99d5c90` → merged `origin/main` `65d6f23`)
+- **Active Phase Branch:** `final/08-admin-portals` (stacked cleanly on `final/07-messaging-notifications` `f343c40` → `final/06-core-recovery-workflow` `a49dc7a` → `final/05-student-marketplace-experience` `cc2f53e` → `final/04-public-auth-onboarding` `99d5c90` → merged `origin/main` `65d6f23`)
 - **Allowed Status Values:** `PENDING` | `IN_PROGRESS` | `AUDITING` | `TESTING` | `BLOCKED` | `READY_FOR_REVIEW` | `COMPLETE`
 
 ---
@@ -52,15 +52,10 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 | **Phase 04** | `final/04-public-auth-onboarding` | `READY_FOR_REVIEW` | `99d5c90` | https://github.com/Mayyank04/lostlink/pull/new/final/04-public-auth-onboarding |
 | **Phase 05** | `final/05-student-marketplace-experience` | `READY_FOR_REVIEW` | `cc2f53e` | https://github.com/Mayyank04/lostlink/pull/new/final/05-student-marketplace-experience |
 | **Phase 06** | `final/06-core-recovery-workflow` | `READY_FOR_REVIEW` | `a49dc7a` | https://github.com/Mayyank04/lostlink/pull/new/final/06-core-recovery-workflow |
-| **Phase 07** | `final/07-messaging-notifications` | `READY_FOR_REVIEW` | Branch HEAD (`final/07-messaging-notifications`) | https://github.com/Mayyank04/lostlink/pull/new/final/07-messaging-notifications |
-| **Phase 08** | `final/08-matching-engine` | `PENDING` | — | Pending Phase 07 merge |
-| **Phase 09** | `final/09-claims-handover` | `PENDING` | — | Pending Phase 08 merge |
-| **Phase 10** | `final/10-messaging-notifications` | `PENDING` | — | Pending Phase 09 merge |
-| **Phase 11** | `final/11-admin-portals` | `PENDING` | — | Pending Phase 10 merge |
-| **Phase 12** | `final/12-mobile-pwa-offline` | `PENDING` | — | Pending Phase 11 merge |
-| **Phase 13** | `final/13-security-privacy-rls` | `PENDING` | — | Pending Phase 12 merge |
-| **Phase 14** | `final/14-qa-e2e-ci` | `PENDING` | — | Pending Phase 13 merge |
-| **Phase 15** | `final/15-production-launch` | `PENDING` | — | Pending Phase 14 merge |
+| **Phase 07** | `final/07-messaging-notifications` | `READY_FOR_REVIEW` | `f343c40` | https://github.com/Mayyank04/lostlink/pull/new/final/07-messaging-notifications |
+| **Phase 08** | `final/08-admin-portals` | `READY_FOR_REVIEW` | Branch HEAD (`final/08-admin-portals`) | https://github.com/Mayyank04/lostlink/pull/new/final/08-admin-portals |
+| **Phase 09** | `final/09-mobile-pwa-offline` | `PENDING` | — | Pending Phase 08 merge |
+| **Phase 10** | `final/10-security-qa-launch` | `PENDING` | — | Pending Phase 09 merge |
 
 ---
 
@@ -195,18 +190,36 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 - **Test Results:** Freshly executed `2026-12-26` on `final/07-messaging-notifications`: `prisma:validate`, `prisma migrate deploy`, & `prisma migrate status` PASS (`6/6` migrations); `typecheck` PASS (`0` errors); `lint` PASS (`0` errors, `0` warnings across all Phase 07 files); `NODE_ENV=production npm run build` PASS (`102 kB` shared First Load JS, `40.8 kB` middleware); `npm run test:unit` PASS (`5/5` suites, `28/28` tests); `npm test` (isolated PostgreSQL 16) PASS (**`37/37` Vitest suites, `386/386` tests**, `0` failed, `0` skipped); Playwright E2E on production `next start` PASS (**`24/24` active passed, `2` sandbox-skipped** across Desktop `1440×900` & Mobile `390×844`, plus `2/2` Phase 07 regression re-run after `selectedConvIdRef` optimization); `impeccable detect` (`0` static findings across 7 TSX files; `0` live contrast/a11y violations); 30-check 5-viewport Light & Dark audit PASS + 10 desktop/mobile screenshots inspected via `read_file`.
 - **Security Findings:** Closes **`H-6`** (HIGH — cross-tenant reported-message leak in `GET /api/admin/messages/reports`), **`M-4`** (MEDIUM — DM `itemId` owner verification & unlinked student DM block; completes messaging/upload/suspension checks), and **`L-4`** (notification raw `initialMessage` leak & Web Push rate limiting / 10-device cap / `409` anti-hijack); enforces strict conversation-scoped authorization for private chat image attachments and zero leak of chat text, private proof answers, or 6-digit handover OTPs in notifications, emails, or Web Push payloads.
 - **Completion Status:** `READY_FOR_REVIEW`
-- **Commit Hash:** Branch HEAD (`final/07-messaging-notifications`)
+- **Commit Hash:** `f343c40`
 - **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/07-messaging-notifications
 - **Remaining Blockers:** Manual PR creation/merge (`gh` CLI unavailable); operator must apply additive migration `20261226180000_phase07_messaging_attachments_notifications` to production Supabase and configure live Resend DNS (`mail.lostlink.cv`) + optional VAPID keys (`OPERATOR_ACTIONS.md`).
 - **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>`; migration `20261226180000` is strictly additive (`ADD COLUMN IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`) with default values and zero destructive DDL.
 
 ---
 
-### Legacy Phase Mapping Note (Phases 06–10 Consolidated into Phases 05–07 Above)
+### Phase 08 — University & Platform Administration Portals, Membership-Scoped RBAC & Sudo Security (`final/08-admin-portals`)
+- **Phase ID:** `Phase 08`
+- **Branch Name:** `final/08-admin-portals`
+- **Objective:** Build complete, separate professional administration experiences for IILM University (`/college-admin` with tailored `CAMPUS_SECURITY` custody desk mode) and LostLink Platform Governance (`/platform-admin`), close global-vs-membership role authorization inconsistencies (**`C-2`** CRITICAL, **`M-1`** MEDIUM, **`A-4`** CRITICAL), add step-up Sudo Mode reauthentication + mandatory admin MFA parity, enforce `http(s)` URL hygiene (**`M-6`**), enforce `maintenanceMode` (**`L-2`**), repair broken admin widgets & enum validation (**`A-8`**, **`A-9`**, **`L-3`**), complete full campus/location CRUD (**`A-16`**), and safely prune dead duplicate `/api/admin/*` routes (**`A-15`**).
+- **Dependencies:** Phase 07 (`final/07-messaging-notifications`, `f343c40`).
+- **Implementation Requirements:** Add additive forward migration `20261226210000_phase08_membership_scoped_roles` (`CollegeMembership.role UserRole?` + composite `[collegeId, role]` index, zero new tables preserving 35-table Supabase RLS parity); implement 3-tier membership-scoped tenant authorization in `session.ts` & `tenant.ts` (`Tier 1` Custody Staff, `Tier 2` Moderator+Admin, `Tier 3` Strict Executive `COLLEGE_ADMIN` only); build 15-minute signed step-up Sudo Mode (`src/lib/auth/reauth.ts`, `GET/POST /api/auth/reauthenticate`, `AdminReauthModal.tsx`); add `src/lib/validation/url.ts` (`M-6`) & `src/lib/config/platformSettings.ts` (`L-2`, `A-9`); isolate student OTP & Google OAuth from any membership-scoped staff role; upgrade/add all `/api/college-admin/*` & `/api/platform-admin/*` routes (campuses/locations full CRUD, candidate domains, unified moderation, claim `REQUEST_EVIDENCE` & custody redaction, staff invitations `GET/DELETE`, overview analytics breakdowns) and remove 4 dead duplicate legacy `/api/admin/{claims,memberships,reports,stats}` routes + `analytics.client.ts`; suppress student `Navbar`/`Footer`/`MobileBottomNav` on `/college-admin` & `/platform-admin`; build dedicated `CollegeAdminShell`, `CollegeAdminSections`, `PlatformAdminShell`, and redesign `/college-admin`, `/platform-admin`, `AdminSidebar`, and all 14 `src/components/platform-admin/*.tsx` sections onto LostLink 3.0 Warm Forest/Lime/Cream/Dark tokens (`0` purple classes, `>= 12px` typography, `0` admin React Hook lint warnings).
+- **Acceptance Criteria:** All 7 migrations deploy cleanly with zero drift; `typecheck`, `lint` (`0` errors, `0` warnings across all admin files), `npm run test:unit`, full `npm test` (`38/38` Vitest suites, `396/396` tests including new 10-scenario `phase08-admin-portals.test.ts`), `NODE_ENV=production npm run build`, Desktop & Mobile Playwright E2E (`26/26` active tests), `impeccable detect` (`0` findings across all 22 admin TSX files), and 30-check 5-viewport Light & Dark visual audit + real screenshot inspection across all 3 admin roles pass.
+- **Test Results:** Freshly executed `2026-12-26` on `final/08-admin-portals`: `prisma:validate`, `prisma migrate deploy`, & `prisma migrate status` PASS (`7/7` migrations on `lostlink_p08_test` and `lostlink_p08_e2e`); `typecheck` PASS (`0` errors); `lint` PASS (`0` errors, `0` warnings across all admin files — all 9 legacy admin warnings resolved); `npm run test:unit` PASS (`5/5` suites, `28/28` tests); `npm test` PASS (**`38/38` Vitest suites, `396/396` tests**, `0` failed, `0` skipped, including 10/10 in `phase08-admin-portals.test.ts`); `NODE_ENV=production npm run build` PASS (`102 kB` shared First Load JS, `40.8 kB` middleware); Playwright E2E on production `next start` PASS (**`26/26` active passed, `2` sandbox-skipped** across Desktop `1440×900` & Mobile `390×844` including dedicated `/college-admin` & `/platform-admin` journeys); `impeccable detect` PASS (`0` findings across all 22 admin `.tsx` files); 30-check 5-viewport Light & Dark visual audit (`1440×900`, `1280×800`, `768×1024`, `390×844`, `360×800` × Light & Dark × `COLLEGE_ADMIN`, `CAMPUS_SECURITY`, `PLATFORM_ADMIN`) PASS (`30/30`, `0` horizontal overflow, `0` `403`s, `0` `5xx`s, `0` student nav leaks) + 18 rendered PNGs inspected via `read_file` with 2 mobile header polish fixes verified.
+- **Security Findings:** Closes **`C-2`** (CRITICAL — full per-membership `CollegeMembership.role` scoping, eliminating cross-tenant privilege leakage), **`M-1`** (MEDIUM — strict `COLLEGE_ADMIN` vs `COLLEGE_MODERATOR` separation including legacy `/api/admin/memberships/[id]`), **`M-6`** (MEDIUM — `http(s)` URL validation rejecting `javascript:`/`data:` XSS vectors), **`L-2`** (`maintenanceMode` `503` enforcement on student writes), and **`L-3`** (strict enum & pagination validation on admin endpoints). **Zero Critical or High security findings remain open across the entire application!**
+- **Completion Status:** `READY_FOR_REVIEW`
+- **Commit Hash:** Branch HEAD (`final/08-admin-portals`)
+- **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/08-admin-portals
+- **Remaining Blockers:** Manual PR creation/merge (`gh` CLI unavailable); operator must apply additive migration `20261226210000_phase08_membership_scoped_roles` to production Supabase, bootstrap & enroll admin TOTP MFA, and complete external IILM/Resend/Vercel actions (`OPERATOR_ACTIONS.md`).
+- **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>`; migration `20261226210000` is strictly additive (`ADD COLUMN IF NOT EXISTS "role" "UserRole"`, index, and single-college backfill) with zero destructive DDL.
+
+---
+
+### Legacy Phase Mapping Note (Phases 06–11 Consolidated into Phases 05–08 Above)
 - Original granular Phase 06 (Unified Dashboard) & Phase 07 (Report/Discover) were completed in `final/05-student-marketplace-experience` (`cc2f53e`).
 - Original granular Phase 08 (Matching Engine) & Phase 09 (Atomic Claims & Handover) were completed together in `final/06-core-recovery-workflow` (`a49dc7a`).
-- Original granular Phase 10 (Messaging, Moderation & Notifications) was completed in `final/07-messaging-notifications`.
-- Remaining upcoming phases: Admin Portals & Campus CRUD (`final/08-admin-portals`), Mobile/PWA/Offline (`final/09-mobile-pwa-offline`), Final Security/RLS/QA/Launch (`final/10-production-launch`).
+- Original granular Phase 10 (Messaging, Moderation & Notifications) was completed in `final/07-messaging-notifications` (`f343c40`).
+- Original granular Phase 11 (Admin Portals, Membership-Scoped RBAC & Campus CRUD) was completed in `final/08-admin-portals`.
+- Remaining upcoming phases: Mobile/PWA/Offline (`final/09-mobile-pwa-offline`), Final Security/QA/Launch (`final/10-security-qa-launch`).
 
 ---
 

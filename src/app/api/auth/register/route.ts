@@ -19,6 +19,7 @@ import {
   resolveDefaultInstitutionStatus,
 } from '@/lib/config/institution';
 import { verifyTurnstileToken } from '@/lib/security/turnstile';
+import { assertNotInMaintenanceMode } from '@/lib/config/platformSettings';
 import { errorResponse } from '@/lib/auth/tenant';
 import { logger } from '@/lib/logger';
 import { CollegeStatus, MembershipStatus, Prisma, UserRole, UserStatus } from '@prisma/client';
@@ -72,6 +73,8 @@ export async function POST(req: Request) {
     const regSetting = await prisma.platformSetting.findUnique({
       where: { key: 'openRegistration' },
     });
+    await assertNotInMaintenanceMode(null);
+
     if (regSetting && regSetting.value === 'false') {
       return NextResponse.json(
         {
@@ -459,6 +462,7 @@ export async function POST(req: Request) {
           data: {
             userId: user.id,
             collegeId: college.id,
+            role: UserRole.STUDENT,
             status: membershipStatus,
             studentIdentifier: studentId || null,
             verificationMethod: usedSandbox ? 'SANDBOX_OTP' : verificationMethod,

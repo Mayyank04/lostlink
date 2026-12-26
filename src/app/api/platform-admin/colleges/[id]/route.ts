@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
 import { PUBLIC_EMAIL_PROVIDERS } from '@/lib/college/resolve-college';
+import { safeOptionalHttpUrlSchema, safeOptionalLogoUrlSchema } from '@/lib/validation/url';
 import { CollegeStatus, DomainStatus, UserRole } from '@prisma/client';
 import { z } from 'zod';
 
@@ -21,13 +22,13 @@ const updateCollegeSchema = z.object({
     .regex(/^[a-z0-9-]+$/)
     .optional(),
   institutionType: z.string().optional(),
-  website: z.string().url().optional().or(z.literal('')),
+  website: safeOptionalHttpUrlSchema,
   emailDomains: z.array(z.string().trim().min(3)).min(1).optional(),
   city: z.string().trim().min(2).optional(),
   state: z.string().trim().min(2).optional(),
   country: z.string().trim().optional(),
   address: z.string().optional().nullable(),
-  logoUrl: z.string().optional().nullable(),
+  logoUrl: safeOptionalLogoUrlSchema,
   primaryColor: z.string().regex(/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/).optional(),
   contactEmail: z.string().email().optional().or(z.literal('')),
   contactPhone: z.string().optional().nullable(),
@@ -55,7 +56,12 @@ export async function GET(
           },
         },
         memberships: {
-          where: { user: { role: { in: [UserRole.COLLEGE_ADMIN, UserRole.COLLEGE_MODERATOR] } } },
+          where: {
+            OR: [
+              { role: { in: [UserRole.COLLEGE_ADMIN, UserRole.COLLEGE_MODERATOR, UserRole.CAMPUS_SECURITY] } },
+              { user: { role: { in: [UserRole.COLLEGE_ADMIN, UserRole.COLLEGE_MODERATOR] } } },
+            ],
+          },
           include: {
             user: { select: { id: true, name: true, email: true, role: true, status: true, phone: true } },
           },

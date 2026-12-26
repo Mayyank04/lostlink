@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
-import { UserRole, UserStatus } from '@prisma/client';
+import { syncUserHighestStaffRole } from '@/lib/auth/session';
+import { requireRecentAdminReauth } from '@/lib/auth/reauth';
+import { MembershipStatus, UserRole, UserStatus } from '@prisma/client';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
@@ -10,8 +12,9 @@ export const dynamic = 'force-dynamic';
 const updateUserSchema = z.object({
   status: z.nativeEnum(UserStatus).optional(),
   role: z.nativeEnum(UserRole).optional(),
+  collegeId: z.string().trim().min(1).optional(),
   revokeSessions: z.boolean().optional(),
-  reason: z.string().optional(),
+  reason: z.string().trim().max(500).optional(),
 });
 
 export async function PATCH(
@@ -23,8 +26,15 @@ export async function PATCH(
     requirePlatformAdmin(user);
     const { id } = await params;
 
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const validated = updateUserSchema.parse(body);
+
+    if (
+      validated.role !== undefined ||
+      validated.status === UserStatus.SUSPENDED
+    ) {
+      requireRecentAdminReauth(req, user);
+    }
 
     const targetUser = await prisma.user.findUnique({ where: { id } });
     if (!targetUser) {
@@ -47,11 +57,39 @@ export async function PATCH(
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      if (validated.collegeId && validated.role && validated.role !== UserRole.PLATFORM_ADMIN) {
+        // Institution-scoped role assignment via CollegeMembership (C-2)
+        await tx.collegeMembership.upsert({
+          where: {
+            userId_collegeId: { userId: id, collegeId: validated.collegeId },
+          },
+          update: {
+            role: validated.role,
+            status: MembershipStatus.VERIFIED,
+            verifiedAt: new Date(),
+            verifiedBy: user.email,
+          },
+          create: {
+            userId: id,
+            collegeId: validated.collegeId,
+            role: validated.role,
+            status: MembershipStatus.VERIFIED,
+            verifiedAt: new Date(),
+            verifiedBy: user.email,
+            verificationMethod: 'PLATFORM_ADMIN_ASSIGNMENT',
+          },
+        });
+        await syncUserHighestStaffRole(tx, id);
+      }
+
       const u = await tx.user.update({
         where: { id },
         data: {
           status: validated.status !== undefined ? validated.status : undefined,
-          role: validated.role !== undefined ? validated.role : undefined,
+          role:
+            validated.role !== undefined && !validated.collegeId
+              ? validated.role
+              : undefined,
         },
       });
 
@@ -67,6 +105,7 @@ export async function PATCH(
       await tx.auditLog.create({
         data: {
           actorId: user.id,
+          collegeId: validated.collegeId || null,
           action: 'UPDATE_USER_STATUS',
           resourceType: 'USER',
           resourceId: targetUser.id,
@@ -76,6 +115,7 @@ export async function PATCH(
             newStatus: validated.status,
             previousRole: targetUser.role,
             newRole: validated.role,
+            scopedCollegeId: validated.collegeId || null,
             sessionsRevoked: shouldRevokeSessions,
             reason: validated.reason || 'Platform Admin action',
             timestamp: new Date().toISOString(),

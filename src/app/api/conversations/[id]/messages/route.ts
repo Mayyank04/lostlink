@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
 import { checkDistributedRateLimit } from '@/lib/auth/rateLimit';
+import { assertNotInMaintenanceMode } from '@/lib/config/platformSettings';
 import { broadcastConversationPing } from '@/lib/realtime/supabaseRealtime';
 import {
   extractStorageObjectKeyFromUrl,
@@ -231,6 +232,7 @@ export async function POST(
 ) {
   try {
     const user = await requireAuth(req);
+    await assertNotInMaintenanceMode(user);
     const { id } = await params;
 
     const rate = await checkDistributedRateLimit(`msg-send:${user.id}`, 30, 60 * 1000);

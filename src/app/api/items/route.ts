@@ -6,6 +6,7 @@ import {
   errorResponse,
 } from '@/lib/auth/tenant';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { assertNotInMaintenanceMode } from '@/lib/config/platformSettings';
 import { itemService, extractTimeIncident } from '@/server/services/item.service';
 import { ItemSortOption } from '@/server/repositories/item.repository';
 import { ItemReportType, UserRole } from '@prisma/client';
@@ -204,6 +205,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const user = await requireAuth(req);
+    await assertNotInMaintenanceMode(user);
     const ip = getClientIp(req);
 
     const rate = await checkDistributedRateLimit(`create-item:${user.id}:${ip}`, 15, 10 * 60 * 1000);

@@ -39,6 +39,16 @@ function isSplitAuthRoute(pathname: string): boolean {
   );
 }
 
+function isDedicatedAdminConsoleRoute(pathname: string): boolean {
+  const isCollegeConsole =
+    pathname === '/college-admin' ||
+    (pathname.startsWith('/college-admin/') && pathname !== '/college-admin/login');
+  const isPlatformConsole =
+    pathname === '/platform-admin' ||
+    (pathname.startsWith('/platform-admin/') && pathname !== '/platform-admin/login');
+  return isCollegeConsole || isPlatformConsole;
+}
+
 export const Navbar: React.FC = () => {
   const pathname = usePathname();
   const { user, role, activeCollege, serverAuthenticated, isDemoMode } = useAuth();
@@ -244,8 +254,8 @@ export const Navbar: React.FC = () => {
     return base;
   }, [isSignedIn, isStaffUser, normalizedRole]);
 
-  // Split-screen authentication pages render their own compact top bar inside AuthSplitShell
-  if (isSplitAuthRoute(pathname)) {
+  // Split-screen auth pages and dedicated administrator consoles render their own purpose-built shells
+  if (isSplitAuthRoute(pathname) || isDedicatedAdminConsoleRoute(pathname)) {
     return null;
   }
 

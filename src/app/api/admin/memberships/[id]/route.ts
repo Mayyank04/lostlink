@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
-import { revokeAllUserSessions } from '@/lib/auth/session';
+import { requireAuth, isCollegeAdminFor, isStrictCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
+import { revokeAllUserSessions, syncUserHighestStaffRole } from '@/lib/auth/session';
 import {
   recordInAppNotification,
   dispatchExternalAlerts,
@@ -44,16 +44,32 @@ export async function PATCH(
       );
     }
 
-    // Prevent self-modification and prevent college admin modifying platform admins
+    // Prevent self-modification and enforce M-1 / C-2 role hierarchy protection
     if (membership.userId === user.id && user.role !== UserRole.PLATFORM_ADMIN) {
       return NextResponse.json(
         { error: 'Administrators cannot modify their own membership status.' },
         { status: 403 }
       );
     }
-    if (membership.user.role === UserRole.PLATFORM_ADMIN && user.role !== UserRole.PLATFORM_ADMIN) {
+    const targetEffectiveRole =
+      membership.role ??
+      (membership.user.role === UserRole.PLATFORM_ADMIN ? UserRole.PLATFORM_ADMIN : membership.user.role);
+    if (
+      user.role !== UserRole.PLATFORM_ADMIN &&
+      (membership.user.role === UserRole.PLATFORM_ADMIN ||
+        targetEffectiveRole === UserRole.COLLEGE_ADMIN)
+    ) {
       return NextResponse.json(
-        { error: 'Insufficient privileges to modify a platform administrator.' },
+        { error: 'Only a Platform Administrator may modify administrator memberships.' },
+        { status: 403 }
+      );
+    }
+    if (
+      targetEffectiveRole !== UserRole.STUDENT &&
+      !isStrictCollegeAdminFor(user, membership.collegeId)
+    ) {
+      return NextResponse.json(
+        { error: 'Only a University Administrator may modify campus staff memberships.' },
         { status: 403 }
       );
     }
@@ -77,6 +93,8 @@ export async function PATCH(
           verifiedBy: user.email,
         },
       });
+
+      await syncUserHighestStaffRole(tx, membership.userId);
 
       if (newStatus === MembershipStatus.VERIFIED) {
         const recorded = await recordInAppNotification(tx, {

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, requireCollegeAdmin, errorResponse } from '@/lib/auth/tenant';
+import { requireAuth, requireStrictCollegeAdmin, errorResponse } from '@/lib/auth/tenant';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
@@ -8,17 +8,17 @@ export const dynamic = 'force-dynamic';
 
 const createLocationSchema = z.object({
   campusId: z.string().min(1, 'Campus ID is required'),
-  name: z.string().trim().min(2, 'Location name is required'),
-  building: z.string().trim().min(1, 'Building name is required'),
-  floorLabel: z.string().trim().optional(),
-  locationType: z.string().default('building'),
+  name: z.string().trim().min(2, 'Location name is required').max(120),
+  building: z.string().trim().min(1, 'Building name is required').max(120),
+  floorLabel: z.string().trim().max(60).optional().nullable(),
+  locationType: z.string().trim().max(50).default('academic_building'),
   hasDesk: z.boolean().default(false),
 });
 
 export async function POST(req: NextRequest) {
   try {
     const user = await requireAuth(req);
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const parsed = createLocationSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -34,7 +34,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Campus not found' }, { status: 404 });
     }
 
-    requireCollegeAdmin(user, campus.collegeId);
+    // M-1 FIX: Strict COLLEGE_ADMIN / PLATFORM_ADMIN only
+    requireStrictCollegeAdmin(user, campus.collegeId);
 
     const location = await prisma.$transaction(async (tx) => {
       const newLoc = await tx.campusLocation.create({
@@ -45,6 +46,7 @@ export async function POST(req: NextRequest) {
           floorLabel: floorLabel || null,
           locationType,
           hasDesk,
+          active: true,
         },
       });
 
@@ -55,18 +57,21 @@ export async function POST(req: NextRequest) {
           collegeId: campus.collegeId,
           resourceType: 'CampusLocation',
           resourceId: newLoc.id,
-          metadata: JSON.stringify({ name, building, campusName: campus.name }),
+          metadata: JSON.stringify({ name, building, locationType, hasDesk, campusName: campus.name }),
         },
       });
 
       return newLoc;
     });
 
-    return NextResponse.json({
-      success: true,
-      message: 'Location created successfully',
-      location,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        message: 'Location created successfully',
+        location,
+      },
+      { status: 201 }
+    );
   } catch (error) {
     return errorResponse(error);
   }
