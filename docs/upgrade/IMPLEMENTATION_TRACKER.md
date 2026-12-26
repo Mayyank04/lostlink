@@ -1,10 +1,10 @@
-# LostLink 3.0 — Master Implementation Tracker (`final/06-core-recovery-workflow`)
+# LostLink 3.0 — Master Implementation Tracker (`final/07-messaging-notifications`)
 
 - **Repository:** `https://github.com/Mayyank04/lostlink`
 - **Live Deployments Verified (`2026-12-26`):** `https://lostlink.cv` (`308` → `https://www.lostlink.cv/`) and `https://lostlink-virid.vercel.app`
 - **Launch Institution:** IILM University, Greater Noida, Uttar Pradesh, India
 - **Approved Integration Baseline (`origin/main`):** `65d6f23` (Merged PRs #1–#9 including `final/00`, `final/01`, `final/02`, `final/03`; GitHub Actions CI: **SUCCESS**)
-- **Active Phase Branch:** `final/06-core-recovery-workflow` (stacked cleanly on `final/05-student-marketplace-experience` `cc2f53e` → `final/04-public-auth-onboarding` `99d5c90` → merged `origin/main` `65d6f23`)
+- **Active Phase Branch:** `final/07-messaging-notifications` (stacked cleanly on `final/06-core-recovery-workflow` `a49dc7a` → `final/05-student-marketplace-experience` `cc2f53e` → `final/04-public-auth-onboarding` `99d5c90` → merged `origin/main` `65d6f23`)
 - **Allowed Status Values:** `PENDING` | `IN_PROGRESS` | `AUDITING` | `TESTING` | `BLOCKED` | `READY_FOR_REVIEW` | `COMPLETE`
 
 ---
@@ -51,8 +51,8 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 | **Phase 03** | `final/03-design-system-shell` | `COMPLETE` | `ebd0ab1` → merged `65d6f23` | https://github.com/Mayyank04/lostlink/pull/9 |
 | **Phase 04** | `final/04-public-auth-onboarding` | `READY_FOR_REVIEW` | `99d5c90` | https://github.com/Mayyank04/lostlink/pull/new/final/04-public-auth-onboarding |
 | **Phase 05** | `final/05-student-marketplace-experience` | `READY_FOR_REVIEW` | `cc2f53e` | https://github.com/Mayyank04/lostlink/pull/new/final/05-student-marketplace-experience |
-| **Phase 06** | `final/06-core-recovery-workflow` | `READY_FOR_REVIEW` | Branch HEAD (`final/06-core-recovery-workflow`) | https://github.com/Mayyank04/lostlink/pull/new/final/06-core-recovery-workflow |
-| **Phase 07** | `final/07-messaging-notifications` | `PENDING` | — | Pending Phase 06 merge |
+| **Phase 06** | `final/06-core-recovery-workflow` | `READY_FOR_REVIEW` | `a49dc7a` | https://github.com/Mayyank04/lostlink/pull/new/final/06-core-recovery-workflow |
+| **Phase 07** | `final/07-messaging-notifications` | `READY_FOR_REVIEW` | Branch HEAD (`final/07-messaging-notifications`) | https://github.com/Mayyank04/lostlink/pull/new/final/07-messaging-notifications |
 | **Phase 08** | `final/08-matching-engine` | `PENDING` | — | Pending Phase 07 merge |
 | **Phase 09** | `final/09-claims-handover` | `PENDING` | — | Pending Phase 08 merge |
 | **Phase 10** | `final/10-messaging-notifications` | `PENDING` | — | Pending Phase 09 merge |
@@ -178,17 +178,35 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 - **Test Results:** Freshly executed `2026-12-26` on `final/06-core-recovery-workflow`: `prisma:validate` & `prisma migrate deploy` (`5/5` migrations) PASS; `typecheck` PASS (`0` errors); `lint` PASS (`0` errors, `0` warnings in Phase 06 files); `next build` PASS (`102 kB` shared First Load JS); `npm run test:unit` PASS (`5/5` suites, `28/28` tests); `npm test` PASS (**`36/36` Vitest suites, `381/381` tests**); Playwright E2E PASS (**`22/22` active passed, `2` sandbox-skipped** across Desktop Chrome `1440×900` & Mobile Chrome `390×844` including full multi-account Lost → Found → Match → Claim → Evidence → Approval → Handover OTP → Returned lifecycle); 30-check 5-viewport Light & Dark audit PASS (`0` horizontal overflows, `0` nested `a button`, `0` page errors) + 14 Light & Dark screenshots inspected via `read_file` with 3 visual polish fixes verified.
 - **Security Findings:** Closes **`H-5`** (app-layer row-locked state machine + persistent 5-attempt OTP lockout), **`M-11`** (AES-256-GCM encrypted `Claim.handoverCode` at rest + projected safe responses), **`L-4`** (`decryptEvidence` tampered-tag fail-closed + handover rate limiting), **`L-3`** (`GET /api/platform-admin/claims` enum validation), and enforces private evidence authorization (`403` for unauthorized students/rivals) and dispute admin-only resolution.
 - **Completion Status:** `READY_FOR_REVIEW`
-- **Commit Hash:** Recorded on `origin/final/06-core-recovery-workflow` (see final push output)
+- **Commit Hash:** `a49dc7a`
 - **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/06-core-recovery-workflow
 - **Remaining Blockers:** Manual PR creation/merge (`gh` CLI unavailable); operator must apply additive migration `20261226120000_phase06_handover_attempt_lockout` to production Supabase during controlled release.
 - **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>`; migration `20261226120000` is strictly additive (`ADD COLUMN IF NOT EXISTS`) with default values and zero destructive DDL.
 
 ---
 
-### Legacy Phase Mapping Note (Phases 06–09 Consolidated into Phases 05 & 06 Above)
+### Phase 07 — Messaging, Moderation & Notification Workflows (`final/07-messaging-notifications`)
+- **Phase ID:** `Phase 07`
+- **Branch Name:** `final/07-messaging-notifications`
+- **Objective:** Redesign `/messages` into a modern consumer chat workspace with reverse-chronological cursor pagination (`A-18`), authorized communication (`M-4`), genuine Sending/Sent/Read/Not delivered states + idempotent retry, deep links (`?conversationId=`), asymmetric blocking, per-message moderation reporting (`H-6`, `A-7`), conversation-scoped private image attachments, and mobile keyboard safety — and complete all 6 privacy-safe notification workflows (Potential matches, New messages, Claims, Evidence requests, Handover updates, Membership updates) with persistent preferences, real transactional email & optional zero-dependency RFC 8291/8292 Web Push dispatch (`B-10`, `L-4`), cross-tenant isolation, and live global badge sync.
+- **Dependencies:** Phase 06 (`final/06-core-recovery-workflow`, `a49dc7a`).
+- **Implementation Requirements:** Add additive forward migration `20261226180000_phase07_messaging_attachments_notifications` (`Message` `clientMessageId`/attachment columns + partial unique deduplication index, `StoredFile.conversationId`/`messageId`, `Notification.collegeId`, `NotificationPreference.emailMembership`/`pushEnabled`, zero new tables preserving 35-table RLS parity); authorize conversation-bound `PRIVATE_EVIDENCE` attachments in `/api/uploads/{presign,private,route}`; build `src/lib/notifications/webPush.ts` (zero-dependency RFC 8291/8292 Web Push), `src/server/services/notification.service.ts` (all 6 workflow families, unread chat coalescing, privacy sanitization, post-commit preference-gated email/push dispatch), and `src/server/services/messaging.service.ts`; harden `GET/POST /api/conversations`, `/api/conversations/[id]{,/messages,/read}`, `/api/messages/[id]/report`, `GET /api/admin/messages/reports` (`H-6`), `GET /api/college-admin/overview` (`A-7`), `/api/notifications*`, and `/api/notifications/push` (`L-4`); redesign `/messages` & `/notifications` onto LostLink 3.0 tokens, wire `/items/[id]` & `/claims/[id]` deep links, sync `/profile` `emailMembership`, and coordinate `Navbar` & `MobileBottomNav` unread counts and mobile active-chat keyboard ergonomics.
+- **Acceptance Criteria:** All 6 forward migrations deploy cleanly; `typecheck`, `lint` (`0` warnings in Phase 07 files), `next build`, `npm run test:unit`, all 37 Vitest suites (`386/386` tests including new 5-scenario `phase07-messaging-notifications.test.ts`), Desktop & Mobile Playwright E2E (`24/24` active tests), `impeccable detect`, and 30-check 5-viewport Light & Dark visual audit + real screenshot inspection pass.
+- **Test Results:** Freshly executed `2026-12-26` on `final/07-messaging-notifications`: `prisma:validate`, `prisma migrate deploy`, & `prisma migrate status` PASS (`6/6` migrations); `typecheck` PASS (`0` errors); `lint` PASS (`0` errors, `0` warnings across all Phase 07 files); `NODE_ENV=production npm run build` PASS (`102 kB` shared First Load JS, `40.8 kB` middleware); `npm run test:unit` PASS (`5/5` suites, `28/28` tests); `npm test` (isolated PostgreSQL 16) PASS (**`37/37` Vitest suites, `386/386` tests**, `0` failed, `0` skipped); Playwright E2E on production `next start` PASS (**`24/24` active passed, `2` sandbox-skipped** across Desktop `1440×900` & Mobile `390×844`, plus `2/2` Phase 07 regression re-run after `selectedConvIdRef` optimization); `impeccable detect` (`0` static findings across 7 TSX files; `0` live contrast/a11y violations); 30-check 5-viewport Light & Dark audit PASS + 10 desktop/mobile screenshots inspected via `read_file`.
+- **Security Findings:** Closes **`H-6`** (HIGH — cross-tenant reported-message leak in `GET /api/admin/messages/reports`), **`M-4`** (MEDIUM — DM `itemId` owner verification & unlinked student DM block; completes messaging/upload/suspension checks), and **`L-4`** (notification raw `initialMessage` leak & Web Push rate limiting / 10-device cap / `409` anti-hijack); enforces strict conversation-scoped authorization for private chat image attachments and zero leak of chat text, private proof answers, or 6-digit handover OTPs in notifications, emails, or Web Push payloads.
+- **Completion Status:** `READY_FOR_REVIEW`
+- **Commit Hash:** Branch HEAD (`final/07-messaging-notifications`)
+- **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/07-messaging-notifications
+- **Remaining Blockers:** Manual PR creation/merge (`gh` CLI unavailable); operator must apply additive migration `20261226180000_phase07_messaging_attachments_notifications` to production Supabase and configure live Resend DNS (`mail.lostlink.cv`) + optional VAPID keys (`OPERATOR_ACTIONS.md`).
+- **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>`; migration `20261226180000` is strictly additive (`ADD COLUMN IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`) with default values and zero destructive DDL.
+
+---
+
+### Legacy Phase Mapping Note (Phases 06–10 Consolidated into Phases 05–07 Above)
 - Original granular Phase 06 (Unified Dashboard) & Phase 07 (Report/Discover) were completed in `final/05-student-marketplace-experience` (`cc2f53e`).
-- Original granular Phase 08 (Matching Engine) & Phase 09 (Atomic Claims & Handover) were completed together in `final/06-core-recovery-workflow`.
-- Remaining upcoming phases: Messaging & Notifications (`final/07-messaging-notifications`), Admin Portals & Campus CRUD (`final/08-admin-portals`), Mobile/PWA/Offline (`final/09-mobile-pwa-offline`), Final Security/RLS/Launch (`final/10-production-launch`).
+- Original granular Phase 08 (Matching Engine) & Phase 09 (Atomic Claims & Handover) were completed together in `final/06-core-recovery-workflow` (`a49dc7a`).
+- Original granular Phase 10 (Messaging, Moderation & Notifications) was completed in `final/07-messaging-notifications`.
+- Remaining upcoming phases: Admin Portals & Campus CRUD (`final/08-admin-portals`), Mobile/PWA/Offline (`final/09-mobile-pwa-offline`), Final Security/RLS/QA/Launch (`final/10-production-launch`).
 
 ---
 

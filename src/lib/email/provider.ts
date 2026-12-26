@@ -449,3 +449,65 @@ export async function sendCollegeApplicationStatusEmail(params: {
     text,
   });
 }
+
+export async function sendNotificationAlertEmail(params: {
+  to: string;
+  subject: string;
+  heading: string;
+  summary: string;
+  ctaLabel: string;
+  ctaPath: string;
+  footerNote?: string;
+}): Promise<SendEmailResult> {
+  const baseUrl = (
+    process.env.APP_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    'https://lostlink.cv'
+  ).replace(/\/$/, '');
+  const safePath =
+    params.ctaPath.startsWith('/') && !params.ctaPath.startsWith('//')
+      ? params.ctaPath
+      : '/notifications';
+  const actionUrl = `${baseUrl}${safePath}`;
+  const safeSubject = params.subject.replace(/[\r\n]+/g, ' ').trim().slice(0, 140);
+
+  const bodyHtml = `
+    <h1 style="margin:0 0 12px;font-size:20px;font-weight:700;color:#171C19;">
+      ${escapeHtml(params.heading)}
+    </h1>
+    <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#334155;">
+      ${escapeHtml(params.summary)}
+    </p>
+    <div style="margin:24px 0;">
+      <a href="${escapeHtml(actionUrl)}" style="display:inline-block;background:#163D30;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:14px;padding:12px 24px;border-radius:10px;">
+        ${escapeHtml(params.ctaLabel)}
+      </a>
+    </div>
+    ${
+      params.footerNote
+        ? `<p style="margin:0 0 12px;font-size:12.5px;color:#52645A;">${escapeHtml(params.footerNote)}</p>`
+        : ''
+    }
+    <p style="margin:0;font-size:12px;color:#64748B;word-break:break-all;">
+      Open securely in LostLink: ${escapeHtml(actionUrl)}
+    </p>
+  `;
+
+  const text = [
+    params.heading,
+    '',
+    params.summary,
+    '',
+    `${params.ctaLabel}: ${actionUrl}`,
+    params.footerNote ? `\n${params.footerNote}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return sendTransactionalEmail({
+    to: params.to,
+    subject: safeSubject,
+    html: wrapEmailLayout(safeSubject, bodyHtml),
+    text,
+  });
+}

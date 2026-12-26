@@ -21,6 +21,11 @@ import {
 import { NotFoundError, AuthorizationError, ConflictError, ValidationError } from '@/lib/errors';
 import { ClaimStatus, HandoverStatus, ItemStatus, Prisma, UserRole } from '@prisma/client';
 import { prisma } from '@/lib/db';
+import {
+  recordInAppNotification,
+  dispatchExternalAlerts,
+  QueuedExternalAlert,
+} from '@/server/services/notification.service';
 
 export const ACTIVE_CLAIM_STATUSES: ClaimStatus[] = [
   ClaimStatus.PENDING,
@@ -424,8 +429,10 @@ export const claimService = {
       ...(safeEvidenceFileUrl ? { evidenceFileUrl: safeEvidenceFileUrl } : {}),
     });
 
+    const queuedAlerts: QueuedExternalAlert[] = [];
+
     try {
-      return await prisma.$transaction(async (tx) => {
+      const createdClaim = await prisma.$transaction(async (tx) => {
         // Acquire row-level lock on parent Item to serialize concurrent claim submissions
         const lockedRows = await tx.$queryRaw<Array<{ id: string; status: string; isArchived: boolean }>>`
           SELECT "id", "status"::text, "isArchived"
@@ -509,27 +516,29 @@ export const claimService = {
           data: { status: ItemStatus.CLAIM_PENDING },
         });
 
-        await tx.notification.create({
-          data: {
-            userId: item.reporterId,
-            type: 'claim_received',
-            title: 'Ownership Claim Submitted',
-            message: `A student submitted an ownership claim for "${item.name}". Please review verification details.`,
-            resourceId: claim.id,
-            linkUrl: `/claims/${claim.id}`,
-          },
+        const r1 = await recordInAppNotification(tx, {
+          userId: item.reporterId,
+          collegeId: item.collegeId,
+          type: 'claim_received',
+          title: 'Ownership claim submitted',
+          message: `A campus student submitted an ownership claim for "${item.name}". Review their private verification details in LostLink.`,
+          resourceId: claim.id,
+          linkUrl: `/claims/${claim.id}`,
+          ctaLabel: 'Review claim',
         });
+        if (r1.externalAlert) queuedAlerts.push(r1.externalAlert);
 
-        await tx.notification.create({
-          data: {
-            userId: user.id,
-            type: 'claim_received',
-            title: `Claim Submitted (${referenceNumber})`,
-            message: `Your ownership claim for "${item.name}" has been logged and is awaiting review.`,
-            resourceId: claim.id,
-            linkUrl: `/claims/${claim.id}`,
-          },
+        const r2 = await recordInAppNotification(tx, {
+          userId: user.id,
+          collegeId: item.collegeId,
+          type: 'claim_received',
+          title: `Claim submitted (${referenceNumber})`,
+          message: `Your ownership claim for "${item.name}" has been logged and is awaiting review.`,
+          resourceId: claim.id,
+          linkUrl: `/claims/${claim.id}`,
+          ctaLabel: 'Track claim',
         });
+        if (r2.externalAlert) queuedAlerts.push(r2.externalAlert);
 
         await tx.auditLog.create({
           data: {
@@ -548,6 +557,12 @@ export const claimService = {
 
         return claim;
       });
+
+      if (queuedAlerts.length > 0) {
+        await dispatchExternalAlerts(queuedAlerts).catch(() => {});
+      }
+
+      return createdClaim;
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
         throw new ConflictError('You already have an active claim pending review for this item.');
@@ -584,7 +599,9 @@ export const claimService = {
       throw new ValidationError(`Cannot request evidence for a claim in ${claim.status} status.`);
     }
 
-    return prisma.$transaction(async (tx) => {
+    const queuedAlerts: QueuedExternalAlert[] = [];
+
+    const updated = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Claim" WHERE "id" = ${claimId} FOR UPDATE`;
 
       const current = await tx.claim.findUnique({ where: { id: claimId } });
@@ -619,16 +636,17 @@ export const claimService = {
         },
       });
 
-      await tx.notification.create({
-        data: {
-          userId: claim.claimantId,
-          type: 'claim_received',
-          title: 'Additional Ownership Proof Requested',
-          message: `The reviewer requested more verification details for "${claim.item.name}".`,
-          resourceId: claim.id,
-          linkUrl: `/claims/${claim.id}`,
-        },
+      const recorded = await recordInAppNotification(tx, {
+        userId: claim.claimantId,
+        collegeId: claim.item.collegeId,
+        type: 'evidence_requested',
+        title: 'Additional ownership proof requested',
+        message: `The reviewer requested additional verification details for "${claim.item.name}". Open your claim to respond securely.`,
+        resourceId: claim.id,
+        linkUrl: `/claims/${claim.id}`,
+        ctaLabel: 'Add ownership proof',
       });
+      if (recorded.externalAlert) queuedAlerts.push(recorded.externalAlert);
 
       await tx.auditLog.create({
         data: {
@@ -643,6 +661,12 @@ export const claimService = {
 
       return updatedClaim;
     });
+
+    if (queuedAlerts.length > 0) {
+      await dispatchExternalAlerts(queuedAlerts).catch(() => {});
+    }
+
+    return updated;
   },
 
   async submitSupplementalEvidence(
@@ -692,7 +716,9 @@ export const claimService = {
       }
     }
 
-    return prisma.$transaction(async (tx) => {
+    const queuedAlerts: QueuedExternalAlert[] = [];
+
+    const updated = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Claim" WHERE "id" = ${claimId} FOR UPDATE`;
 
       const current = await tx.claim.findUnique({ where: { id: claimId } });
@@ -755,16 +781,17 @@ export const claimService = {
         },
       });
 
-      await tx.notification.create({
-        data: {
-          userId: claim.item.reporterId,
-          type: 'claim_received',
-          title: 'Additional Ownership Proof Submitted',
-          message: `The claimant submitted additional verification proof for "${claim.item.name}".`,
-          resourceId: claim.id,
-          linkUrl: `/claims/${claim.id}`,
-        },
+      const recorded = await recordInAppNotification(tx, {
+        userId: claim.item.reporterId,
+        collegeId: claim.item.collegeId,
+        type: 'evidence_submitted',
+        title: 'Supplemental ownership proof submitted',
+        message: `The claimant added verification details for "${claim.item.name}". Review them securely in LostLink.`,
+        resourceId: claim.id,
+        linkUrl: `/claims/${claim.id}`,
+        ctaLabel: 'Review proof',
       });
+      if (recorded.externalAlert) queuedAlerts.push(recorded.externalAlert);
 
       await tx.auditLog.create({
         data: {
@@ -779,6 +806,12 @@ export const claimService = {
 
       return updatedClaim;
     });
+
+    if (queuedAlerts.length > 0) {
+      await dispatchExternalAlerts(queuedAlerts).catch(() => {});
+    }
+
+    return updated;
   },
 
   async disputeClaim(user: AuthenticatedUser, claimId: string, reason: string) {
@@ -803,7 +836,9 @@ export const claimService = {
       throw new ValidationError(`Cannot dispute a claim in ${claim.status} status.`);
     }
 
-    return prisma.$transaction(async (tx) => {
+    const queuedAlerts: QueuedExternalAlert[] = [];
+
+    const updated = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Claim" WHERE "id" = ${claimId} FOR UPDATE`;
 
       const current = await tx.claim.findUnique({ where: { id: claimId } });
@@ -837,16 +872,17 @@ export const claimService = {
 
       const otherUserId = isClaimant ? claim.item.reporterId : claim.claimantId;
       if (otherUserId !== user.id) {
-        await tx.notification.create({
-          data: {
-            userId: otherUserId,
-            type: 'claim_disputed',
-            title: 'Claim Marked for Custody Review',
-            message: `A dispute has been raised on claim ${claim.referenceNumber}. Campus custodians will review the evidence.`,
-            resourceId: claim.id,
-            linkUrl: `/claims/${claim.id}`,
-          },
+        const recorded = await recordInAppNotification(tx, {
+          userId: otherUserId,
+          collegeId: claim.item.collegeId,
+          type: 'claim_disputed',
+          title: 'Claim escalated for campus review',
+          message: `Claim ${claim.referenceNumber} has been marked for campus custodian review. Active pickup codes are paused until resolved.`,
+          resourceId: claim.id,
+          linkUrl: `/claims/${claim.id}`,
+          ctaLabel: 'View claim status',
         });
+        if (recorded.externalAlert) queuedAlerts.push(recorded.externalAlert);
       }
 
       await tx.auditLog.create({
@@ -862,6 +898,12 @@ export const claimService = {
 
       return updatedClaim;
     });
+
+    if (queuedAlerts.length > 0) {
+      await dispatchExternalAlerts(queuedAlerts).catch(() => {});
+    }
+
+    return updated;
   },
 
   async cancelClaim(user: AuthenticatedUser, claimId: string, notes?: string) {
@@ -887,7 +929,9 @@ export const claimService = {
       throw new ValidationError(`Cannot cancel a claim in ${claim.status} status.`);
     }
 
-    return prisma.$transaction(async (tx) => {
+    const queuedAlerts: QueuedExternalAlert[] = [];
+
+    const updated = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Item" WHERE "id" = ${claim.itemId} FOR UPDATE`;
       await tx.$queryRaw`SELECT "id" FROM "Claim" WHERE "id" = ${claimId} FOR UPDATE`;
 
@@ -929,16 +973,17 @@ export const claimService = {
       }
 
       if (claim.item.reporterId !== user.id) {
-        await tx.notification.create({
-          data: {
-            userId: claim.item.reporterId,
-            type: 'claim_cancelled',
-            title: 'Ownership Claim Withdrawn',
-            message: `Claim ${claim.referenceNumber} for "${claim.item.name}" was withdrawn.`,
-            resourceId: claim.id,
-            linkUrl: `/claims/${claim.id}`,
-          },
+        const recorded = await recordInAppNotification(tx, {
+          userId: claim.item.reporterId,
+          collegeId: claim.item.collegeId,
+          type: 'claim_cancelled',
+          title: 'Ownership claim withdrawn',
+          message: `Claim ${claim.referenceNumber} for "${claim.item.name}" was withdrawn.`,
+          resourceId: claim.id,
+          linkUrl: `/claims/${claim.id}`,
+          ctaLabel: 'View claim',
         });
+        if (recorded.externalAlert) queuedAlerts.push(recorded.externalAlert);
       }
 
       await tx.auditLog.create({
@@ -954,6 +999,12 @@ export const claimService = {
 
       return updatedClaim;
     });
+
+    if (queuedAlerts.length > 0) {
+      await dispatchExternalAlerts(queuedAlerts).catch(() => {});
+    }
+
+    return updated;
   },
 
   async reviewClaim(user: AuthenticatedUser, claimId: string, input: ReviewClaimInput) {
@@ -1049,8 +1100,10 @@ export const claimService = {
       );
     }
 
+    const queuedAlerts: QueuedExternalAlert[] = [];
+
     try {
-      return await prisma.$transaction(async (tx) => {
+      const reviewedClaim = await prisma.$transaction(async (tx) => {
         // Lock parent Item row first to serialize concurrent claim approvals on the same item
         await tx.$queryRaw`SELECT "id" FROM "Item" WHERE "id" = ${claim.itemId} FOR UPDATE`;
         await tx.$queryRaw`SELECT "id" FROM "Claim" WHERE "id" = ${claimId} FOR UPDATE`;
@@ -1175,16 +1228,17 @@ export const claimService = {
             data: { status: ItemStatus.CLAIM_PENDING },
           });
 
-          await tx.notification.create({
-            data: {
-              userId: claim.claimantId,
-              type: 'claim_approved',
-              title: 'Claim Approved — Handover Ready',
-              message: `Your ownership claim for "${claim.item.name}" has been approved. Present your 6-digit pickup code at ${defaultLocation}.`,
-              resourceId: claim.id,
-              linkUrl: `/claims/${claim.id}`,
-            },
+          const recorded = await recordInAppNotification(tx, {
+            userId: claim.claimantId,
+            collegeId: claim.item.collegeId,
+            type: 'claim_approved',
+            title: 'Claim approved — handover ready',
+            message: `Your ownership claim for "${claim.item.name}" was approved. Open LostLink to view your single-use pickup code for ${defaultLocation}.`,
+            resourceId: claim.id,
+            linkUrl: `/claims/${claim.id}`,
+            ctaLabel: 'Open pickup details',
           });
+          if (recorded.externalAlert) queuedAlerts.push(recorded.externalAlert);
         } else if (decision === 'REJECTED') {
           const currentItem = await tx.item.findUnique({
             where: { id: claim.itemId },
@@ -1194,18 +1248,18 @@ export const claimService = {
             await restoreItemStatusIfNoActiveClaims(tx, claim.itemId, claim.id, currentItem.status);
           }
 
-          await tx.notification.create({
-            data: {
-              userId: claim.claimantId,
-              type: 'claim_rejected',
-              title: 'Claim Verification Declined',
-              message: `Your claim for "${claim.item.name}" could not be confirmed. Reason: ${
-                input.reasonCode || input.reviewNotes || 'Insufficient ownership proof'
-              }.`,
-              resourceId: claim.id,
-              linkUrl: `/claims/${claim.id}`,
-            },
+          const recorded = await recordInAppNotification(tx, {
+            userId: claim.claimantId,
+            collegeId: claim.item.collegeId,
+            type: 'claim_rejected',
+            title: 'Claim verification declined',
+            message: `Your claim for "${claim.item.name}" could not be confirmed. Open LostLink to review the claim decision.`,
+            externalSummary: `Your ownership claim for "${claim.item.name}" could not be confirmed. Sign in to LostLink to view the outcome.`,
+            resourceId: claim.id,
+            linkUrl: `/claims/${claim.id}`,
+            ctaLabel: 'View claim decision',
           });
+          if (recorded.externalAlert) queuedAlerts.push(recorded.externalAlert);
         }
 
         await tx.auditLog.create({
@@ -1226,6 +1280,12 @@ export const claimService = {
 
         return updatedClaim;
       });
+
+      if (queuedAlerts.length > 0) {
+        await dispatchExternalAlerts(queuedAlerts).catch(() => {});
+      }
+
+      return reviewedClaim;
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
         throw new ConflictError(

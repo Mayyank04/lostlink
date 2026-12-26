@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import { prisma } from '@/lib/db';
-import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
+import {
+  requireAuth,
+  isCollegeAdminFor,
+  getVerifiedCollegeIds,
+  errorResponse,
+} from '@/lib/auth/tenant';
 import { createSignedPrivateDownloadUrl } from '@/lib/storage/objectStorage';
 import { UserRole } from '@prisma/client';
 
@@ -52,7 +57,36 @@ export async function GET(req: NextRequest) {
     let isAuthorized = user.role === UserRole.PLATFORM_ADMIN;
 
     if (!isAuthorized) {
-      if (storedFile.uploaderId === user.id) {
+      if (storedFile.conversationId) {
+        // Strict conversation-scoped authorization: active participant in verified college or institutional admin
+        const conversation = await prisma.conversation.findUnique({
+          where: { id: storedFile.conversationId },
+          include: {
+            participants: { select: { userId: true } },
+            item: { select: { collegeId: true } },
+            claim: { include: { item: { select: { collegeId: true } } } },
+          },
+        });
+        if (conversation) {
+          const effectiveCollegeId =
+            conversation.collegeId ||
+            conversation.claim?.item.collegeId ||
+            conversation.item?.collegeId ||
+            storedFile.collegeId ||
+            null;
+          const isParticipant = conversation.participants.some((p) => p.userId === user.id);
+          const hasActiveTenant =
+            !effectiveCollegeId ||
+            getVerifiedCollegeIds(user).includes(effectiveCollegeId);
+
+          if (
+            (isParticipant && hasActiveTenant) ||
+            (Boolean(effectiveCollegeId) && isCollegeAdminFor(user, effectiveCollegeId!))
+          ) {
+            isAuthorized = true;
+          }
+        }
+      } else if (storedFile.uploaderId === user.id) {
         isAuthorized = true;
       } else if (storedFile.collegeId && isCollegeAdminFor(user, storedFile.collegeId)) {
         isAuthorized = true;
@@ -81,7 +115,13 @@ export async function GET(req: NextRequest) {
 
       // Allow the finder or institutional admin of an item claimed by storedFile.uploaderId
       // when an older claim referenced the uploader's private file before claimId linkage.
-      if (!isAuthorized && !storedFile.itemId && !storedFile.claimId) {
+      // Never applies to private chat attachments (storedFile.conversationId != null).
+      if (
+        !isAuthorized &&
+        !storedFile.itemId &&
+        !storedFile.claimId &&
+        !storedFile.conversationId
+      ) {
         const uploaderClaims = await prisma.claim.findMany({
           where: { claimantId: storedFile.uploaderId },
           select: {

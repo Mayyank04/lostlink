@@ -89,8 +89,12 @@ export async function GET(req: NextRequest) {
       }),
       prisma.messageReport.count({
         where: {
-          status: 'OPEN',
-          message: { conversation: { collegeId } },
+          status: 'PENDING',
+          OR: [
+            { message: { conversation: { collegeId } } },
+            { message: { conversation: { item: { collegeId } } } },
+            { message: { conversation: { claim: { item: { collegeId } } } } },
+          ],
         },
       }),
       prisma.storedFile.aggregate({

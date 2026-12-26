@@ -1,9 +1,16 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { UserRole } from '@prisma/client';
 import { prisma } from '@/lib/db';
-import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import { requireAuth, getVerifiedCollegeIds, errorResponse } from '@/lib/auth/tenant';
+import { isMembershipNotificationType } from '@/server/services/notification.service';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const toggleReadSchema = z.object({
+  isRead: z.boolean().optional(),
+});
 
 export async function PATCH(
   req: Request,
@@ -13,16 +20,50 @@ export async function PATCH(
     const user = await requireAuth(req);
     const { id } = await params;
 
-    const updated = await prisma.notification.updateMany({
+    let desiredRead = true;
+    const contentLength = req.headers.get('content-length');
+    const contentType = req.headers.get('content-type') || '';
+    if (contentType.includes('application/json') && contentLength !== '0') {
+      const body = await req.json().catch(() => null);
+      if (body !== null) {
+        const parsed = toggleReadSchema.safeParse(body);
+        if (!parsed.success) {
+          return NextResponse.json({ error: 'Invalid read state payload' }, { status: 400 });
+        }
+        if (typeof parsed.data.isRead === 'boolean') {
+          desiredRead = parsed.data.isRead;
+        }
+      }
+    }
+
+    const existing = await prisma.notification.findFirst({
       where: { id, userId: user.id },
-      data: { isRead: true },
+      select: { id: true, collegeId: true, type: true },
     });
 
-    if (updated.count === 0) {
+    if (!existing) {
       return NextResponse.json({ error: 'Notification not found' }, { status: 404 });
     }
 
-    return NextResponse.json({ success: true, message: 'Notification marked as read' });
+    if (
+      user.role !== UserRole.PLATFORM_ADMIN &&
+      existing.collegeId &&
+      !isMembershipNotificationType(existing.type) &&
+      !getVerifiedCollegeIds(user).includes(existing.collegeId)
+    ) {
+      return NextResponse.json({ error: 'Notification not found' }, { status: 404 });
+    }
+
+    await prisma.notification.update({
+      where: { id: existing.id },
+      data: { isRead: desiredRead },
+    });
+
+    return NextResponse.json({
+      success: true,
+      isRead: desiredRead,
+      message: desiredRead ? 'Notification marked as read' : 'Notification marked as unread',
+    });
   } catch (error) {
     return errorResponse(error);
   }

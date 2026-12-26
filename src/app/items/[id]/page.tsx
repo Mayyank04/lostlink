@@ -269,7 +269,7 @@ function ItemDetailContent() {
     }
     setIsStartingChat(true);
     try {
-      await MessageService.createConversation({
+      const created = await MessageService.createConversation({
         id: '',
         reportId: item.id,
         itemTitle: item.title,
@@ -279,7 +279,9 @@ function ItemDetailContent() {
         lastMessageTimestamp: new Date().toISOString(),
         unreadCount: 0,
       });
-      router.push('/messages');
+      router.push(
+        created.id ? `/messages?conversationId=${encodeURIComponent(created.id)}` : '/messages'
+      );
     } catch (err: unknown) {
       error(
         'Cannot start conversation',

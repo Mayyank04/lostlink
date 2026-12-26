@@ -819,6 +819,7 @@ export async function verifyAndActivateStoredFile(params: {
   collegeId?: string | null;
   expectedVisibility: 'PUBLIC' | 'PRIVATE_EVIDENCE';
   allowAlreadyAttachedItemId?: string;
+  allowAlreadyAttachedConversationId?: string;
   allowAdminOverride?: boolean;
 }) {
   const key = params.objectKey.trim();
@@ -846,9 +847,32 @@ export async function verifyAndActivateStoredFile(params: {
   const isSameAttachedItem = Boolean(
     params.allowAlreadyAttachedItemId && storedFile.itemId === params.allowAlreadyAttachedItemId
   );
+  const isSameAttachedConversation = Boolean(
+    params.allowAlreadyAttachedConversationId &&
+      storedFile.conversationId === params.allowAlreadyAttachedConversationId
+  );
 
-  if (!isOwner && !isSameAttachedItem && !params.allowAdminOverride) {
+  if (!isOwner && !isSameAttachedItem && !isSameAttachedConversation && !params.allowAdminOverride) {
     throw new ValidationError('You are not authorized to attach this uploaded file.');
+  }
+
+  // Prevent cross-feature re-attachment of files already bound to another entity
+  if (storedFile.status === 'ATTACHED') {
+    if (
+      params.allowAlreadyAttachedConversationId &&
+      (storedFile.itemId ||
+        storedFile.claimId ||
+        (storedFile.conversationId &&
+          storedFile.conversationId !== params.allowAlreadyAttachedConversationId))
+    ) {
+      throw new ValidationError('Uploaded file is already attached to another record.');
+    }
+    if (
+      !params.allowAlreadyAttachedConversationId &&
+      (storedFile.conversationId || storedFile.messageId)
+    ) {
+      throw new ValidationError('Chat attachment files cannot be attached to item or claim records.');
+    }
   }
 
   if (params.collegeId && storedFile.collegeId && storedFile.collegeId !== params.collegeId) {
@@ -913,6 +937,8 @@ export async function cleanupOrphanedUploads(olderThanHours = 24): Promise<numbe
       status: { in: ['PENDING_UPLOAD', 'UPLOADED'] },
       itemId: null,
       claimId: null,
+      conversationId: null,
+      messageId: null,
       createdAt: { lt: cutoff },
     },
     take: 50,

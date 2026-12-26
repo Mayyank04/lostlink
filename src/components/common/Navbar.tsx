@@ -75,23 +75,34 @@ export const Navbar: React.FC = () => {
     }
 
     let cancelled = false;
-    NotificationService.getNotifications(user.id)
-      .then((items) => {
-        if (!cancelled) setUnreadNotifications(items.filter((i) => !i.isRead).length);
-      })
-      .catch(() => {});
+    const refreshCounts = () => {
+      NotificationService.getNotificationsPage(user.id, { limit: 1 })
+        .then((page) => {
+          if (!cancelled) setUnreadNotifications(page.unreadCount);
+        })
+        .catch(() => {});
 
-    MessageService.getConversations(user.id)
-      .then((convs) => {
-        if (!cancelled) {
-          const unreadTotal = convs.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
-          setUnreadMessages(unreadTotal);
-        }
-      })
-      .catch(() => {});
+      MessageService.getConversationsPage({ limit: 1 })
+        .then((page) => {
+          if (!cancelled) setUnreadMessages(page.totalUnread);
+        })
+        .catch(() => {});
+    };
+
+    refreshCounts();
+
+    const onCountsUpdated = () => refreshCounts();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refreshCounts();
+    };
+
+    window.addEventListener('ll:counts-updated', onCountsUpdated);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       cancelled = true;
+      window.removeEventListener('ll:counts-updated', onCountsUpdated);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [isSignedIn, user, pathname]);
 

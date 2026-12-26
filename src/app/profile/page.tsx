@@ -36,6 +36,7 @@ interface NotificationPreferencesState {
   emailClaims: boolean;
   emailMessages: boolean;
   emailHandovers: boolean;
+  emailMembership: boolean;
 }
 
 const VALID_TABS = new Set(['profile', 'security', 'settings', 'privacy']);
@@ -99,6 +100,7 @@ function ProfileContent() {
     emailClaims: true,
     emailMessages: true,
     emailHandovers: true,
+    emailMembership: true,
   });
   const [loadingNotifPrefs, setLoadingNotifPrefs] = useState(true);
   const [savingNotifKey, setSavingNotifKey] = useState<string | null>(null);
@@ -155,6 +157,7 @@ function ProfileContent() {
             emailClaims: Boolean(data.preferences.emailClaims),
             emailMessages: Boolean(data.preferences.emailMessages),
             emailHandovers: Boolean(data.preferences.emailHandovers),
+            emailMembership: data.preferences.emailMembership ?? true,
           });
         }
       })
@@ -515,8 +518,13 @@ function ProfileContent() {
     },
     {
       key: 'emailHandovers',
-      title: 'Handover & pickup codes',
+      title: 'Handover & pickup updates',
       description: 'Handover verification reminders and completion confirmations.',
+    },
+    {
+      key: 'emailMembership',
+      title: 'Membership status updates',
+      description: 'Notifications when campus administrators verify or update your membership.',
     },
   ];
 

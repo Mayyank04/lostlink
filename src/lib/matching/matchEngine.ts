@@ -1,5 +1,10 @@
 import { prisma } from '@/lib/db';
 import { Item, ItemReportType, ItemStatus } from '@prisma/client';
+import {
+  recordInAppNotification,
+  dispatchExternalAlerts,
+  QueuedExternalAlert,
+} from '@/server/services/notification.service';
 
 function readThresholdEnv(key: string, fallback: number): number {
   const raw = Number(process.env[key]);
@@ -840,19 +845,20 @@ export async function triggerMatchingEngineForItem(
         userId: lostItem.reporterId,
         title:
           evaluation.totalScore >= MATCH_CONFIG.THRESHOLDS.STRONG_MATCH
-            ? 'Strong Match Detected'
-            : 'Potential Match Found',
-        message: `Your lost "${lostItem.name}" has a ${evaluation.totalScore}% match with a found item report.`,
+            ? 'Strong match found'
+            : 'Potential match found',
+        message: `Your lost "${lostItem.name}" matched a campus found report (${evaluation.totalScore}% compatibility). Review the comparison to verify ownership.`,
         linkUrl: `/matches`,
       },
       {
         userId: foundItem.reporterId,
-        title: 'Potential Owner Match Found',
-        message: `Your found "${foundItem.name}" has a ${evaluation.totalScore}% match with a student's lost report.`,
+        title: 'Potential owner match found',
+        message: `Your found "${foundItem.name}" matched a student's lost report (${evaluation.totalScore}% compatibility). Review the match details in LostLink.`,
         linkUrl: `/matches`,
       },
     ];
 
+    const queuedAlerts: QueuedExternalAlert[] = [];
     for (const n of notifications) {
       const existingNotif = await prisma.notification.findFirst({
         where: {
@@ -863,19 +869,25 @@ export async function triggerMatchingEngineForItem(
       });
 
       if (!existingNotif) {
-        await prisma.notification
-          .create({
-            data: {
-              userId: n.userId,
-              type: notifType,
-              title: n.title,
-              message: n.message,
-              resourceId: matchRecord.id,
-              linkUrl: n.linkUrl,
-            },
-          })
-          .catch(() => {});
+        try {
+          const recorded = await recordInAppNotification(prisma, {
+            userId: n.userId,
+            collegeId: lostItem.collegeId,
+            type: notifType,
+            title: n.title,
+            message: n.message,
+            resourceId: matchRecord.id,
+            linkUrl: n.linkUrl,
+            ctaLabel: 'Review match',
+          });
+          if (recorded.externalAlert) queuedAlerts.push(recorded.externalAlert);
+        } catch {
+          // Non-blocking notification failure
+        }
       }
+    }
+    if (queuedAlerts.length > 0) {
+      await dispatchExternalAlerts(queuedAlerts).catch(() => {});
     }
   }
 

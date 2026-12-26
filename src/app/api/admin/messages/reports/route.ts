@@ -24,13 +24,14 @@ export async function GET(req: Request) {
     const requestedCollegeId = searchParams.get('collegeId');
     const collegeId = resolveAuthorizedAdminCollegeId(user, requestedCollegeId);
 
-    // STRICT TENANT SCOPING: College admins only see reported messages from their own institution
+    // H-6 FIX: STRICT TENANT SCOPING by conversation/item/claim college ONLY.
+    // Never match on sender.memberships (which leaked College B reports to College A admins for dual-enrolled users).
     const whereClause = collegeId
       ? {
           OR: [
             { message: { conversation: { collegeId } } },
             { message: { conversation: { item: { collegeId } } } },
-            { message: { sender: { memberships: { some: { collegeId } } } } },
+            { message: { conversation: { claim: { item: { collegeId } } } } },
           ],
         }
       : {};
@@ -79,7 +80,10 @@ export async function PATCH(req: Request) {
         message: {
           include: {
             conversation: {
-              include: { item: { select: { collegeId: true } } },
+              include: {
+                item: { select: { collegeId: true } },
+                claim: { include: { item: { select: { collegeId: true } } } },
+              },
             },
           },
         },
@@ -91,7 +95,9 @@ export async function PATCH(req: Request) {
     }
 
     const collegeId =
-      report.message.conversation.collegeId || report.message.conversation.item?.collegeId;
+      report.message.conversation.collegeId ||
+      report.message.conversation.claim?.item.collegeId ||
+      report.message.conversation.item?.collegeId;
     if (user.role !== UserRole.PLATFORM_ADMIN) {
       if (!collegeId || !isCollegeAdminFor(user, collegeId)) {
         return NextResponse.json(

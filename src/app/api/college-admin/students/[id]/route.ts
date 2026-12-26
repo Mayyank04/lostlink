@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requireCollegeAdmin, errorResponse } from '@/lib/auth/tenant';
+import {
+  recordInAppNotification,
+  dispatchExternalAlerts,
+  QueuedExternalAlert,
+} from '@/server/services/notification.service';
 import { MembershipStatus, UserRole } from '@prisma/client';
 import { z } from 'zod';
 
@@ -86,6 +91,8 @@ export async function PATCH(
       }
     }
 
+    const queuedAlerts: QueuedExternalAlert[] = [];
+
     const updated = await prisma.$transaction(async (tx) => {
       const result = status
         ? await tx.collegeMembership.update({
@@ -114,25 +121,43 @@ export async function PATCH(
       }
 
       if (status === MembershipStatus.VERIFIED) {
-        await tx.notification.create({
-          data: {
-            userId: membership.userId,
-            type: 'SYSTEM',
-            title: 'Campus Membership Verified',
-            message: `Your membership for ${membership.college.name} has been verified. You can now report and claim campus items.`,
-            linkUrl: '/dashboard',
-          },
+        const recorded = await recordInAppNotification(tx, {
+          userId: membership.userId,
+          collegeId: membership.collegeId,
+          type: 'membership_verified',
+          title: 'Campus membership verified',
+          message: `Your membership for ${membership.college.name} is verified. You can now browse listings, submit claims, and coordinate handovers.`,
+          resourceId: membershipId,
+          linkUrl: '/dashboard',
+          ctaLabel: 'Open LostLink',
         });
+        if (recorded.externalAlert) queuedAlerts.push(recorded.externalAlert);
       } else if (status === MembershipStatus.REJECTED) {
-        await tx.notification.create({
-          data: {
-            userId: membership.userId,
-            type: 'SYSTEM',
-            title: 'Campus Membership Request Declined',
-            message: `Your membership verification request for ${membership.college.name} could not be approved. Please contact campus administration if you believe this is an error.`,
-            linkUrl: '/contact',
-          },
+        const recorded = await recordInAppNotification(tx, {
+          userId: membership.userId,
+          collegeId: membership.collegeId,
+          type: 'membership_rejected',
+          title: 'Campus membership request declined',
+          message: `Your membership verification request for ${membership.college.name} could not be approved. Contact campus support if you believe this is an error.`,
+          resourceId: membershipId,
+          linkUrl: '/contact',
+          ctaLabel: 'Contact support',
+          allowWhenSuspended: true,
         });
+        if (recorded.externalAlert) queuedAlerts.push(recorded.externalAlert);
+      } else if (status === MembershipStatus.SUSPENDED) {
+        const recorded = await recordInAppNotification(tx, {
+          userId: membership.userId,
+          collegeId: membership.collegeId,
+          type: 'membership_suspended',
+          title: 'Campus membership suspended',
+          message: `Your campus membership for ${membership.college.name} has been temporarily suspended by campus administration. Contact support for review.`,
+          resourceId: membershipId,
+          linkUrl: '/contact',
+          ctaLabel: 'Contact support',
+          allowWhenSuspended: true,
+        });
+        if (recorded.externalAlert) queuedAlerts.push(recorded.externalAlert);
       }
 
       await tx.auditLog.create({
@@ -155,6 +180,10 @@ export async function PATCH(
 
       return result;
     });
+
+    if (queuedAlerts.length > 0) {
+      await dispatchExternalAlerts(queuedAlerts).catch(() => {});
+    }
 
     return NextResponse.json({
       success: true,

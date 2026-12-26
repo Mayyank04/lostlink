@@ -551,20 +551,27 @@ model ConversationParticipant {
 }
 
 model Message {
-  id             String          @id @default(cuid())
-  conversationId String
-  senderId       String
-  content        String
-  createdAt      DateTime        @default(now())
+  id                 String          @id @default(cuid())
+  conversationId     String
+  senderId           String
+  content            String
+  clientMessageId    String?         // Optional client idempotency key for safe retries
+  attachmentKey      String?         // Private StoredFile objectKey for authorized chat images
+  attachmentMimeType String?
+  attachmentSize     Int?
+  createdAt          DateTime        @default(now())
 
-  conversation   Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  sender         User            @relation("UserSentMessages", fields: [senderId], references: [id], onDelete: Cascade)
-  reports        MessageReport[]
+  conversation       Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender             User            @relation("UserSentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  reports            MessageReport[]
 
+  // Additional migration-managed partial unique index:
+  // - Message_conv_sender_clientMsgId_key (conversationId, senderId, clientMessageId) WHERE clientMessageId IS NOT NULL
   @@index([conversationId])
   @@index([senderId])
   @@index([createdAt])
   @@index([conversationId, createdAt])
+  @@index([attachmentKey])
 }
 
 model MessageReport {
@@ -590,7 +597,8 @@ model MessageReport {
 model Notification {
   id         String   @id @default(cuid())
   userId     String
-  type       String   // match_found, strong_match, claim_received, claim_approved, new_message, handover_ready, item_returned
+  collegeId  String?
+  type       String   // match_found, strong_match, claim_received, claim_approved, claim_rejected, claim_disputed, claim_cancelled, evidence_requested, evidence_submitted, new_message, handover_ready, handover_locked, handover_completed, membership_verified, membership_rejected, membership_suspended
   title      String
   message    String
   resourceId String?
@@ -602,21 +610,25 @@ model Notification {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([collegeId])
   @@index([isRead])
   @@index([userId, isRead, createdAt])
+  @@index([userId, collegeId, isRead, createdAt])
 }
 
 model NotificationPreference {
-  id             String   @id @default(cuid())
-  userId         String   @unique
-  emailMatches   Boolean  @default(true)
-  emailClaims    Boolean  @default(true)
-  emailMessages  Boolean  @default(true)
-  emailHandovers Boolean  @default(true)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  emailMatches    Boolean  @default(true)
+  emailClaims     Boolean  @default(true)
+  emailMessages   Boolean  @default(true)
+  emailHandovers  Boolean  @default(true)
+  emailMembership Boolean  @default(true)
+  pushEnabled     Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model OutboxEvent {
@@ -765,24 +777,28 @@ model PasswordResetToken {
 }
 
 model StoredFile {
-  id          String   @id @default(cuid())
-  objectKey   String   @unique
-  bucket      String
-  visibility  String   @default("PUBLIC") // PUBLIC or PRIVATE_EVIDENCE
-  contentType String
-  fileSize    Int      @default(0)
-  collegeId   String?
-  uploaderId  String
-  itemId      String?
-  claimId     String?
-  status      String   @default("UPLOADED") // PENDING_UPLOAD, UPLOADED, ATTACHED, DELETED
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id             String   @id @default(cuid())
+  objectKey      String   @unique
+  bucket         String
+  visibility     String   @default("PUBLIC") // PUBLIC or PRIVATE_EVIDENCE
+  contentType    String
+  fileSize       Int      @default(0)
+  collegeId      String?
+  uploaderId     String
+  itemId         String?
+  claimId        String?
+  conversationId String?
+  messageId      String?
+  status         String   @default("UPLOADED") // PENDING_UPLOAD, UPLOADED, ATTACHED, DELETED
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   @@index([uploaderId])
   @@index([collegeId])
   @@index([itemId])
   @@index([claimId])
+  @@index([conversationId])
+  @@index([messageId])
   @@index([status, createdAt])
 }
 

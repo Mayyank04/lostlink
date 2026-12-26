@@ -2,11 +2,11 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { ClaimRequest, ClaimStatus, isHandoverReadyStatus } from '@/types/claim';
-import { ClaimService } from '@/lib/services/api';
+import { ClaimService, MessageService } from '@/lib/services/api';
 import { ClaimStatusTimeline } from '@/components/claims/ClaimStatusTimeline';
 import { HandoverModal } from '@/components/claims/HandoverModal';
 import { PhotoUploader } from '@/components/reports/PhotoUploader';
@@ -27,6 +27,7 @@ import {
   MapPin,
   AlertTriangle,
   FilePlus2,
+  MessageSquare,
   MessageSquarePlus,
   RefreshCw,
   ExternalLink,
@@ -74,6 +75,7 @@ function getStatusBadgeProps(status: ClaimStatus): {
 
 export default function ClaimDetailPage() {
   const params = useParams();
+  const router = useRouter();
   const id = params?.id as string;
   const { user } = useAuth();
   const { success, error } = useToast();
@@ -81,6 +83,7 @@ export default function ClaimDetailPage() {
   const [claim, setClaim] = useState<ClaimRequest | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [isOpeningChat, setIsOpeningChat] = useState(false);
 
   // Modals
   const [handoverModalOpen, setHandoverModalOpen] = useState(false);
@@ -181,6 +184,44 @@ export default function ClaimDetailPage() {
       (claim.handover?.expiresAt && new Date(claim.handover.expiresAt).getTime() <= Date.now()) ||
       attemptsUsed >= maxAttempts
   );
+
+  const canMessageCounterpart = Boolean(
+    user &&
+      ((isClaimant && claim.finderId && claim.finderId !== user.id) ||
+        ((isFinder || isAdmin) && claim.claimantId && claim.claimantId !== user.id))
+  );
+
+  const handleOpenClaimChat = async () => {
+    if (!user || !claim) return;
+    const recipientId = isClaimant ? claim.finderId : claim.claimantId;
+    const recipientName = isClaimant ? claim.finderName : claim.claimantName;
+    if (!recipientId || recipientId === user.id) {
+      router.push('/messages');
+      return;
+    }
+    setIsOpeningChat(true);
+    try {
+      const created = await MessageService.createConversation({
+        id: '',
+        reportId: claim.reportId,
+        claimId: claim.id,
+        itemTitle: claim.report?.title || 'Campus Claim',
+        itemReference: claim.referenceNumber || claim.id,
+        participants: [{ id: recipientId, name: recipientName || 'Participant', role: 'student' }],
+        unreadCount: 0,
+      });
+      router.push(
+        created.id ? `/messages?conversationId=${encodeURIComponent(created.id)}` : '/messages'
+      );
+    } catch (err: unknown) {
+      error(
+        'Cannot open chat',
+        err instanceof Error ? err.message : 'Unable to start claim conversation.'
+      );
+    } finally {
+      setIsOpeningChat(false);
+    }
+  };
 
   const handleApprove = async () => {
     setIsUpdating(true);
@@ -362,6 +403,19 @@ export default function ClaimDetailPage() {
 
           {/* Primary Role-Based Action Bar */}
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {canMessageCounterpart && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void handleOpenClaimChat()}
+                isLoading={isOpeningChat}
+              >
+                <MessageSquare className="w-4 h-4" aria-hidden="true" />
+                {isClaimant ? 'Message finder' : 'Message claimant'}
+              </Button>
+            )}
+
             {handoverReady && (
               <Button
                 type="button"

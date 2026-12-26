@@ -12,7 +12,7 @@ const presignSchema = z.object({
   contentType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
   fileSize: z.coerce.number().int().min(1).max(5 * 1024 * 1024),
   isPrivate: z.boolean().default(false),
-  prefix: z.enum(['items', 'evidence', 'avatars']).default('items'),
+  prefix: z.enum(['items', 'evidence', 'avatars', 'messages']).default('items'),
   collegeId: z.string().trim().optional(),
 });
 

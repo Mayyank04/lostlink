@@ -19,7 +19,7 @@ npm run doctor -- --prod
 # 2. Take a non-destructive backup before applying migrations (requires DIRECT_URL on port 5432)
 npm run db:backup
 
-# 3. Apply all forward Prisma migrations safely (includes automatic 35-table RLS lockdown; NEVER use db push or reset)
+# 3. Apply all 6 forward Prisma migrations safely (includes automatic 35-table RLS lockdown & Phase 06/07 additive columns; NEVER use db push or reset)
 npm run db:migrate:deploy
 npm run db:migrate:status
 
@@ -75,6 +75,7 @@ In **Vercel Project Settings → Environment Variables (Production)**, verify ev
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Server-only Supabase project URL & service role key |
 | `STORAGE_BUCKET_NAME` / `STORAGE_PRIVATE_BUCKET_NAME` | `lostlink-media` / `lostlink-private-evidence` |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` & `TURNSTILE_SECRET_KEY` | Set **both** together or **neither** (partial config fails closed) |
+| `NEXT_PUBLIC_VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | **Optional** — generate a P-256 VAPID keypair (`mailto:support@lostlink.cv`) to activate RFC 8291/8292 browser push alerts; leave unset if using in-app + Resend email alerts only |
 
 ---
 

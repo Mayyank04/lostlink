@@ -613,4 +613,200 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
       await finderContext.close();
     }
   });
+
+  test('Phase 07 multi-account messaging, failed-send retry, read sync, reporting, blocking & notifications work on desktop and mobile', async ({
+    browser,
+  }, testInfo) => {
+    test.setTimeout(120000);
+    const ownerEmail = process.env.E2E_STUDENT_EMAIL;
+    const ownerPassword = process.env.E2E_STUDENT_PASSWORD;
+    const finderEmail = process.env.E2E_FINDER_EMAIL;
+    const finderPassword = process.env.E2E_FINDER_PASSWORD || ownerPassword;
+
+    test.skip(
+      !ownerEmail || !ownerPassword || !finderEmail || !finderPassword,
+      'Set E2E_STUDENT_EMAIL, E2E_STUDENT_PASSWORD, and E2E_FINDER_EMAIL to run Phase 07 messaging & notifications E2E'
+    );
+
+    const vp = testInfo.project.use.viewport || { width: 1440, height: 900 };
+    const senderContext = await browser.newContext({ viewport: vp });
+    const recipientContext = await browser.newContext({ viewport: vp });
+
+    const senderPage = await senderContext.newPage();
+    const recipientPage = await recipientContext.newPage();
+    const senderErrors: string[] = [];
+    const recipientErrors: string[] = [];
+    senderPage.on('pageerror', (err) => senderErrors.push(err.message));
+    recipientPage.on('pageerror', (err) => recipientErrors.push(err.message));
+
+    const signIn = async (p: typeof senderPage, email: string, password: string) => {
+      await p.goto('/login');
+      const passwordTab = p.getByRole('tab', { name: /password/i }).first();
+      if (await passwordTab.isVisible()) {
+        await passwordTab.click();
+      }
+      await p.locator('input[type="email"]').first().fill(email);
+      await p.locator('input[type="password"]').first().fill(password);
+      await p.locator('main button[type="submit"]').first().click();
+      await p.waitForURL(/\/(dashboard|campus\/[^/]+\/dashboard|onboarding\/student)/, {
+        timeout: 15000,
+      });
+    };
+
+    try {
+      // Sign in Student B (sender / Diya) and Student A (recipient / Aarav)
+      await signIn(senderPage, finderEmail!, finderPassword!);
+      await signIn(recipientPage, ownerEmail!, ownerPassword!);
+
+      const meRes = await senderPage.request.get('/api/users/me');
+      expect(meRes.status()).toBe(200);
+      const meJson = await meRes.json();
+      const senderUserId = meJson.user?.id;
+
+      // Pick an active IILM item reported by the counterparty (Aarav)
+      const itemsRes = await senderPage.request.get('/api/items?limit=25');
+      expect(itemsRes.status()).toBe(200);
+      const itemsJson = await itemsRes.json();
+      const targetItem = (itemsJson.items || []).find(
+        (it: any) => it.reporterId && it.reporterId !== senderUserId
+      );
+      expect(targetItem, 'Expected an active campus item reported by counterparty').toBeTruthy();
+
+      // Step 1: Deep link from /items/[id] -> /messages?conversationId=...
+      await senderPage.goto(`/items/${targetItem.id}`);
+      const msgBtn = senderPage.getByRole('button', { name: /Message/i }).first();
+      await expect(msgBtn).toBeVisible({ timeout: 15000 });
+      await msgBtn.click();
+      await senderPage.waitForURL(/\/messages\?conversationId=/, { timeout: 15000 });
+      const deepLinkUrl = senderPage.url();
+
+      // Verify mobile composer visibility and no bottom-nav overlap when mobile chat thread is open
+      const composer = senderPage.getByLabel('Message text');
+      await expect(composer).toBeVisible({ timeout: 20000 });
+      if (vp.width < 768) {
+        const bottomNavCount = await senderPage
+          .locator('nav[aria-label="Mobile bottom navigation"]')
+          .count();
+        expect(bottomNavCount).toBe(0);
+      }
+
+      // Step 2: Simulate a transient 503 failure once, verify "Not delivered" + inline Retry succeeds without duplicates
+      const uniqueMsg = `Meet at IILM security desk ${Date.now().toString(36)}`;
+      let failedOnce = false;
+      await senderPage.route('**/api/conversations/*/messages', async (route) => {
+        if (route.request().method() === 'POST' && !failedOnce) {
+          failedOnce = true;
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: 'Temporary network outage' }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+
+      const senderThread = senderPage.locator('section[aria-label="Conversation thread"]');
+      const recipientThread = recipientPage.locator('section[aria-label="Conversation thread"]');
+
+      await composer.fill(uniqueMsg);
+      await senderPage.getByRole('button', { name: 'Send message' }).click();
+      await expect(senderThread.getByText('Not delivered', { exact: true })).toBeVisible({
+        timeout: 10000,
+      });
+
+      await senderThread.getByRole('button', { name: /Retry/i }).click();
+      await expect(senderThread.getByText('Not delivered', { exact: true })).toBeHidden({
+        timeout: 10000,
+      });
+      await expect(senderThread.getByText(uniqueMsg, { exact: true })).toHaveCount(1);
+      await expect(senderThread.getByText('Sent', { exact: true }).last()).toBeVisible({
+        timeout: 10000,
+      });
+
+      // Step 3: Recipient opens deep-linked thread, reads message, and replies
+      await recipientPage.goto(deepLinkUrl);
+      await expect(recipientThread.getByText(uniqueMsg, { exact: true })).toBeVisible({
+        timeout: 15000,
+      });
+      const replyMsg = `Sure, see you at the desk at 4pm ${Date.now().toString(36)}`;
+      await recipientPage.getByLabel('Message text').fill(replyMsg);
+      await recipientPage.getByRole('button', { name: 'Send message' }).click();
+      await expect(recipientThread.getByText(replyMsg, { exact: true })).toBeVisible({
+        timeout: 10000,
+      });
+
+      // Step 4: Sender reloads/syncs -> sees real "Read" state and recipient's reply
+      await senderPage.reload();
+      await expect(senderThread.getByText(replyMsg, { exact: true })).toBeVisible({
+        timeout: 15000,
+      });
+      await expect(senderThread.getByText('Read', { exact: true }).first()).toBeVisible({
+        timeout: 10000,
+      });
+
+      // Step 5: Sender opens Report Message Modal on recipient's incoming message
+      await senderPage.getByRole('button', { name: 'Report a message' }).click();
+      const reportDialog = senderPage.getByRole('dialog');
+      await expect(reportDialog).toBeVisible();
+      await reportDialog
+        .getByLabel(/Additional details/i)
+        .fill('Automated E2E verification of campus moderation reporting.');
+      await reportDialog.getByRole('button', { name: /Submit report/i }).click();
+      await expect(reportDialog).toBeHidden({ timeout: 10000 });
+
+      // Step 6: Asymmetric Blocking — sender blocks, recipient sees accurate blocked-by-other notice with NO Unblock button
+      await senderPage.getByRole('button', { name: 'Block conversation' }).click();
+      const blockConfirm = senderPage.getByRole('dialog');
+      await blockConfirm.getByRole('button', { name: /Block conversation/i }).click();
+      await expect(
+        senderPage.getByText(/You blocked this conversation/i)
+      ).toBeVisible({ timeout: 10000 });
+
+      await recipientPage.reload();
+      await expect(
+        recipientPage.getByText(/Messaging has been disabled in this conversation by the other participant/i)
+      ).toBeVisible({ timeout: 15000 });
+      await expect(recipientPage.getByRole('button', { name: /^Unblock$/i })).toHaveCount(0);
+
+      // Sender unblocks so thread returns to active state cleanly
+      await senderPage.getByRole('button', { name: /^Unblock$/i }).click();
+      await senderPage.getByRole('dialog').getByRole('button', { name: /^Unblock$/i }).click();
+      await expect(senderPage.getByLabel('Message text')).toBeVisible({ timeout: 10000 });
+
+      // Step 7: Notifications Center — privacy check, category filter, read toggle, and persistent preferences
+      await recipientPage.goto('/notifications');
+      await expect(recipientPage.getByRole('heading', { level: 1, name: /Notifications/i })).toBeVisible({
+        timeout: 15000,
+      });
+      await recipientPage.getByRole('button', { name: 'Messages' }).click();
+      await expect(recipientPage.getByText(uniqueMsg)).toHaveCount(0); // Raw chat text NEVER leaks!
+
+      await recipientPage.getByRole('tab', { name: /Preferences/i }).click();
+      const membershipSwitch = recipientPage.getByRole('switch', { name: /Membership status/i });
+      await expect(membershipSwitch).toBeVisible({ timeout: 10000 });
+      const initialChecked = await membershipSwitch.getAttribute('aria-checked');
+      await membershipSwitch.click();
+      await expect(membershipSwitch).toHaveAttribute(
+        'aria-checked',
+        initialChecked === 'true' ? 'false' : 'true',
+        { timeout: 10000 }
+      );
+      await recipientPage.reload();
+      await recipientPage.getByRole('tab', { name: /Preferences/i }).click();
+      await expect(recipientPage.getByRole('switch', { name: /Membership status/i })).toHaveAttribute(
+        'aria-checked',
+        initialChecked === 'true' ? 'false' : 'true',
+        { timeout: 10000 }
+      );
+      // Restore preference cleanly
+      await recipientPage.getByRole('switch', { name: /Membership status/i }).click();
+
+      expect(senderErrors).toEqual([]);
+      expect(recipientErrors).toEqual([]);
+    } finally {
+      await senderContext.close();
+      await recipientContext.close();
+    }
+  });
 });
