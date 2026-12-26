@@ -5,6 +5,7 @@ import {
   normalizeMatchConfidenceTier,
 } from '@/types/match';
 import { mapDbItemToReport } from './items.client';
+import { dedupedFetch, invalidateSyncTags } from '@/lib/sync/clientSync';
 
 function normalizeAttribute(
   raw: unknown,
@@ -114,11 +115,17 @@ export const MatchingService = {
       if (options?.limit) params.set('limit', String(options.limit));
 
       const query = params.toString() ? `?${params.toString()}` : '';
-      const res = await fetch(`/api/matches${query}`, { cache: 'no-store' });
-      if (!res.ok) return [];
-      const data = await res.json();
-      if (!Array.isArray(data.matches)) return [];
-      return data.matches.map(mapServerMatch);
+      return await dedupedFetch(
+        `matches:list:${query}`,
+        async () => {
+          const res = await fetch(`/api/matches${query}`, { cache: 'no-store' });
+          if (!res.ok) return [];
+          const data = await res.json();
+          if (!Array.isArray(data.matches)) return [];
+          return data.matches.map(mapServerMatch);
+        },
+        { ttlMs: 3000, tags: ['matches'] }
+      );
     } catch {
       return [];
     }
@@ -133,6 +140,7 @@ export const MatchingService = {
       if (!res.ok) {
         return { success: false, error: data.error || 'Unable to dismiss match.' };
       }
+      invalidateSyncTags(['matches']);
       return { success: true };
     } catch {
       return { success: false, error: 'Network error while dismissing match.' };
@@ -148,6 +156,7 @@ export const MatchingService = {
       if (!res.ok) {
         return { success: false, error: data.error || 'Unable to restore match.' };
       }
+      invalidateSyncTags(['matches']);
       return { success: true };
     } catch {
       return { success: false, error: 'Network error while restoring match.' };
@@ -174,6 +183,7 @@ export const MatchingService = {
       if (!res.ok) {
         return { success: false, error: data.error || 'Recalculation failed.' };
       }
+      invalidateSyncTags(['matches']);
       return {
         success: true,
         count: data.matchesCreated ?? data.matchesFound ?? data.count ?? 0,

@@ -2,14 +2,22 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { LostLinkLogo } from '@/components/brand/LostLinkLogo';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { CommandMenu, type CommandMenuItem } from '@/components/ui/CommandMenu';
 import { CollegeSwitcher } from '@/components/common/CollegeSwitcher';
-import { RoleSwitcher } from '@/components/common/RoleSwitcher';
 import { NotificationService, MessageService } from '@/lib/services/api';
+
+const RoleSwitcher =
+  process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true'
+    ? dynamic(
+        () => import('@/components/common/RoleSwitcher').then((mod) => mod.RoleSwitcher),
+        { ssr: false }
+      )
+    : () => null;
 import {
   Compass,
   Target,
@@ -303,7 +311,7 @@ export const Navbar: React.FC = () => {
 
   return (
     <>
-      <header className="sticky top-0 z-40 w-full border-b ll-glass-nav transition-colors">
+      <header className="sticky top-0 z-40 w-full border-b ll-glass-nav pt-safe transition-colors">
         {isDemoMode && (
           <div className="bg-[#163D30] text-[#EEF3EC] px-4 py-1.5 text-xs border-b border-[#2A3830]">
             <div className="container mx-auto flex items-center justify-between gap-4">
@@ -317,11 +325,16 @@ export const Navbar: React.FC = () => {
           </div>
         )}
 
-        <div className="container mx-auto flex h-16 items-center justify-between px-4 sm:px-6 gap-4">
+        <div className="container mx-auto flex h-16 items-center justify-between px-3 sm:px-6 gap-2 sm:gap-4">
           {/* Left: Brand & Campus Scope */}
-          <div className="flex items-center gap-3 shrink-0">
-            <Link href="/" className="inline-flex items-center focus-visible:rounded-lg">
-              <LostLinkLogo variant="wordmark" size="md" />
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-0">
+            <Link href="/" className="inline-flex items-center min-h-[44px] focus-visible:rounded-lg">
+              <span className="hidden min-[360px]:inline-flex">
+                <LostLinkLogo variant="wordmark" size="md" />
+              </span>
+              <span className="inline-flex min-[360px]:hidden">
+                <LostLinkLogo variant="wordmark" size="sm" />
+              </span>
             </Link>
 
             {isSignedIn && !isStaffUser && multiUniversityEnabled && (
@@ -353,7 +366,7 @@ export const Navbar: React.FC = () => {
                   key={link.href}
                   href={link.href}
                   aria-current={active ? 'page' : undefined}
-                  className={`relative px-3.5 py-2 rounded-xl text-[14px] font-medium transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                  className={`relative px-2.5 lg:px-3.5 py-2 rounded-xl text-[14px] font-medium transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
                     active
                       ? 'bg-[var(--ll-surface)] text-[#163D30] dark:text-[#DAF69A] border border-[var(--ll-border)] font-semibold'
                       : 'text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)]'
@@ -375,7 +388,7 @@ export const Navbar: React.FC = () => {
           </nav>
 
           {/* Right: Actions */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             {isSignedIn ? (
               <>
                 <button
@@ -402,11 +415,11 @@ export const Navbar: React.FC = () => {
                 <Link
                   href="/notifications"
                   aria-label={`Notifications${unreadNotifications > 0 ? ` (${unreadNotifications} unread)` : ''}`}
-                  className="relative h-10 w-10 rounded-xl flex items-center justify-center text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors"
+                  className="relative h-11 w-11 sm:h-10 sm:w-10 rounded-xl flex items-center justify-center text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors"
                 >
                   <Bell className="w-4 h-4" />
                   {unreadNotifications > 0 && (
-                    <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#B45309] dark:bg-[#DAF69A]" />
+                    <span className="absolute top-2.5 right-2.5 sm:top-2 sm:right-2 w-2 h-2 rounded-full bg-[#B45309] dark:bg-[#DAF69A]" />
                   )}
                 </Link>
 
@@ -415,7 +428,7 @@ export const Navbar: React.FC = () => {
                 <Link
                   href="/profile"
                   aria-label="Your profile"
-                  className="h-10 w-10 rounded-xl bg-[#163D30] dark:bg-[#DAF69A] text-white dark:text-[#102F25] font-display font-bold text-sm flex items-center justify-center hover:opacity-90 transition-opacity"
+                  className="h-11 w-11 sm:h-10 sm:w-10 rounded-xl bg-[#163D30] dark:bg-[#DAF69A] text-white dark:text-[#102F25] font-display font-bold text-sm flex items-center justify-center hover:opacity-90 transition-opacity"
                 >
                   {(user?.name || 'S').charAt(0).toUpperCase()}
                 </Link>
@@ -425,7 +438,7 @@ export const Navbar: React.FC = () => {
                 <ThemeToggle />
                 <Link
                   href="/login"
-                  className="inline-flex items-center h-10 px-3.5 rounded-xl text-[14px] font-medium text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors"
+                  className="inline-flex items-center justify-center min-h-[44px] sm:h-10 px-3 sm:px-3.5 rounded-xl text-[14px] font-medium text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors whitespace-nowrap"
                 >
                   Sign in
                 </Link>
@@ -444,7 +457,7 @@ export const Navbar: React.FC = () => {
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={mobileMenuOpen}
-              className="md:hidden h-10 w-10 rounded-xl flex items-center justify-center text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors"
+              className="md:hidden h-11 w-11 rounded-xl flex items-center justify-center text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>

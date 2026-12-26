@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { CustodyStatusType, ItemCategory, ItemReport } from '@/types/report';
 import { ReportService, MessageService } from '@/lib/services/api';
+import { useCampusSync } from '@/hooks/useCampusSync';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { ClaimDetailSkeleton } from '@/components/common/LoadingSkeleton';
 import { ClaimForm } from '@/components/claims/ClaimForm';
@@ -129,34 +130,51 @@ function ItemDetailContent() {
     setEditPrivateNotes(loaded.privateEvidence?.privateNotes || '');
   }, []);
 
-  const loadItem = useCallback(async () => {
-    if (!id) return;
-    setIsLoading(true);
-    try {
-      const found = await ReportService.getReportById(id);
-      if (found) {
-        setItem(found);
-        setActiveImageIdx(0);
-        setFailedImages({});
-        populateEditForm(found);
-
-        const related = await ReportService.getReports({
-          category: found.category,
-          collegeId: found.collegeId,
-          limit: 6,
-        });
-        setSimilarItems(related.filter((r) => r.id !== found.id).slice(0, 3));
-      } else {
-        setItem(null);
+  const loadItem = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!id) return;
+      if (!options?.silent) {
+        setIsLoading(true);
       }
-    } finally {
-      setIsLoading(false);
-    }
-  }, [id, populateEditForm]);
+      try {
+        const found = await ReportService.getReportById(id);
+        if (found) {
+          setItem(found);
+          if (!options?.silent) {
+            setActiveImageIdx(0);
+            setFailedImages({});
+            populateEditForm(found);
+          }
+
+          const related = await ReportService.getReports({
+            category: found.category,
+            collegeId: found.collegeId,
+            limit: 6,
+          });
+          setSimilarItems(related.filter((r) => r.id !== found.id).slice(0, 3));
+        } else if (!options?.silent) {
+          setItem(null);
+        }
+      } finally {
+        if (!options?.silent) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [id, populateEditForm]
+  );
 
   useEffect(() => {
     void loadItem();
   }, [loadItem]);
+
+  useCampusSync({
+    tags: ['items', 'claims'],
+    enabled: Boolean(id),
+    pollIntervalMs: 25000,
+    pauseWhen: editDrawerOpen || claimModalOpen || flagModalOpen || closeConfirmOpen || archiveConfirmOpen,
+    onSync: () => loadItem({ silent: true }),
+  });
 
   const isOwner = Boolean(user?.id && item && user.id === item.reporterId);
   const isAdmin = Boolean(

@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme, ThemePreference } from '@/context/ThemeContext';
 import { useToast } from '@/context/ToastContext';
+import { invalidateSyncTags } from '@/lib/sync/clientSync';
+import { useCampusSync } from '@/hooks/useCampusSync';
 import { PageContainer } from '@/components/ui/PageShell';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/Tabs';
 import { Button } from '@/components/ui/Button';
@@ -107,6 +109,7 @@ function ProfileContent() {
 
   // Optional Browser Web Push State
   const [pushSupported, setPushSupported] = useState(false);
+  const [iosNeedsHomeScreenForPush, setIosNeedsHomeScreenForPush] = useState(false);
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushVapidKey, setPushVapidKey] = useState<string | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
@@ -132,26 +135,27 @@ function ProfileContent() {
     }
   }, [user]);
 
-  useEffect(() => {
-    let cancelled = false;
+  const loadAccountMetadata = useCallback(async (options?: { silent?: boolean }) => {
+    try {
+      const [meRes, prefRes] = await Promise.all([
+        fetch('/api/users/me', { cache: 'no-store' }).catch(() => null),
+        fetch('/api/notifications/preferences', { cache: 'no-store' }).catch(() => null),
+      ]);
 
-    fetch('/api/users/me', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.user) {
+      if (meRes && meRes.ok) {
+        const data = await meRes.json().catch(() => null);
+        if (data?.user) {
           setHasPassword(Boolean(data.user.hasPassword));
           if (data.user.mustChangePassword) {
             setMustChangePassword(true);
             setActiveTab('security');
           }
         }
-      })
-      .catch(() => {});
+      }
 
-    fetch('/api/notifications/preferences', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.preferences) {
+      if (prefRes && prefRes.ok) {
+        const data = await prefRes.json().catch(() => null);
+        if (data?.preferences) {
           setNotifPrefs({
             emailMatches: Boolean(data.preferences.emailMatches),
             emailClaims: Boolean(data.preferences.emailClaims),
@@ -160,34 +164,55 @@ function ProfileContent() {
             emailMembership: data.preferences.emailMembership ?? true,
           });
         }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setLoadingNotifPrefs(false);
-      });
+      }
+    } finally {
+      if (!options?.silent) {
+        setLoadingNotifPrefs(false);
+      }
+    }
+  }, []);
 
-    if (
-      typeof window !== 'undefined' &&
-      'Notification' in window &&
-      'serviceWorker' in navigator &&
-      'PushManager' in window
-    ) {
-      setPushSupported(true);
-      fetch('/api/notifications/push')
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (!cancelled && data) {
-            setPushSubscribed(Boolean(data.subscribed));
-            setPushVapidKey(typeof data.vapidPublicKey === 'string' ? data.vapidPublicKey : null);
-          }
-        })
-        .catch(() => {});
+  useEffect(() => {
+    let cancelled = false;
+    void loadAccountMetadata();
+
+    if (typeof window !== 'undefined') {
+      const ua = window.navigator.userAgent;
+      const isIos = /iPhone|iPad|iPod/i.test(ua);
+      const isStandalone =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+
+      if ('Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window) {
+        setPushSupported(true);
+        setIosNeedsHomeScreenForPush(false);
+        fetch('/api/notifications/push', { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (!cancelled && data) {
+              setPushSubscribed(Boolean(data.subscribed));
+              setPushVapidKey(typeof data.vapidPublicKey === 'string' ? data.vapidPublicKey : null);
+            }
+          })
+          .catch(() => {});
+      } else if (isIos && !isStandalone) {
+        setIosNeedsHomeScreenForPush(true);
+      }
     }
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadAccountMetadata]);
+
+  useCampusSync({
+    tags: ['profile', 'notifications', 'membership', 'auth'],
+    enabled: Boolean(user),
+    pauseWhen: isSavingProfile || isSavingPassword || Boolean(savingNotifKey) || mfaBusy || deleteModalOpen,
+    onSync: async () => {
+      await Promise.all([refreshUser(), loadAccountMetadata({ silent: true })]);
+    },
+  });
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -218,6 +243,7 @@ function ProfileContent() {
         return;
       }
 
+      invalidateSyncTags(['profile', 'auth']);
       await refreshUser();
       success('Profile saved', 'Your account and academic details have been updated.');
     } catch {
@@ -285,6 +311,7 @@ function ProfileContent() {
         error('Could not save preference', data.error || 'Please try again.');
         return;
       }
+      invalidateSyncTags(['notifications']);
       success('Preference saved', 'Notification preference updated.');
     } catch {
       setNotifPrefs((prev) => ({ ...prev, [key]: !nextValue }));
@@ -953,7 +980,7 @@ function ProfileContent() {
                 })}
               </div>
 
-              {pushSupported && (
+              {pushSupported ? (
                 <div className="pt-4 border-t border-[var(--ll-border)] flex items-center justify-between gap-4">
                   <div>
                     <p className="text-[14px] font-semibold text-[var(--ll-ink)]">
@@ -974,7 +1001,16 @@ function ProfileContent() {
                     {pushSubscribed ? 'Disable' : 'Enable'}
                   </Button>
                 </div>
-              )}
+              ) : iosNeedsHomeScreenForPush ? (
+                <div className="pt-4 border-t border-[var(--ll-border)]">
+                  <p className="text-[14px] font-semibold text-[var(--ll-ink)]">
+                    Browser push alerts on iPhone and iPad
+                  </p>
+                  <p className="text-[13px] text-[var(--ll-ink-muted)] mt-0.5">
+                    Add LostLink to your Home Screen from Safari Share to enable web push notifications on iOS 16.4+. Email and in-app alerts already work in Safari.
+                  </p>
+                </div>
+              ) : null}
             </div>
 
             {/* Appearance Theme Picker */}

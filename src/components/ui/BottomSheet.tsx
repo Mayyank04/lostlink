@@ -127,7 +127,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         tabIndex={-1}
         style={dragOffset > 0 ? { transform: `translateY(${dragOffset}px)` } : undefined}
         className={cn(
-          'll-sheet-enter relative z-10 w-full max-w-xl rounded-t-3xl border-t border-x border-[var(--ll-border)] bg-[var(--ll-surface)] shadow-hover flex flex-col max-h-[86vh] pb-safe focus:outline-none',
+          'll-sheet-enter relative z-10 w-full max-w-xl rounded-t-3xl border-t border-x border-[var(--ll-border)] bg-[var(--ll-surface)] shadow-hover flex flex-col max-h-[86dvh] pb-safe focus:outline-none',
           className
         )}
       >
@@ -156,7 +156,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close sheet"
-            className="h-10 w-10 rounded-xl flex items-center justify-center text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors shrink-0"
+            className="h-11 w-11 rounded-xl flex items-center justify-center text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>

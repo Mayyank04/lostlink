@@ -106,7 +106,7 @@ export const Modal: React.FC<ModalProps> = ({
         ref={modalRef}
         tabIndex={-1}
         className={cn(
-          'll-dialog-enter relative w-full rounded-2xl bg-[var(--ll-surface)] border border-[var(--ll-border)] shadow-hover overflow-hidden z-10 focus:outline-none flex flex-col max-h-[88vh]',
+          'll-dialog-enter relative w-full rounded-2xl bg-[var(--ll-surface)] border border-[var(--ll-border)] shadow-hover overflow-hidden z-10 focus:outline-none flex flex-col max-h-[88dvh] pb-safe',
           widthClasses
         )}
       >
@@ -127,7 +127,7 @@ export const Modal: React.FC<ModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl p-2 text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center"
+            className="rounded-xl p-2 text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center"
             aria-label="Close dialog"
           >
             <X className="w-5 h-5" />

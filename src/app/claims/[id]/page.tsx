@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { ClaimRequest, ClaimStatus, isHandoverReadyStatus } from '@/types/claim';
 import { ClaimService, MessageService } from '@/lib/services/api';
+import { useCampusSync } from '@/hooks/useCampusSync';
 import { ClaimStatusTimeline } from '@/components/claims/ClaimStatusTimeline';
 import { HandoverModal } from '@/components/claims/HandoverModal';
 import { PhotoUploader } from '@/components/reports/PhotoUploader';
@@ -101,22 +102,49 @@ export default function ClaimDetailPage() {
   const [supplementalImages, setSupplementalImages] = useState<string[]>([]);
   const [disputeReason, setDisputeReason] = useState('');
 
-  const loadClaim = useCallback(async () => {
-    if (!id) return;
-    setIsLoading(true);
-    try {
-      const data = await ClaimService.getClaimById(id);
-      setClaim(data);
-    } catch {
-      setClaim(null);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [id]);
+  const loadClaim = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!id) return;
+      if (!options?.silent) {
+        setIsLoading(true);
+      }
+      try {
+        const data = await ClaimService.getClaimById(id);
+        if (data || !options?.silent) {
+          setClaim(data);
+        }
+      } catch {
+        if (!options?.silent) {
+          setClaim(null);
+        }
+      } finally {
+        if (!options?.silent) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [id]
+  );
 
   useEffect(() => {
     void loadClaim();
   }, [loadClaim]);
+
+  const anyModalOpen =
+    handoverModalOpen ||
+    rejectModalOpen ||
+    requestEvidenceModalOpen ||
+    addEvidenceModalOpen ||
+    disputeModalOpen ||
+    cancelModalOpen;
+
+  useCampusSync({
+    tags: ['claims', 'items'],
+    enabled: Boolean(id),
+    pollIntervalMs: 15000,
+    pauseWhen: anyModalOpen || isUpdating,
+    onSync: () => loadClaim({ silent: true }),
+  });
 
   if (isLoading) {
     return (

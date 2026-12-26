@@ -5,6 +5,7 @@ import {
   NotificationType,
 } from '@/types/notification';
 import { emitCountsUpdated } from './messages.client';
+import { dedupedFetch, invalidateSyncTags } from '@/lib/sync/clientSync';
 
 export interface NotificationsPageResult {
   notifications: NotificationItem[];
@@ -56,33 +57,39 @@ export const NotificationService = {
     if (options?.collegeId) params.set('collegeId', options.collegeId);
     const qs = params.toString() ? `?${params.toString()}` : '';
 
-    const res = await fetch(`/api/notifications${qs}`, { cache: 'no-store' });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || 'Could not load notifications');
-    }
-    const data = await res.json();
-    const list: NotificationItem[] = Array.isArray(data.notifications)
-      ? data.notifications.map((n: any) => ({
-          id: n.id,
-          userId,
-          collegeId: n.collegeId || null,
-          type: mapNotificationType(n.type),
-          title: n.title,
-          message: n.message || n.body || '',
-          resourceId: n.resourceId || null,
-          linkUrl: n.linkUrl || '/dashboard',
-          isRead: Boolean(n.isRead),
-          createdAt: n.createdAt,
-        }))
-      : [];
+    return dedupedFetch(
+      `notifications:page:${userId}:${qs}`,
+      async () => {
+        const res = await fetch(`/api/notifications${qs}`, { cache: 'no-store' });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || 'Could not load notifications');
+        }
+        const data = await res.json();
+        const list: NotificationItem[] = Array.isArray(data.notifications)
+          ? data.notifications.map((n: any) => ({
+              id: n.id,
+              userId,
+              collegeId: n.collegeId || null,
+              type: mapNotificationType(n.type),
+              title: n.title,
+              message: n.message || n.body || '',
+              resourceId: n.resourceId || null,
+              linkUrl: n.linkUrl || '/dashboard',
+              isRead: Boolean(n.isRead),
+              createdAt: n.createdAt,
+            }))
+          : [];
 
-    return {
-      notifications: list,
-      unreadCount: Number(data.unreadCount || 0),
-      nextCursor: data.nextCursor || null,
-      hasMore: Boolean(data.hasMore),
-    };
+        return {
+          notifications: list,
+          unreadCount: Number(data.unreadCount || 0),
+          nextCursor: data.nextCursor || null,
+          hasMore: Boolean(data.hasMore),
+        };
+      },
+      { ttlMs: 2500, tags: ['notifications'] }
+    );
   },
 
   async getNotifications(userId: string): Promise<NotificationItem[]> {
@@ -102,6 +109,7 @@ export const NotificationService = {
         body: JSON.stringify({ isRead }),
       });
       if (res.ok) {
+        invalidateSyncTags(['notifications']);
         emitCountsUpdated();
         return true;
       }
@@ -116,6 +124,7 @@ export const NotificationService = {
       const qs = collegeId ? `?collegeId=${encodeURIComponent(collegeId)}` : '';
       const res = await fetch(`/api/notifications/read-all${qs}`, { method: 'POST' });
       if (res.ok) {
+        invalidateSyncTags(['notifications']);
         emitCountsUpdated();
         return true;
       }
@@ -126,20 +135,26 @@ export const NotificationService = {
   },
 
   async getPreferences(): Promise<NotificationPreferencesState> {
-    const res = await fetch('/api/notifications/preferences', { cache: 'no-store' });
-    if (!res.ok) {
-      throw new Error('Could not load notification preferences');
-    }
-    const data = await res.json();
-    const p = data.preferences || {};
-    return {
-      emailMatches: p.emailMatches ?? true,
-      emailClaims: p.emailClaims ?? true,
-      emailMessages: p.emailMessages ?? true,
-      emailHandovers: p.emailHandovers ?? true,
-      emailMembership: p.emailMembership ?? true,
-      pushEnabled: p.pushEnabled ?? true,
-    };
+    return dedupedFetch(
+      'notifications:preferences',
+      async () => {
+        const res = await fetch('/api/notifications/preferences', { cache: 'no-store' });
+        if (!res.ok) {
+          throw new Error('Could not load notification preferences');
+        }
+        const data = await res.json();
+        const p = data.preferences || {};
+        return {
+          emailMatches: p.emailMatches ?? true,
+          emailClaims: p.emailClaims ?? true,
+          emailMessages: p.emailMessages ?? true,
+          emailHandovers: p.emailHandovers ?? true,
+          emailMembership: p.emailMembership ?? true,
+          pushEnabled: p.pushEnabled ?? true,
+        };
+      },
+      { ttlMs: 2500, tags: ['notifications'] }
+    );
   },
 
   async updatePreferences(
@@ -154,6 +169,7 @@ export const NotificationService = {
     if (!res.ok) {
       throw new Error(data.error || 'Could not update notification preferences');
     }
+    invalidateSyncTags(['notifications']);
     const p = data.preferences || {};
     return {
       emailMatches: p.emailMatches ?? true,

@@ -82,7 +82,7 @@ export const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputPro
             aria-invalid={Boolean(error) || undefined}
             aria-describedby={error ? errorId : helperText ? helperId : undefined}
             className={cn(
-              'flex h-11 w-full rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] px-3.5 pr-11 py-2 text-[15px] text-[var(--ll-ink)] placeholder:text-[var(--ll-ink-subtle)] hover:border-[var(--ll-border-strong)] focus:outline-none focus:ring-2 focus:ring-[var(--ll-ring)] focus:border-transparent transition-colors disabled:opacity-50',
+              'flex h-11 w-full rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] px-3.5 pr-11 py-2 text-[16px] sm:text-[15px] text-[var(--ll-ink)] placeholder:text-[var(--ll-ink-subtle)] hover:border-[var(--ll-border-strong)] focus:outline-none focus:ring-2 focus:ring-[var(--ll-ring)] focus:border-transparent transition-colors disabled:opacity-50',
               error && 'border-[var(--ll-danger)] focus:ring-[var(--ll-danger)]',
               className
             )}

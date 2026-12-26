@@ -6,6 +6,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { MatchConfidenceTier, MatchResult } from '@/types/match';
 import { MatchingService } from '@/lib/services/api';
+import { useCampusSync } from '@/hooks/useCampusSync';
 import { MatchComparison } from '@/components/matching/MatchComparison';
 import { EmptyState } from '@/components/common/EmptyState';
 import { Button } from '@/components/ui/Button';
@@ -27,23 +28,39 @@ export default function MatchesPage() {
   const [isRecalculating, setIsRecalculating] = useState(false);
   const [busyByMatchId, setBusyByMatchId] = useState<Record<string, 'dismiss' | 'restore'>>({});
 
-  const fetchMatches = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const results = await MatchingService.getAllMatches(activeCollege?.id, {
-        includeDismissed: true,
-      });
-      setMatches(results);
-    } catch {
-      error('Unable to load matches', 'Please refresh and try again.');
-    } finally {
-      setIsLoading(false);
-    }
-  }, [activeCollege?.id, error]);
+  const fetchMatches = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setIsLoading(true);
+      }
+      try {
+        const results = await MatchingService.getAllMatches(activeCollege?.id, {
+          includeDismissed: true,
+        });
+        setMatches(results);
+      } catch {
+        if (!options?.silent) {
+          error('Unable to load matches', 'Please refresh and try again.');
+        }
+      } finally {
+        if (!options?.silent) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [activeCollege?.id, error]
+  );
 
   useEffect(() => {
     void fetchMatches();
   }, [fetchMatches]);
+
+  useCampusSync({
+    tags: ['matches', 'items', 'claims'],
+    pollIntervalMs: 30000,
+    pauseWhen: isRecalculating,
+    onSync: () => fetchMatches({ silent: true }),
+  });
 
   const handleRecalculate = async () => {
     setIsRecalculating(true);

@@ -1,4 +1,5 @@
 import { Conversation, Message } from '@/types/message';
+import { dedupedFetch, invalidateSyncTags } from '@/lib/sync/clientSync';
 
 export interface ConversationsPageResult {
   conversations: Conversation[];
@@ -96,22 +97,28 @@ export const MessageService = {
     if (options?.collegeId) params.set('collegeId', options.collegeId);
     const qs = params.toString() ? `?${params.toString()}` : '';
 
-    const res = await fetch(`/api/conversations${qs}`, { cache: 'no-store' });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || 'Could not load conversations');
-    }
-    const data = await res.json();
-    const list = Array.isArray(data.conversations) ? data.conversations.map(mapConversation) : [];
-    return {
-      conversations: list,
-      nextCursor: data.nextCursor || null,
-      hasMore: Boolean(data.hasMore),
-      totalUnread:
-        typeof data.totalUnread === 'number'
-          ? data.totalUnread
-          : list.reduce((acc: number, item: Conversation) => acc + item.unreadCount, 0),
-    };
+    return dedupedFetch(
+      `conversations:page:${qs}`,
+      async () => {
+        const res = await fetch(`/api/conversations${qs}`, { cache: 'no-store' });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || 'Could not load conversations');
+        }
+        const data = await res.json();
+        const list = Array.isArray(data.conversations) ? data.conversations.map(mapConversation) : [];
+        return {
+          conversations: list,
+          nextCursor: data.nextCursor || null,
+          hasMore: Boolean(data.hasMore),
+          totalUnread:
+            typeof data.totalUnread === 'number'
+              ? data.totalUnread
+              : list.reduce((acc: number, item: Conversation) => acc + item.unreadCount, 0),
+        };
+      },
+      { ttlMs: 2000, tags: ['messages'] }
+    );
   },
 
   async getConversations(_userId?: string): Promise<Conversation[]> {
@@ -211,6 +218,7 @@ export const MessageService = {
     }
 
     const d = data.data || data.message;
+    invalidateSyncTags(['messages', 'notifications']);
     emitCountsUpdated();
     return mapMessage({
       ...d,
@@ -241,6 +249,7 @@ export const MessageService = {
       throw new Error(data.error || 'Could not start conversation');
     }
     if (data.conversation?.id) {
+      invalidateSyncTags(['messages']);
       emitCountsUpdated();
       return {
         ...conv,
@@ -257,6 +266,7 @@ export const MessageService = {
         method: 'POST',
       });
       if (res.ok) {
+        invalidateSyncTags(['messages']);
         emitCountsUpdated();
       }
     } catch {
@@ -288,6 +298,7 @@ export const MessageService = {
           error: data.error || 'Could not update conversation block status',
         };
       }
+      invalidateSyncTags(['messages']);
       return {
         success: true,
         isBlocked: Boolean(data.isBlocked),

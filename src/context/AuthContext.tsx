@@ -3,8 +3,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { User, UserRole } from '@/types/user';
 import { College, Campus } from '@/types/college';
-import { MOCK_COLLEGES } from '@/data/colleges';
-import { MOCK_USERS } from '@/data/mockData';
 import {
   initStore,
   getActiveUserId,
@@ -15,6 +13,11 @@ import {
   subscribeToStore,
   resetDemoStore,
 } from '@/lib/storage/localStore';
+import {
+  setSyncUserScope,
+  purgeAllClientUserState,
+  subscribeSyncEvents,
+} from '@/lib/sync/clientSync';
 
 const EMPTY_COLLEGE: College = {
   id: '',
@@ -98,22 +101,43 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const IS_DEMO_ALLOWED =
   process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
 
+async function loadDemoFixtures(): Promise<{ users: User[]; colleges: College[] }> {
+  if (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true') {
+    const [{ MOCK_USERS }, { MOCK_COLLEGES }] = await Promise.all([
+      import('@/data/mockData'),
+      import('@/data/colleges'),
+    ]);
+    return { users: MOCK_USERS, colleges: MOCK_COLLEGES };
+  }
+  return { users: [], colleges: [] };
+}
+
+const PROTECTED_PREFIXES = [
+  '/dashboard',
+  '/campus/',
+  '/discover',
+  '/report/',
+  '/items/',
+  '/matches',
+  '/claims',
+  '/messages',
+  '/notifications',
+  '/profile',
+  '/settings',
+  '/college-admin',
+  '/platform-admin',
+];
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [collegesList, setCollegesList] = useState<College[]>(
-    IS_DEMO_ALLOWED ? MOCK_COLLEGES : []
-  );
-  const [activeCollege, setActiveCollege] = useState<College>(
-    IS_DEMO_ALLOWED ? MOCK_COLLEGES[0] : EMPTY_COLLEGE
-  );
-  const [activeCampus, setActiveCampus] = useState<Campus | null>(
-    IS_DEMO_ALLOWED ? MOCK_COLLEGES[0].campuses[0] : null
-  );
+  const [collegesList, setCollegesList] = useState<College[]>([]);
+  const [activeCollege, setActiveCollege] = useState<College>(EMPTY_COLLEGE);
+  const [activeCampus, setActiveCampus] = useState<Campus | null>(null);
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [serverAuthenticated, setServerAuthenticated] = useState(false);
   const [isLoadingSession, setIsLoadingSession] = useState(true);
   const [institutionStatus, setInstitutionStatus] = useState<'loading' | 'ready' | 'unavailable'>(
-    IS_DEMO_ALLOWED ? 'ready' : 'loading'
+    'loading'
   );
 
   const checkServerSession = useCallback(async (knownColleges?: College[]): Promise<boolean> => {
@@ -162,6 +186,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               catalog.find((c) => c.id === verifiedMembership?.collegeId) || catalog[0];
           }
 
+          setSyncUserScope(u.id);
           setCurrentUser({
             id: u.id,
             name: u.name,
@@ -205,6 +230,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setServerAuthenticated(true);
           return true;
         }
+        setSyncUserScope(null);
+        setCurrentUser(null);
+      }
+      if (res.status === 401 || res.status === 403) {
+        setSyncUserScope(null);
+        setCurrentUser(null);
       }
     } catch {
       // Session unauthenticated or transient network issue
@@ -229,21 +260,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const cId = getActiveCollegeId();
       if (!uId) return;
 
-      const foundUser = MOCK_USERS.find((u) => u.id === uId);
-      if (!foundUser) return;
-      const foundCollege =
-        MOCK_COLLEGES.find((c) => c.id === cId) || MOCK_COLLEGES[0];
+      void loadDemoFixtures().then(({ users, colleges }) => {
+        if (!active) return;
+        const foundUser = users.find((u) => u.id === uId);
+        if (!foundUser) return;
+        const foundCollege = colleges.find((c) => c.id === cId) || colleges[0] || EMPTY_COLLEGE;
 
-      setCurrentUser(foundUser);
-      setActiveCollege(foundCollege);
-      setIsDemoMode(true);
+        setSyncUserScope(foundUser.id);
+        setCurrentUser(foundUser);
+        setActiveCollege(foundCollege);
+        setIsDemoMode(true);
 
-      if (foundUser.campusId) {
-        const camp = foundCollege.campuses?.find((c) => c.id === foundUser.campusId);
-        setActiveCampus(camp || foundCollege.campuses?.[0] || null);
-      } else {
-        setActiveCampus(foundCollege.campuses?.[0] || null);
-      }
+        if (foundUser.campusId) {
+          const camp = foundCollege.campuses?.find((c) => c.id === foundUser.campusId);
+          setActiveCampus(camp || foundCollege.campuses?.[0] || null);
+        } else {
+          setActiveCampus(foundCollege.campuses?.[0] || null);
+        }
+      });
     };
 
     const bootstrap = async () => {
@@ -307,6 +341,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setInstitutionStatus('unavailable');
         }
         if (IS_DEMO_ALLOWED) {
+          const { colleges: demoColleges } = await loadDemoFixtures();
+          if (!active) return;
+          if (loadedColleges.length === 0 && demoColleges.length > 0) {
+            setCollegesList(demoColleges);
+            if (!preferredCollege) {
+              setActiveCollege(demoColleges[0]);
+              setActiveCampus(demoColleges[0].campuses?.[0] || null);
+              setInstitutionStatus('ready');
+            }
+          }
           const uId = getActiveUserId();
           if (uId) {
             updateFromStorage();
@@ -328,25 +372,67 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     bootstrap();
 
-    const unsubscribe = IS_DEMO_ALLOWED ? subscribeToStore(updateFromStorage) : () => {};
+    const unsubscribeStore = IS_DEMO_ALLOWED ? subscribeToStore(updateFromStorage) : () => {};
+    const unsubscribeSync = subscribeSyncEvents({
+      onInvalidate: (tags) => {
+        if (
+          tags.includes('auth') ||
+          tags.includes('membership') ||
+          tags.includes('profile')
+        ) {
+          void checkServerSession();
+        }
+      },
+      onLogout: () => {
+        setCurrentUser(null);
+        setServerAuthenticated(false);
+        setIsDemoMode(false);
+        if (typeof window !== 'undefined') {
+          const path = window.location.pathname;
+          if (
+            PROTECTED_PREFIXES.some((prefix) => path.startsWith(prefix)) &&
+            !path.endsWith('/login')
+          ) {
+            window.location.href = '/login';
+          }
+        }
+      },
+    });
+
+    const handleOnline = () => {
+      void checkServerSession();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkServerSession();
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
       active = false;
-      unsubscribe();
+      unsubscribeStore();
+      unsubscribeSync();
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [checkServerSession]);
 
   const switchUser = async (userId: string) => {
     if (!IS_DEMO_ALLOWED) return;
-    const targetUser = MOCK_USERS.find((u) => u.id === userId);
+    const { users, colleges } = await loadDemoFixtures();
+    const targetUser = users.find((u) => u.id === userId);
     if (!targetUser) return;
 
+    setSyncUserScope(targetUser.id);
     setActiveUserId(targetUser.id);
     setActiveCollegeId(targetUser.collegeId);
     setCurrentUser(targetUser);
 
     const targetCollege =
       collegesList.find((c) => c.id === targetUser.collegeId) ||
-      MOCK_COLLEGES.find((c) => c.id === targetUser.collegeId) ||
+      colleges.find((c) => c.id === targetUser.collegeId) ||
       EMPTY_COLLEGE;
     setActiveCollege(targetCollege);
     if (targetUser.campusId) {
@@ -359,10 +445,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const switchRole = (newRole: UserRole) => {
     if (!IS_DEMO_ALLOWED) return;
-    const roleUser = MOCK_USERS.find((u) => u.role === newRole);
-    if (roleUser) {
-      switchUser(roleUser.id);
-    }
+    void loadDemoFixtures().then(({ users }) => {
+      const roleUser = users.find((u) => u.role === newRole);
+      if (roleUser) {
+        void switchUser(roleUser.id);
+      }
+    });
   };
 
   const switchCollege = (collegeId: string) => {
@@ -385,12 +473,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const loginAs = (email: string) => {
     if (!IS_DEMO_ALLOWED) return false;
-    const found = MOCK_USERS.find((u) => u.email.toLowerCase() === email.toLowerCase());
-    if (found) {
-      switchUser(found.id);
-      return true;
-    }
-    return false;
+    void loadDemoFixtures().then(({ users }) => {
+      const found = users.find((u) => u.email.toLowerCase() === email.toLowerCase());
+      if (found) {
+        void switchUser(found.id);
+      }
+    });
+    return true;
   };
 
   const login = async (
@@ -517,13 +606,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // Proceed with local cleanup even if network fails
     }
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      try {
-        navigator.serviceWorker.controller?.postMessage({ type: 'CLEAR_USER_CACHE' });
-      } catch {
-        // Ignore service worker postMessage errors
-      }
-    }
+    purgeAllClientUserState({ broadcastLogout: true });
     clearActiveUserAndCollege();
     setCurrentUser(null);
     setServerAuthenticated(false);

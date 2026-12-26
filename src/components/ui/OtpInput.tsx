@@ -123,7 +123,7 @@ export const OtpInput: React.FC<OtpInputProps> = ({
         role="group"
         aria-label={label}
         aria-describedby={describedBy}
-        className="grid grid-cols-6 gap-2 sm:gap-2.5"
+        className="grid grid-cols-6 gap-1.5 sm:gap-2.5"
       >
         {digits.map((digit, index) => (
           <input

@@ -9,6 +9,7 @@ import { ItemReport } from '@/types/report';
 import { MatchResult } from '@/types/match';
 import { ClaimRequest } from '@/types/claim';
 import { ReportService, MatchingService, ClaimService } from '@/lib/services/api';
+import { useCampusSync } from '@/hooks/useCampusSync';
 import { PageContainer } from '@/components/ui/PageShell';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Button } from '@/components/ui/Button';
@@ -126,14 +127,16 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({ collegeOverr
       user.membershipStatus !== 'VERIFIED'
   );
 
-  const loadWorkspaceData = useCallback(async () => {
+  const loadWorkspaceData = useCallback(async (options?: { silent?: boolean }) => {
     if (!user) return;
     if (isMembershipPendingOrBlocked) {
       setIsLoading(false);
       return;
     }
 
-    setIsLoading(true);
+    if (!options?.silent) {
+      setIsLoading(true);
+    }
     try {
       const [userReports, recentFeed, allMatches, claims] = await Promise.all([
         ReportService.getMyReports(),
@@ -166,13 +169,23 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({ collegeOverr
     } catch {
       // Keep previously loaded workspace state
     } finally {
-      setIsLoading(false);
+      if (!options?.silent) {
+        setIsLoading(false);
+      }
     }
   }, [user, resolvedCollegeId, isMembershipPendingOrBlocked]);
 
   useEffect(() => {
     void loadWorkspaceData();
   }, [loadWorkspaceData]);
+
+  useCampusSync({
+    tags: ['items', 'matches', 'claims', 'membership'],
+    enabled: Boolean(user && !isMembershipPendingOrBlocked),
+    pollIntervalMs: 30000,
+    pauseWhen: Boolean(closingReportId),
+    onSync: () => loadWorkspaceData({ silent: true }),
+  });
 
   const handleQuickSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();

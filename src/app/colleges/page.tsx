@@ -147,8 +147,8 @@ function CollegesPageContent() {
 
   // Initial location load
   useEffect(() => {
-    loadLocations(country, state);
-  }, []);
+    void loadLocations(initialCountry, initialState);
+  }, [loadLocations, initialCountry, initialState]);
 
   // Fetch search results with race-condition protection
   const fetchColleges = useCallback(async () => {

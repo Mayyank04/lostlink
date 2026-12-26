@@ -1,5 +1,6 @@
 import { ItemReport, ReportFilterOptions, ItemCategory, ItemStatus } from '@/types/report';
 import { getStoredReports, saveReport, deleteReport } from '@/lib/storage/localStore';
+import { dedupedFetch, invalidateSyncTags } from '@/lib/sync/clientSync';
 
 const IS_DEMO_ALLOWED =
   process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
@@ -223,36 +224,51 @@ export const ReportService = {
       }
       params.append('limit', String(requestedLimit));
 
-      const res = await fetch(`/api/items?${params.toString()}`, { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.items)) {
-          const mapped: ItemReport[] = data.items.map(mapDbItemToReport);
-          const total =
-            typeof data.pagination?.total === 'number'
-              ? data.pagination.total
-              : typeof data.total === 'number'
-              ? data.total
-              : mapped.length;
-          const limit =
-            typeof data.pagination?.limit === 'number' ? data.pagination.limit : requestedLimit;
-          const page =
-            typeof data.pagination?.page === 'number' ? data.pagination.page : requestedPage;
-          const totalPages =
-            typeof data.pagination?.totalPages === 'number'
-              ? data.pagination.totalPages
-              : Math.max(1, Math.ceil(total / limit));
+      const queryString = params.toString();
+      return await dedupedFetch(
+        `items:page:${queryString}`,
+        async () => {
+          const res = await fetch(`/api/items?${queryString}`, { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.items)) {
+              const mapped: ItemReport[] = data.items.map(mapDbItemToReport);
+              const total =
+                typeof data.pagination?.total === 'number'
+                  ? data.pagination.total
+                  : typeof data.total === 'number'
+                  ? data.total
+                  : mapped.length;
+              const limit =
+                typeof data.pagination?.limit === 'number' ? data.pagination.limit : requestedLimit;
+              const page =
+                typeof data.pagination?.page === 'number' ? data.pagination.page : requestedPage;
+              const totalPages =
+                typeof data.pagination?.totalPages === 'number'
+                  ? data.pagination.totalPages
+                  : Math.max(1, Math.ceil(total / limit));
 
+              return {
+                items: mapped,
+                nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null,
+                total,
+                page,
+                limit,
+                totalPages,
+              };
+            }
+          }
           return {
-            items: mapped,
-            nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null,
-            total,
-            page,
-            limit,
-            totalPages,
+            items: [],
+            nextCursor: null,
+            total: 0,
+            page: requestedPage,
+            limit: requestedLimit,
+            totalPages: 1,
           };
-        }
-      }
+        },
+        { ttlMs: 3000, tags: ['items'] }
+      );
     } catch (e) {
       if (!IS_DEMO_ALLOWED) {
         console.warn('Unable to load items from API:', e);
@@ -288,30 +304,43 @@ export const ReportService = {
 
   async getMyReports(): Promise<ItemReport[]> {
     try {
-      const res = await fetch('/api/users/me/items', { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.items)) {
-          return data.items.map(mapDbItemToReport);
-        }
-      }
+      return await dedupedFetch(
+        'items:mine',
+        async () => {
+          const res = await fetch('/api/users/me/items', { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.items)) {
+              return data.items.map(mapDbItemToReport);
+            }
+          }
+          return [];
+        },
+        { ttlMs: 3000, tags: ['items'] }
+      );
     } catch {
-      // ignore
+      return [];
     }
-    return [];
   },
 
   async getReportById(id: string): Promise<ItemReport | null> {
     try {
-      const res = await fetch(`/api/items/${encodeURIComponent(id)}`, { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.item) {
-          return mapDbItemToReport(data.item);
-        }
-      }
-      if (!IS_DEMO_ALLOWED) {
-        return null;
+      const serverItem = await dedupedFetch(
+        `items:detail:${id}`,
+        async () => {
+          const res = await fetch(`/api/items/${encodeURIComponent(id)}`, { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.item) {
+              return mapDbItemToReport(data.item);
+            }
+          }
+          return null;
+        },
+        { ttlMs: 2500, tags: ['items'] }
+      );
+      if (serverItem || !IS_DEMO_ALLOWED) {
+        return serverItem;
       }
     } catch {
       if (!IS_DEMO_ALLOWED) return null;
@@ -362,6 +391,7 @@ export const ReportService = {
         throw new Error(data.error || 'Failed to submit item report to server');
       }
 
+      invalidateSyncTags(['items', 'matches']);
       if (data.item) {
         return mapDbItemToReport(data.item);
       }
@@ -429,8 +459,11 @@ export const ReportService = {
         if (!IS_DEMO_ALLOWED) {
           throw new Error(data.error || 'Failed to update item report');
         }
-      } else if (data.item) {
-        return mapDbItemToReport(data.item);
+      } else {
+        invalidateSyncTags(['items', 'matches']);
+        if (data.item) {
+          return mapDbItemToReport(data.item);
+        }
       }
     } catch (e: unknown) {
       if (!IS_DEMO_ALLOWED) throw e;
@@ -456,6 +489,7 @@ export const ReportService = {
           throw new Error(data.error || 'Failed to archive report');
         }
       } else {
+        invalidateSyncTags(['items', 'matches']);
         return true;
       }
     } catch (e: unknown) {

@@ -120,14 +120,14 @@ export function CollegeAdminShell<T extends string>({
   return (
     <div className="min-h-screen flex flex-col bg-[var(--ll-bg)] text-[var(--ll-ink)]">
       {/* Dedicated Institutional Operations Bar */}
-      <header className="sticky top-0 z-40 border-b border-[var(--ll-border)] ll-glass-nav">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+      <header className="sticky top-0 z-40 border-b border-[var(--ll-border)] ll-glass-nav pt-safe">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open university administration menu"
-              className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] shrink-0"
+              className="lg:hidden inline-flex items-center justify-center w-11 h-11 sm:w-10 sm:h-10 rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] shrink-0"
             >
               <Menu className="w-5 h-5" aria-hidden="true" />
             </button>

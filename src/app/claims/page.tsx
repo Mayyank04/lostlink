@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { ClaimRequest, ClaimStatus, isHandoverReadyStatus } from '@/types/claim';
 import { ItemReport } from '@/types/report';
 import { ClaimService, ReportService } from '@/lib/services/api';
+import { useCampusSync } from '@/hooks/useCampusSync';
 import { HandoverModal } from '@/components/claims/HandoverModal';
 import { ClaimForm } from '@/components/claims/ClaimForm';
 import { CategoryVisualFallback } from '@/components/items/ItemCard';
@@ -99,21 +100,36 @@ function ClaimsContent() {
   const [handoverClaim, setHandoverClaim] = useState<ClaimRequest | null>(null);
   const [initiateFoundReport, setInitiateFoundReport] = useState<ItemReport | null>(null);
 
-  const fetchClaims = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const all = await ClaimService.getClaims({
-        collegeId: role === 'platform_admin' ? undefined : activeCollege?.id || undefined,
-      });
-      setClaims(all);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [activeCollege?.id, role]);
+  const fetchClaims = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setIsLoading(true);
+      }
+      try {
+        const all = await ClaimService.getClaims({
+          collegeId: role === 'platform_admin' ? undefined : activeCollege?.id || undefined,
+        });
+        setClaims(all);
+      } finally {
+        if (!options?.silent) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [activeCollege?.id, role]
+  );
 
   useEffect(() => {
     void fetchClaims();
   }, [user?.id, fetchClaims]);
+
+  useCampusSync({
+    tags: ['claims', 'items'],
+    enabled: Boolean(user?.id),
+    pollIntervalMs: 15000,
+    pauseWhen: Boolean(handoverClaim || initiateFoundReport),
+    onSync: () => fetchClaims({ silent: true }),
+  });
 
   // Support deep-link from Matches (?initiateFoundId=...&lostId=...)
   useEffect(() => {

@@ -5,8 +5,9 @@ import { ClaimRequest } from '@/types/claim';
 import { Conversation, Message } from '@/types/message';
 import { NotificationItem } from '@/types/notification';
 import { User } from '@/types/user';
-import { MOCK_REPORTS, MOCK_CLAIMS, MOCK_CONVERSATIONS, MOCK_MESSAGES, MOCK_NOTIFICATIONS, MOCK_USERS } from '@/data/mockData';
-import { MOCK_COLLEGES } from '@/data/colleges';
+
+const IS_DEMO_ALLOWED =
+  process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
 
 const STORAGE_KEYS = {
   REPORTS: 'lostlink_reports_v2',
@@ -38,63 +39,69 @@ export function subscribeToStore(listener: Listener): () => void {
   };
 }
 
-// Helper to safely get from localStorage
 function getItem<T>(key: string, defaultValue: T): T {
   if (typeof window === 'undefined') return defaultValue;
   try {
     const item = window.localStorage.getItem(key);
     return item ? JSON.parse(item) : defaultValue;
-  } catch (error) {
-    console.error(`Error reading ${key} from localStorage:`, error);
+  } catch {
     return defaultValue;
   }
 }
 
-// Helper to safely set in localStorage
 function setItem<T>(key: string, value: T): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
     notifyListeners();
-  } catch (error) {
-    console.error(`Error writing ${key} to localStorage:`, error);
+  } catch {
+    // Ignore storage quota errors
   }
 }
 
-// Initialize storage with demo fixtures if not present
+/**
+ * Initializes local demo fixtures strictly when local development demo mode is enabled.
+ * In production builds, Webpack dead-code-eliminates `@/data/mockData` completely (Fixes A-14).
+ */
 export function initStore(): void {
-  if (typeof window === 'undefined') return;
-
-  if (!window.localStorage.getItem(STORAGE_KEYS.REPORTS)) {
-    setItem(STORAGE_KEYS.REPORTS, MOCK_REPORTS);
-  }
-  if (!window.localStorage.getItem(STORAGE_KEYS.CLAIMS)) {
-    setItem(STORAGE_KEYS.CLAIMS, MOCK_CLAIMS);
-  }
-  if (!window.localStorage.getItem(STORAGE_KEYS.CONVERSATIONS)) {
-    setItem(STORAGE_KEYS.CONVERSATIONS, MOCK_CONVERSATIONS);
-  }
-  if (!window.localStorage.getItem(STORAGE_KEYS.MESSAGES)) {
-    setItem(STORAGE_KEYS.MESSAGES, MOCK_MESSAGES);
-  }
-  if (!window.localStorage.getItem(STORAGE_KEYS.NOTIFICATIONS)) {
-    setItem(STORAGE_KEYS.NOTIFICATIONS, MOCK_NOTIFICATIONS);
+  if (typeof window === 'undefined' || !IS_DEMO_ALLOWED) return;
+  if (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true') {
+    void import('@/data/mockData').then((mod) => {
+      if (!window.localStorage.getItem(STORAGE_KEYS.REPORTS)) {
+        setItem(STORAGE_KEYS.REPORTS, mod.MOCK_REPORTS);
+      }
+      if (!window.localStorage.getItem(STORAGE_KEYS.CLAIMS)) {
+        setItem(STORAGE_KEYS.CLAIMS, mod.MOCK_CLAIMS);
+      }
+      if (!window.localStorage.getItem(STORAGE_KEYS.CONVERSATIONS)) {
+        setItem(STORAGE_KEYS.CONVERSATIONS, mod.MOCK_CONVERSATIONS);
+      }
+      if (!window.localStorage.getItem(STORAGE_KEYS.MESSAGES)) {
+        setItem(STORAGE_KEYS.MESSAGES, mod.MOCK_MESSAGES);
+      }
+      if (!window.localStorage.getItem(STORAGE_KEYS.NOTIFICATIONS)) {
+        setItem(STORAGE_KEYS.NOTIFICATIONS, mod.MOCK_NOTIFICATIONS);
+      }
+    });
   }
 }
 
-// Reset store to default demo fixtures
 export function resetDemoStore(): void {
-  if (typeof window === 'undefined') return;
-  setItem(STORAGE_KEYS.REPORTS, MOCK_REPORTS);
-  setItem(STORAGE_KEYS.CLAIMS, MOCK_CLAIMS);
-  setItem(STORAGE_KEYS.CONVERSATIONS, MOCK_CONVERSATIONS);
-  setItem(STORAGE_KEYS.MESSAGES, MOCK_MESSAGES);
-  setItem(STORAGE_KEYS.NOTIFICATIONS, MOCK_NOTIFICATIONS);
-  setItem(STORAGE_KEYS.ACTIVE_USER_ID, 'user-maya');
-  setItem(STORAGE_KEYS.ACTIVE_COLLEGE_ID, 'college-apex');
+  if (typeof window === 'undefined' || !IS_DEMO_ALLOWED) return;
+  if (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true') {
+    void import('@/data/mockData').then((mod) => {
+      setItem(STORAGE_KEYS.REPORTS, mod.MOCK_REPORTS);
+      setItem(STORAGE_KEYS.CLAIMS, mod.MOCK_CLAIMS);
+      setItem(STORAGE_KEYS.CONVERSATIONS, mod.MOCK_CONVERSATIONS);
+      setItem(STORAGE_KEYS.MESSAGES, mod.MOCK_MESSAGES);
+      setItem(STORAGE_KEYS.NOTIFICATIONS, mod.MOCK_NOTIFICATIONS);
+      setItem(STORAGE_KEYS.ACTIVE_USER_ID, 'user-maya');
+      setItem(STORAGE_KEYS.ACTIVE_COLLEGE_ID, 'college-apex');
+    });
+  }
 }
 
-// Active User & College helpers
+// Active User & College helpers (kept synchronous for local-dev tests and clean logout)
 export function getActiveUserId(): string | null {
   return getItem<string | null>(STORAGE_KEYS.ACTIVE_USER_ID, null);
 }
@@ -118,16 +125,20 @@ export function clearActiveUserAndCollege(): void {
   notifyListeners();
 }
 
-export function getUsers(): User[] {
-  return MOCK_USERS;
+export async function getUsers(): Promise<User[]> {
+  if (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true') {
+    const mod = await import('@/data/mockData');
+    return mod.MOCK_USERS;
+  }
+  return [];
 }
 
-// Reports store methods
 export function getStoredReports(): ItemReport[] {
-  return getItem<ItemReport[]>(STORAGE_KEYS.REPORTS, MOCK_REPORTS);
+  return getItem<ItemReport[]>(STORAGE_KEYS.REPORTS, []);
 }
 
 export function saveReport(report: ItemReport): void {
+  if (!IS_DEMO_ALLOWED) return;
   const reports = getStoredReports();
   const existingIndex = reports.findIndex((r) => r.id === report.id);
   if (existingIndex >= 0) {
@@ -139,16 +150,17 @@ export function saveReport(report: ItemReport): void {
 }
 
 export function deleteReport(id: string): void {
+  if (!IS_DEMO_ALLOWED) return;
   const reports = getStoredReports().filter((r) => r.id !== id);
   setItem(STORAGE_KEYS.REPORTS, reports);
 }
 
-// Claims store methods
 export function getStoredClaims(): ClaimRequest[] {
-  return getItem<ClaimRequest[]>(STORAGE_KEYS.CLAIMS, MOCK_CLAIMS);
+  return getItem<ClaimRequest[]>(STORAGE_KEYS.CLAIMS, []);
 }
 
 export function saveClaim(claim: ClaimRequest): void {
+  if (!IS_DEMO_ALLOWED) return;
   const claims = getStoredClaims();
   const existingIndex = claims.findIndex((c) => c.id === claim.id);
   if (existingIndex >= 0) {
@@ -159,21 +171,20 @@ export function saveClaim(claim: ClaimRequest): void {
   setItem(STORAGE_KEYS.CLAIMS, claims);
 }
 
-// Messages & Conversations store methods
 export function getStoredConversations(): Conversation[] {
-  return getItem<Conversation[]>(STORAGE_KEYS.CONVERSATIONS, MOCK_CONVERSATIONS);
+  return getItem<Conversation[]>(STORAGE_KEYS.CONVERSATIONS, []);
 }
 
 export function getStoredMessages(): Message[] {
-  return getItem<Message[]>(STORAGE_KEYS.MESSAGES, MOCK_MESSAGES);
+  return getItem<Message[]>(STORAGE_KEYS.MESSAGES, []);
 }
 
 export function saveMessage(message: Message): void {
+  if (!IS_DEMO_ALLOWED) return;
   const messages = getStoredMessages();
   messages.push(message);
   setItem(STORAGE_KEYS.MESSAGES, messages);
 
-  // Update conversation last message
   const conversations = getStoredConversations();
   const convIndex = conversations.findIndex((c) => c.id === message.conversationId);
   if (convIndex >= 0) {
@@ -184,23 +195,25 @@ export function saveMessage(message: Message): void {
 }
 
 export function createConversation(conversation: Conversation): void {
+  if (!IS_DEMO_ALLOWED) return;
   const conversations = getStoredConversations();
   conversations.unshift(conversation);
   setItem(STORAGE_KEYS.CONVERSATIONS, conversations);
 }
 
-// Notifications store methods
 export function getStoredNotifications(): NotificationItem[] {
-  return getItem<NotificationItem[]>(STORAGE_KEYS.NOTIFICATIONS, MOCK_NOTIFICATIONS);
+  return getItem<NotificationItem[]>(STORAGE_KEYS.NOTIFICATIONS, []);
 }
 
 export function saveNotification(notification: NotificationItem): void {
+  if (!IS_DEMO_ALLOWED) return;
   const notifications = getStoredNotifications();
   notifications.unshift(notification);
   setItem(STORAGE_KEYS.NOTIFICATIONS, notifications);
 }
 
 export function markNotificationAsRead(id: string): void {
+  if (!IS_DEMO_ALLOWED) return;
   const notifications = getStoredNotifications().map((n) =>
     n.id === id ? { ...n, isRead: true } : n
   );
@@ -208,7 +221,7 @@ export function markNotificationAsRead(id: string): void {
 }
 
 export function markAllNotificationsAsRead(): void {
+  if (!IS_DEMO_ALLOWED) return;
   const notifications = getStoredNotifications().map((n) => ({ ...n, isRead: true }));
   setItem(STORAGE_KEYS.NOTIFICATIONS, notifications);
 }
-

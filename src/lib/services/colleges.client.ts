@@ -1,8 +1,4 @@
 import { College, Campus } from '@/types/college';
-import { MOCK_COLLEGES } from '@/data/colleges';
-
-const IS_DEMO_ALLOWED =
-  process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
 
 /**
  * College & Campus Service
@@ -43,7 +39,11 @@ export const CollegeService = {
     } catch {
       // Ignore network error
     }
-    return IS_DEMO_ALLOWED ? MOCK_COLLEGES : [];
+    if (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true') {
+      const { MOCK_COLLEGES } = await import('@/data/colleges');
+      return MOCK_COLLEGES;
+    }
+    return [];
   },
 
   async getCollegeById(id: string): Promise<College | null> {

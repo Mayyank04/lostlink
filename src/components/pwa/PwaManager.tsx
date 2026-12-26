@@ -1,7 +1,30 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Download, Share, X, RefreshCw } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
+import { Download, Share, X, RefreshCw, WifiOff, Wifi } from 'lucide-react';
+import { LostLinkLogo } from '@/components/brand/LostLinkLogo';
+import { invalidateSyncTags } from '@/lib/sync/clientSync';
+
+const INSTALL_SUPPRESSED_PREFIXES = [
+  '/login',
+  '/register',
+  '/auth/',
+  '/onboarding',
+  '/report/',
+  '/messages',
+  '/college-admin',
+  '/platform-admin',
+];
+
+const NO_BOTTOM_NAV_PREFIXES = [
+  '/login',
+  '/register',
+  '/auth/',
+  '/onboarding',
+  '/college-admin',
+  '/platform-admin',
+];
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -10,16 +33,60 @@ interface BeforeInstallPromptEvent extends Event {
 
 const DISMISS_KEY = 'lostlink_pwa_prompt_dismissed_v1';
 
+const FORM_ROUTE_PREFIXES = ['/report/', '/register', '/auth/', '/onboarding/'];
+
 /**
- * Registers the privacy-safe service worker, surfaces update notifications,
- * and shows install prompts ONLY on supported browsers (Android/Desktop Chrome/Edge
- * via beforeinstallprompt, or iOS Safari Add-to-Home-Screen guidance).
+ * Returns true when the user is actively editing a form, inside a reporting/auth wizard,
+ * or has an open dialog — preventing disruptive mid-form Service Worker reloads.
+ */
+export function isFormInteractionActive(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+
+  const active = document.activeElement as HTMLElement | null;
+  if (
+    active &&
+    (active.tagName === 'INPUT' ||
+      active.tagName === 'TEXTAREA' ||
+      active.tagName === 'SELECT' ||
+      active.isContentEditable)
+  ) {
+    return true;
+  }
+
+  if (document.querySelector('[role="dialog"]')) {
+    return true;
+  }
+
+  const pathname = window.location.pathname || '';
+  if (FORM_ROUTE_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+    return true;
+  }
+
+  const inputs = Array.from(
+    document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'input:not([type="hidden"]):not([type="search"]):not([type="checkbox"]):not([type="radio"]), textarea'
+    )
+  );
+  return inputs.some((el) => el.value.trim().length > 0);
+}
+
+/**
+ * Registers the privacy-safe service worker, handles form-safe update prompts,
+ * shows offline/reconnect status with automatic server-state sync on reconnect,
+ * and surfaces honest Add-to-Home-Screen guidance on supported browsers.
  */
 export const PwaManager: React.FC = () => {
+  const pathname = usePathname() || '/';
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [showIosGuide, setShowIosGuide] = useState(false);
   const [dismissed, setDismissed] = useState(true);
   const [updateWaiting, setUpdateWaiting] = useState<ServiceWorker | null>(null);
+  const [deferredReloadNotice, setDeferredReloadNotice] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+  const [reconnectedBanner, setReconnectedBanner] = useState(false);
+
+  const userRequestedUpdateRef = useRef(false);
+  const wasOfflineRef = useRef(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -31,17 +98,54 @@ export const PwaManager: React.FC = () => {
 
     setDismissed(alreadyDismissed || isStandalone);
 
-    // 1. Register Service Worker safely with feature detection & active update check.
-    // Only reload on controllerchange when upgrading from a previous active controller —
-    // never reload on initial first-visit service worker claim (which would interrupt navigation or forms).
+    const initialOffline = navigator.onLine === false;
+    setIsOffline(initialOffline);
+    wasOfflineRef.current = initialOffline;
+
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleOffline = () => {
+      wasOfflineRef.current = true;
+      setIsOffline(true);
+      setReconnectedBanner(false);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+    };
+
+    const handleOnline = () => {
+      setIsOffline(false);
+      if (wasOfflineRef.current) {
+        wasOfflineRef.current = false;
+        setReconnectedBanner(true);
+        invalidateSyncTags(
+          ['auth', 'membership', 'items', 'matches', 'claims', 'messages', 'notifications', 'profile'],
+          { broadcast: false }
+        );
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(() => {
+          setReconnectedBanner(false);
+        }, 4500);
+      }
+    };
+
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+
+    // 1. Register Service Worker safely with form-safe update lifecycle (never reloads mid-form)
     let onControllerChange: (() => void) | null = null;
     if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
       const hadController = Boolean(navigator.serviceWorker.controller);
       let reloading = false;
       onControllerChange = () => {
         if (!hadController || reloading) return;
-        reloading = true;
-        window.location.reload();
+        if (userRequestedUpdateRef.current) {
+          reloading = true;
+          window.location.reload();
+          return;
+        }
+        if (isFormInteractionActive()) {
+          setDeferredReloadNotice(true);
+          return;
+        }
+        setDeferredReloadNotice(true);
       };
       navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
 
@@ -67,14 +171,14 @@ export const PwaManager: React.FC = () => {
         });
     }
 
-    // 2. Capture native install prompt on supported Chromium browsers
+    // 2. Capture browser install prompt on supported Chromium browsers
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
       setInstallEvent(e as BeforeInstallPromptEvent);
     };
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
 
-    // 3. Detect iOS Safari (iPhone/iPad) when not already installed
+    // 3. Detect iOS/iPadOS Safari when not already launched from Home Screen
     const ua = window.navigator.userAgent;
     const isIos = /iPhone|iPad|iPod/i.test(ua);
     const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS/i.test(ua);
@@ -83,6 +187,9 @@ export const PwaManager: React.FC = () => {
     }
 
     return () => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       if (onControllerChange && 'serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
@@ -111,86 +218,150 @@ export const PwaManager: React.FC = () => {
   };
 
   const handleApplyUpdate = () => {
-    if (!updateWaiting) return;
-    updateWaiting.postMessage({ type: 'SKIP_WAITING' });
+    userRequestedUpdateRef.current = true;
+    if (updateWaiting) {
+      updateWaiting.postMessage({ type: 'SKIP_WAITING' });
+      setUpdateWaiting(null);
+      return;
+    }
     window.location.reload();
   };
 
-  if (updateWaiting) {
+  const suppressInstallPrompt = INSTALL_SUPPRESSED_PREFIXES.some((p) => pathname.startsWith(p));
+  const hasBottomNavOffset =
+    pathname !== '/' && !NO_BOTTOM_NAV_PREFIXES.some((p) => pathname.startsWith(p));
+  const bottomOffsetClass = hasBottomNavOffset
+    ? 'bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] md:bottom-4'
+    : 'bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] md:bottom-4';
+
+  if (isOffline) {
     return (
       <div
         role="status"
-        className="fixed bottom-20 md:bottom-4 right-4 z-50 max-w-sm rounded-xl border border-brandBlue-200 dark:border-brandBlue-800 bg-white dark:bg-slate-900 shadow-md p-3.5 flex items-center gap-3"
+        aria-live="polite"
+        data-testid="pwa-offline-banner"
+        className={`fixed ${bottomOffsetClass} left-4 right-4 md:left-auto md:right-4 z-50 md:max-w-sm rounded-2xl border border-[var(--ll-warning-border)] bg-[var(--ll-surface-elevated)] shadow-card px-4 py-3 flex items-center gap-3`}
       >
-        <RefreshCw className="w-4 h-4 text-brandBlue-600 shrink-0" />
-        <p className="text-xs text-slate-700 dark:text-slate-200 flex-1">
-          A newer version of LostLink is ready.
-        </p>
+        <div className="w-9 h-9 rounded-xl bg-[var(--ll-warning-bg)] text-[var(--ll-warning)] flex items-center justify-center shrink-0">
+          <WifiOff className="w-4 h-4" aria-hidden="true" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-semibold text-[var(--ll-ink)]">You are offline</p>
+          <p className="text-[12.5px] text-[var(--ll-ink-muted)] leading-snug">
+            Report drafts stay saved on this device until you reconnect.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (reconnectedBanner) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="pwa-online-banner"
+        className={`fixed ${bottomOffsetClass} left-4 right-4 md:left-auto md:right-4 z-50 md:max-w-sm rounded-2xl border border-[var(--ll-success-border)] bg-[var(--ll-surface-elevated)] shadow-card px-4 py-3 flex items-center gap-3`}
+      >
+        <div className="w-9 h-9 rounded-xl bg-[var(--ll-success-bg)] text-[var(--ll-success)] flex items-center justify-center shrink-0">
+          <Wifi className="w-4 h-4" aria-hidden="true" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-semibold text-[var(--ll-ink)]">Back online</p>
+          <p className="text-[12.5px] text-[var(--ll-ink-muted)] leading-snug">
+            Syncing the latest campus reports and messages.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (updateWaiting || deferredReloadNotice) {
+    const formBusy = isFormInteractionActive();
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="pwa-update-banner"
+        className={`fixed ${bottomOffsetClass} left-4 right-4 md:left-auto md:right-4 z-50 md:max-w-sm rounded-2xl border border-[var(--ll-border-strong)] bg-[var(--ll-surface-elevated)] shadow-card p-3.5 flex items-center gap-3`}
+      >
+        <div className="w-9 h-9 rounded-xl bg-[var(--ll-info-bg)] text-[#163D30] dark:text-[#DAF69A] flex items-center justify-center shrink-0">
+          <RefreshCw className="w-4 h-4" aria-hidden="true" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-semibold text-[var(--ll-ink)]">Update ready</p>
+          <p className="text-[12.5px] text-[var(--ll-ink-muted)] leading-snug">
+            {formBusy
+              ? 'Finish your current form first, then reload whenever ready.'
+              : 'A newer version of LostLink is ready to load.'}
+          </p>
+        </div>
         <button
           type="button"
           onClick={handleApplyUpdate}
-          className="px-3 py-1.5 rounded-lg bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-semibold shrink-0"
+          className="min-h-[44px] px-3.5 rounded-xl bg-[#163D30] hover:bg-[#102F25] dark:bg-[#DAF69A] dark:hover:bg-[#C8EC79] text-white dark:text-[#102F25] text-[13px] font-semibold shrink-0 transition-colors"
         >
-          Refresh
+          Reload
         </button>
       </div>
     );
   }
 
-  if (dismissed || (!installEvent && !showIosGuide)) {
+  if (dismissed || suppressInstallPrompt || (!installEvent && !showIosGuide)) {
     return null;
   }
 
   return (
     <div
       role="region"
-      aria-label="Install LostLink app"
-      className="fixed bottom-20 md:bottom-4 right-4 left-4 md:left-auto z-40 max-w-sm rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-md p-4 flex items-start gap-3"
+      aria-label="Add LostLink to Home Screen"
+      className={`fixed ${bottomOffsetClass} left-4 right-4 md:left-auto md:right-4 z-40 md:max-w-sm rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface-elevated)] shadow-card p-4 flex items-start gap-3`}
     >
-      <div className="w-9 h-9 rounded-lg bg-brandBlue-600 text-white flex items-center justify-center font-display font-bold text-sm shrink-0">
-        L
+      <div className="shrink-0 mt-0.5">
+        <LostLinkLogo variant="mark" size="sm" />
       </div>
       <div className="flex-1 min-w-0 space-y-1.5">
-        <p className="text-xs font-semibold text-slate-900 dark:text-white">
-          Install LostLink on your device
+        <p className="text-[13.5px] font-bold text-[var(--ll-ink)]">
+          Add LostLink to your Home Screen
         </p>
         {installEvent ? (
           <>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
-              Add LostLink to your home screen for quick one-tap access on campus.
+            <p className="text-[12.5px] text-[var(--ll-ink-muted)] leading-relaxed">
+              Launch the LostLink web app in full screen for faster reporting across campus.
             </p>
             <div className="pt-1 flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => void handleInstall()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brandBlue-600 hover:bg-brandBlue-700 text-white text-xs font-semibold"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl bg-[#163D30] hover:bg-[#102F25] dark:bg-[#DAF69A] dark:hover:bg-[#C8EC79] text-white dark:text-[#102F25] text-[13px] font-semibold transition-colors"
               >
-                <Download className="w-3.5 h-3.5" />
-                Install App
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Install web app
               </button>
               <button
                 type="button"
                 onClick={handleDismiss}
-                className="px-2.5 py-1.5 rounded-lg text-xs text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                className="min-h-[44px] px-3 rounded-xl text-[13px] font-medium text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors"
               >
                 Not now
               </button>
             </div>
           </>
         ) : (
-          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            In Safari, tap the <Share className="inline w-3.5 h-3.5 mx-0.5 text-brandBlue-600" />{' '}
-            <strong>Share</strong> button and choose <strong>Add to Home Screen</strong>.
+          <p className="text-[12.5px] text-[var(--ll-ink-muted)] leading-relaxed">
+            In Safari, tap <Share className="inline w-3.5 h-3.5 mx-0.5 text-[#163D30] dark:text-[#DAF69A]" aria-hidden="true" />{' '}
+            <strong className="text-[var(--ll-ink)]">Share</strong> and choose{' '}
+            <strong className="text-[var(--ll-ink)]">Add to Home Screen</strong> for full-screen campus access and iOS web notifications.
           </p>
         )}
       </div>
       <button
         type="button"
         onClick={handleDismiss}
-        aria-label="Dismiss install guide"
-        className="p-1 rounded-md text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+        aria-label="Dismiss home screen guide"
+        className="h-11 w-11 -mr-1.5 -mt-1.5 rounded-xl flex items-center justify-center text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)] hover:bg-[var(--ll-surface-subtle)] transition-colors shrink-0"
       >
-        <X className="w-4 h-4" />
+        <X className="w-4 h-4" aria-hidden="true" />
       </button>
     </div>
   );

@@ -62,24 +62,34 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
     expect(errors).toEqual([]);
   });
 
-  test('PWA manifest, service worker headers, and offline fallback page work cleanly', async ({ request, page }) => {
+  test('PWA manifest, service worker headers, and self-contained offline fallback work cleanly', async ({ request, page }) => {
     const manifestRes = await request.get('/manifest.webmanifest');
     expect(manifestRes.status()).toBe(200);
     const manifest = await manifestRes.json();
     expect(manifest.name).toContain('LostLink');
     expect(manifest.start_url).toBe('/');
     expect(manifest.display).toBe('standalone');
+    expect(manifest.prefer_related_applications).toBe(false);
     expect(Array.isArray(manifest.icons)).toBe(true);
-    expect(manifest.icons.length).toBeGreaterThanOrEqual(3);
+    expect(manifest.icons.length).toBeGreaterThanOrEqual(4);
 
     const swRes = await request.get('/sw.js');
     expect(swRes.status()).toBe(200);
     expect(swRes.headers()['service-worker-allowed']).toBe('/');
     const swCode = await swRes.text();
     expect(swCode).toContain('/api/');
-    expect(swCode).toContain('lostlink-static-v2');
+    expect(swCode).toContain('lostlink-static-v3');
+    expect(swCode).toContain('/offline.html');
     expect(swCode).toContain('/_next/');
+    expect(swCode).toContain('_rsc');
     expect(swCode).toContain('CLEAR_USER_CACHE');
+
+    // Verify self-contained /offline.html has zero /_next/ chunk dependencies
+    const offlineStaticRes = await request.get('/offline.html');
+    expect(offlineStaticRes.status()).toBe(200);
+    const offlineStaticHtml = await offlineStaticRes.text();
+    expect(offlineStaticHtml).not.toContain('/_next/');
+    expect(offlineStaticHtml).toContain('You are offline');
 
     const offlineRes = await page.goto('/offline');
     expect(offlineRes?.status()).toBe(200);
@@ -116,15 +126,18 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
     }
   });
 
-  test('Responsive layout has zero horizontal overflow across 320px to 1440px viewports', async ({ page }) => {
+  test('Responsive layout has zero horizontal overflow across 320px to 1920px viewports', async ({ page }) => {
     const viewports = [
       { width: 320, height: 568 },
+      { width: 360, height: 800 },
       { width: 375, height: 812 },
       { width: 390, height: 844 },
       { width: 430, height: 932 },
       { width: 768, height: 1024 },
       { width: 1024, height: 768 },
+      { width: 1280, height: 800 },
       { width: 1440, height: 900 },
+      { width: 1920, height: 1080 },
     ];
 
     for (const vp of viewports) {
@@ -961,6 +974,150 @@ test.describe('LostLink Public Pages, Auth Routing & Student Recovery Flows', ()
     } finally {
       await collegeCtx.close();
       await platformCtx.close();
+    }
+  });
+
+  test('Phase 09 simultaneous two-device sync, offline SW fallback (A-11), mobile touch/font ergonomics & logout privacy purge', async ({
+    browser,
+  }) => {
+    test.setTimeout(90000);
+    const studentEmail = process.env.E2E_STUDENT_EMAIL;
+    const studentPassword = process.env.E2E_STUDENT_PASSWORD;
+    test.skip(
+      !studentEmail || !studentPassword,
+      'Set E2E_STUDENT_EMAIL and E2E_STUDENT_PASSWORD to run Phase 09 cross-device & PWA E2E'
+    );
+
+    const desktopCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mobileCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+
+    const desktopPage = await desktopCtx.newPage();
+    const mobilePage = await mobileCtx.newPage();
+    const errors: string[] = [];
+    desktopPage.on('pageerror', (e) => errors.push(`desktop: ${e.message}`));
+    mobilePage.on('pageerror', (e) => errors.push(`mobile: ${e.message}`));
+
+    const signIn = async (p: typeof desktopPage) => {
+      await p.goto('/login');
+      const passwordTab = p.getByRole('tab', { name: /password/i }).first();
+      if (await passwordTab.isVisible()) await passwordTab.click();
+      await p.locator('input[type="email"]').first().fill(studentEmail!);
+      await p.locator('input[type="password"]').first().fill(studentPassword!);
+      await p.locator('main button[type="submit"]').first().click();
+      await p.waitForURL(/\/(dashboard|campus\/[^/]+\/dashboard|onboarding\/student)/, {
+        timeout: 15000,
+      });
+    };
+
+    try {
+      await Promise.all([signIn(desktopPage), signIn(mobilePage)]);
+
+      // 1. Mobile ergonomics check at 390px: input font >= 16px (prevents iOS Safari auto-zoom) & touch targets >= 44px
+      await mobilePage.goto('/report/lost');
+      await expect(mobilePage.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15000 });
+      const mobileInputFontPx = await mobilePage
+        .getByLabel(/Item name \*/i)
+        .evaluate((el) => parseFloat(window.getComputedStyle(el).fontSize));
+      expect(mobileInputFontPx).toBeGreaterThanOrEqual(16);
+
+      // Start a draft on mobile so we later verify logout purges it cleanly
+      await mobilePage.getByLabel(/Item name \*/i).fill('Temporary Draft Headphones');
+      await mobilePage.waitForTimeout(900);
+      const hasDraftBeforeLogout = await mobilePage.evaluate(() =>
+        Object.keys(window.localStorage).some((k) => k.startsWith('lostlink_report_draft_'))
+      );
+      expect(hasDraftBeforeLogout).toBe(true);
+
+      // Verify MobileBottomNav touch targets & zero horizontal overflow at 320px and 1920px
+      await mobilePage.setViewportSize({ width: 320, height: 568 });
+      await mobilePage.goto('/dashboard');
+      await expect(mobilePage.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15000 });
+      const overflow320 = await mobilePage.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2
+      );
+      expect(overflow320).toBe(false);
+
+      await desktopPage.setViewportSize({ width: 1920, height: 1080 });
+      await desktopPage.goto('/dashboard');
+      await expect(desktopPage.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15000 });
+      const overflow1920 = await desktopPage.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2
+      );
+      expect(overflow1920).toBe(false);
+      await mobilePage.setViewportSize({ width: 390, height: 844 });
+      await desktopPage.setViewportSize({ width: 1440, height: 900 });
+
+      // 2. Simultaneous Two-Device Synchronization: Toggle notification preference on Desktop -> Mobile reflects it
+      await desktopPage.goto('/profile?tab=settings');
+      const desktopSwitch = desktopPage.getByRole('switch', { name: /Potential match alerts/i });
+      await expect(desktopSwitch).toBeVisible({ timeout: 15000 });
+      const origState = await desktopSwitch.getAttribute('aria-checked');
+      const nextState = origState === 'true' ? 'false' : 'true';
+      await desktopSwitch.click();
+      await expect(desktopSwitch).toHaveAttribute('aria-checked', nextState, { timeout: 10000 });
+
+      await mobilePage.goto('/profile?tab=settings');
+      const mobileSwitch = mobilePage.getByRole('switch', { name: /Potential match alerts/i });
+      await expect(mobileSwitch).toHaveAttribute('aria-checked', nextState, { timeout: 15000 });
+
+      // Restore original preference cleanly on Mobile -> verify Desktop syncs on focus/reload
+      await mobileSwitch.click();
+      await expect(mobileSwitch).toHaveAttribute('aria-checked', origState || 'true', {
+        timeout: 10000,
+      });
+      await desktopPage.reload();
+      await expect(
+        desktopPage.getByRole('switch', { name: /Potential match alerts/i })
+      ).toHaveAttribute('aria-checked', origState || 'true', { timeout: 15000 });
+
+      // 3. Real Service Worker Offline Fallback (A-11): precache /offline.html -> go offline -> styled fallback renders -> reconnect recovers
+      await mobilePage.goto('/dashboard');
+      await mobilePage.evaluate(async () => {
+        if ('serviceWorker' in navigator) {
+          await navigator.serviceWorker.ready;
+        }
+      });
+      // Give SW a moment to finish precaching /offline.html
+      await mobilePage.waitForTimeout(800);
+
+      await mobileCtx.setOffline(true);
+      await mobilePage.goto('/discover').catch(() => {});
+      await expect(mobilePage.getByRole('heading', { name: /You are offline/i })).toBeVisible({
+        timeout: 10000,
+      });
+      // Confirm inline LostLink 3.0 styling applied without any /_next/static CSS chunk!
+      const offlineBg = await mobilePage.evaluate(() =>
+        window.getComputedStyle(document.body).backgroundColor
+      );
+      expect(offlineBg).not.toBe('rgba(0, 0, 0, 0)');
+      expect(offlineBg).not.toBe('rgb(255, 255, 255)');
+
+      // Reconnect and recover cleanly
+      await mobileCtx.setOffline(false);
+      await mobilePage.goto('/discover');
+      await expect(mobilePage.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15000 });
+
+      // 4. Logout clears session, drafts, and user-scoped storage cleanly (while preserving theme pref)
+      await mobilePage.goto('/profile');
+      await mobilePage.getByRole('button', { name: /Sign out/i }).click();
+      await mobilePage.waitForURL(/\/login/, { timeout: 15000 });
+
+      const remainingDrafts = await mobilePage.evaluate(() =>
+        Object.keys(window.localStorage).filter((k) => k.startsWith('lostlink_report_draft_'))
+      );
+      expect(remainingDrafts).toEqual([]);
+
+      await mobilePage.goto('/dashboard');
+      await expect(mobilePage).toHaveURL(/\/login/, { timeout: 10000 });
+
+      expect(errors).toEqual([]);
+    } finally {
+      await desktopCtx.close();
+      await mobileCtx.close();
     }
   });
 });

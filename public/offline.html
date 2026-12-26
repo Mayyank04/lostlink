@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#163D30" />
+    <title>You are offline | lostlink.</title>
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('lostlink_theme') || 'system';
+          var dark =
+            pref === 'dark' ||
+            (pref === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) {
+            document.documentElement.classList.add('dark');
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#111713');
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <style>
+      :root {
+        --bg: #f5f3eb;
+        --surface: #ffffff;
+        --surface-subtle: #e8ede5;
+        --ink: #171c19;
+        --ink-muted: #4b5d53;
+        --ink-subtle: #53655a;
+        --primary: #163d30;
+        --primary-hover: #102f25;
+        --primary-fg: #ffffff;
+        --accent: #daf69a;
+        --border: #d7dfd4;
+        --border-strong: #bcc8b8;
+        --warning: #b45309;
+        --success: #15803d;
+      }
+
+      html.dark {
+        --bg: #111713;
+        --surface: #1a231e;
+        --surface-subtle: #212d26;
+        --ink: #eef3ec;
+        --ink-muted: #aec0b5;
+        --ink-subtle: #93a79a;
+        --primary: #daf69a;
+        --primary-hover: #c8ec79;
+        --primary-fg: #102f25;
+        --accent: #daf69a;
+        --border: #2a3830;
+        --border-strong: #3a4e43;
+        --warning: #fbbf24;
+        --success: #4ade80;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        min-height: 100dvh;
+        background-color: var(--bg);
+        color: var(--ink);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      body {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+          max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 24px;
+        text-decoration: none;
+        color: var(--ink);
+        font-weight: 800;
+        font-size: 20px;
+        letter-spacing: -0.03em;
+      }
+
+      .card {
+        width: 100%;
+        max-width: 460px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 28px 24px;
+        text-align: left;
+      }
+
+      .heading-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+
+      .status-icon {
+        color: var(--warning);
+        display: inline-flex;
+        align-items: center;
+        flex-shrink: 0;
+      }
+
+      .status-icon.online {
+        color: var(--success);
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 24px;
+        line-height: 1.2;
+        letter-spacing: -0.025em;
+        font-weight: 800;
+        color: var(--ink);
+      }
+
+      p {
+        margin: 0 0 14px;
+        font-size: 15px;
+        line-height: 1.58;
+        color: var(--ink-muted);
+      }
+
+      .draft-note {
+        font-size: 13.5px;
+        line-height: 1.5;
+        color: var(--ink-subtle);
+        border-top: 1px solid var(--border);
+        padding-top: 14px;
+        margin: 16px 0 18px;
+      }
+
+      .status-msg {
+        min-height: 20px;
+        margin: 0 0 14px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--warning);
+      }
+
+      .status-msg.online {
+        color: var(--success);
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 10px 20px;
+        border-radius: 12px;
+        font-size: 14px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+        border: 1px solid transparent;
+        flex: 1 1 160px;
+      }
+
+      .btn:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 2px;
+      }
+
+      .btn-primary {
+        background: var(--primary);
+        color: var(--primary-fg);
+      }
+
+      .btn-primary:hover {
+        background: var(--primary-hover);
+      }
+
+      .btn-outline {
+        background: var(--surface);
+        color: var(--ink);
+        border-color: var(--border-strong);
+      }
+
+      .btn-outline:hover {
+        background: var(--surface-subtle);
+      }
+
+      .footer-note {
+        margin-top: 20px;
+        font-size: 12.5px;
+        color: var(--ink-subtle);
+        text-align: center;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="brand" href="/" aria-label="lostlink home">
+      <svg width="28" height="28" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="#163D30" />
+        <path
+          d="M15.2 21.8L12.7 24.3C11.1 25.9 8.5 25.9 6.9 24.3C5.3 22.7 5.3 20.1 6.9 18.5L11.8 13.6C13.4 12 16 12 17.6 13.6"
+          stroke="#DAF69A"
+          stroke-width="2.6"
+          stroke-linecap="round"
+        />
+        <path
+          d="M20.8 14.2L23.3 11.7C24.9 10.1 27.5 10.1 29.1 11.7C30.7 13.3 30.7 15.9 29.1 17.5L24.2 22.4C22.6 24 20 24 18.4 22.4"
+          stroke="#FFFFFF"
+          stroke-width="2.6"
+          stroke-linecap="round"
+        />
+        <circle cx="18" cy="18" r="2.2" fill="#DAF69A" />
+      </svg>
+      <span>lostlink.</span>
+    </a>
+
+    <main class="card" role="main">
+      <div class="heading-row">
+        <span id="status-icon" class="status-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20h.01" />
+            <path d="M8.5 16.429a5 5 0 0 1 7 0" />
+            <path d="M5 12.859a10 10 0 0 1 5.17-2.69" />
+            <path d="M19 12.859a10 10 0 0 0-2.007-1.523" />
+            <path d="M2 8.82a15 15 0 0 1 4.177-2.643" />
+            <path d="M22 8.82a15 15 0 0 0-11.288-3.764" />
+            <path d="m2 2 20 20" />
+          </svg>
+        </span>
+        <h1 id="offline-heading">You are offline</h1>
+      </div>
+
+      <p>
+        Campus reports, ownership claims, and private messages need an active internet connection so
+        listings stay accurate and private records are never stored in shared browser caches.
+      </p>
+
+      <p class="draft-note">
+        Any lost or found report draft you started on this device remains saved locally until your
+        connection returns.
+      </p>
+
+      <p id="status-message" class="status-msg" role="status" aria-live="polite"></p>
+
+      <div class="actions">
+        <button id="retry-btn" type="button" class="btn btn-primary">Try again</button>
+        <a href="/" class="btn btn-outline">Back to home</a>
+      </div>
+    </main>
+
+    <p class="footer-note">IILM University, Greater Noida · Lost doesn't mean gone.</p>
+
+    <script>
+      (function () {
+        var retryBtn = document.getElementById('retry-btn');
+        var statusMsg = document.getElementById('status-message');
+        var heading = document.getElementById('offline-heading');
+        var badge = document.getElementById('status-icon');
+
+        function handleOnline() {
+          if (heading) heading.textContent = 'Connection restored';
+          if (badge) badge.classList.add('online');
+          if (statusMsg) {
+            statusMsg.classList.add('online');
+            statusMsg.textContent = 'Back online. Reloading LostLink...';
+          }
+          setTimeout(function () {
+            window.location.reload();
+          }, 500);
+        }
+
+        if (retryBtn) {
+          retryBtn.addEventListener('click', function () {
+            if (navigator.onLine === false) {
+              if (statusMsg) {
+                statusMsg.classList.remove('online');
+                statusMsg.textContent =
+                  'Still offline. Check campus Wi-Fi or mobile data and try again.';
+              }
+              return;
+            }
+            window.location.reload();
+          });
+        }
+
+        window.addEventListener('online', handleOnline);
+      })();
+    </script>
+  </body>
+</html>

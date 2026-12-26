@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { ItemReport, ItemCategory, ReportType, ItemStatus } from '@/types/report';
 import { ReportService } from '@/lib/services/api';
+import { useCampusSync } from '@/hooks/useCampusSync';
 import { ItemCard } from '@/components/items/ItemCard';
 import { ItemCardSkeleton } from '@/components/common/LoadingSkeleton';
 import { EmptyState } from '@/components/common/EmptyState';
@@ -174,51 +175,64 @@ function DiscoverContent() {
   ]);
 
   // Server-side query for campus catalog
-  useEffect(() => {
-    let cancelled = false;
-    setIsLoading(true);
-
-    ReportService.getReportsPage({
-      searchQuery: debouncedQuery,
-      type: reportType,
-      collegeId: collegeId && collegeId !== 'all' ? collegeId : undefined,
-      campusId: campusId === 'all' ? undefined : campusId,
-      locationId: locationId === 'all' ? undefined : locationId,
-      category: category === 'all' ? undefined : category,
-      status: status === 'all' ? undefined : status,
-      color: color.trim() || undefined,
-      dateFrom: dateFrom || undefined,
-      dateTo: dateTo || undefined,
-      depositedAtOfficeOnly: officeOnly || undefined,
+  const fetchCatalog = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setIsLoading(true);
+      }
+      try {
+        const res = await ReportService.getReportsPage({
+          searchQuery: debouncedQuery,
+          type: reportType,
+          collegeId: collegeId && collegeId !== 'all' ? collegeId : undefined,
+          campusId: campusId === 'all' ? undefined : campusId,
+          locationId: locationId === 'all' ? undefined : locationId,
+          category: category === 'all' ? undefined : category,
+          status: status === 'all' ? undefined : status,
+          color: color.trim() || undefined,
+          dateFrom: dateFrom || undefined,
+          dateTo: dateTo || undefined,
+          depositedAtOfficeOnly: officeOnly || undefined,
+          sortBy,
+          page: currentPage,
+          limit: PAGE_SIZE,
+        });
+        setItems(res.items);
+        setTotalItems(res.total);
+        setTotalPages(res.totalPages);
+      } finally {
+        if (!options?.silent) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [
+      debouncedQuery,
+      reportType,
+      collegeId,
+      campusId,
+      locationId,
+      category,
+      status,
+      color,
+      dateFrom,
+      dateTo,
+      officeOnly,
       sortBy,
-      page: currentPage,
-      limit: PAGE_SIZE,
-    }).then((res) => {
-      if (cancelled) return;
-      setItems(res.items);
-      setTotalItems(res.total);
-      setTotalPages(res.totalPages);
-      setIsLoading(false);
-    });
+      currentPage,
+    ]
+  );
 
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    debouncedQuery,
-    reportType,
-    collegeId,
-    campusId,
-    locationId,
-    category,
-    status,
-    color,
-    dateFrom,
-    dateTo,
-    officeOnly,
-    sortBy,
-    currentPage,
-  ]);
+  useEffect(() => {
+    void fetchCatalog();
+  }, [fetchCatalog]);
+
+  useCampusSync({
+    tags: ['items'],
+    pollIntervalMs: 30000,
+    pauseWhen: mobileFiltersOpen || desktopFiltersOpen,
+    onSync: () => fetchCatalog({ silent: true }),
+  });
 
   const handleClearFilters = useCallback(() => {
     setSearchQuery('');
@@ -586,11 +600,11 @@ function DiscoverContent() {
         </div>
 
         {/* Segmented Type Selector + Quick Category Chips */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-1">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pt-1">
           <div
             role="group"
             aria-label="Report type filter"
-            className="flex items-center gap-1 p-1 rounded-xl bg-[var(--ll-surface-subtle)] max-w-full overflow-x-auto"
+            className="flex items-center gap-1 p-1 rounded-xl bg-[var(--ll-surface-subtle)] w-fit shrink-0 max-w-full overflow-x-auto"
           >
             {[
               {

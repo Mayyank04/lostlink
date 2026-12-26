@@ -155,6 +155,14 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
       updatePending(pendingId, { progress: 5, error: undefined });
     }
 
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      updatePending(pendingId, {
+        progress: 0,
+        error: 'You are offline — reconnect and tap Retry to upload this photo.',
+      });
+      return;
+    }
+
     try {
       const processedFile = await compressAndStripExif(rawFile, isPrivate);
       if (processedFile.size > MAX_UPLOAD_BYTES) {
@@ -346,10 +354,10 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
             <button
               type="button"
               onClick={() => handleRemove(index)}
-              className="absolute top-2 right-2 h-7 w-7 rounded-full bg-[#111713]/85 text-white hover:bg-[#B91C1C] transition-colors flex items-center justify-center"
+              className="absolute top-1.5 right-1.5 h-9 w-9 rounded-full bg-[#111713]/85 text-white hover:bg-[#B91C1C] transition-colors flex items-center justify-center"
               aria-label={`Remove image ${index + 1}`}
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         ))}
@@ -366,10 +374,10 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
               <button
                 type="button"
                 onClick={() => handleCancelUpload(item)}
-                className="p-0.5 rounded text-[var(--ll-ink-muted)] hover:text-[var(--ll-danger)]"
+                className="h-8 w-8 -mr-1.5 -mt-1.5 rounded-lg flex items-center justify-center text-[var(--ll-ink-muted)] hover:text-[var(--ll-danger)] shrink-0"
                 aria-label="Cancel upload"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 

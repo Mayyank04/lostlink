@@ -36,10 +36,10 @@ export const RequestCollegeModal: React.FC<RequestCollegeModalProps> = ({
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
 
   React.useEffect(() => {
-    if (prefillName && !collegeName) {
-      setCollegeName(prefillName);
+    if (isOpen && prefillName) {
+      setCollegeName((prev) => prev || prefillName);
     }
-  }, [prefillName]);
+  }, [isOpen, prefillName]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

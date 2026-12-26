@@ -11,6 +11,7 @@ import {
   NotificationType,
 } from '@/types/notification';
 import { NotificationService } from '@/lib/services/api';
+import { useCampusSync } from '@/hooks/useCampusSync';
 import { timeAgo, sanitizeUrl } from '@/lib/utils';
 import { PageContainer, PageHeader } from '@/components/ui/PageShell';
 import { Button } from '@/components/ui/Button';
@@ -201,31 +202,39 @@ export default function NotificationsPage() {
   const [savingPrefKey, setSavingPrefKey] = useState<string | null>(null);
 
   const [pushSupported, setPushSupported] = useState(false);
+  const [iosNeedsHomeScreenForPush, setIosNeedsHomeScreenForPush] = useState(false);
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushDeviceCount, setPushDeviceCount] = useState(0);
   const [pushVapidKey, setPushVapidKey] = useState<string | null>(null);
   const [pushDeliveryConfigured, setPushDeliveryConfigured] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
 
-  const loadNotifications = useCallback(async () => {
-    if (!user || activeTab === 'preferences') return;
-    setIsLoading(true);
-    try {
-      const page = await NotificationService.getNotificationsPage(user.id, {
-        limit: 25,
-        unreadOnly: activeTab === 'unread',
-        category,
-      });
-      setNotifications(page.notifications);
-      setUnreadCount(page.unreadCount);
-      setNextCursor(page.nextCursor);
-      setHasMore(page.hasMore);
-    } catch {
-      // Keep existing state on transient error
-    } finally {
-      setIsLoading(false);
-    }
-  }, [user, activeTab, category]);
+  const loadNotifications = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!user || activeTab === 'preferences') return;
+      if (!options?.silent) {
+        setIsLoading(true);
+      }
+      try {
+        const page = await NotificationService.getNotificationsPage(user.id, {
+          limit: 25,
+          unreadOnly: activeTab === 'unread',
+          category,
+        });
+        setNotifications(page.notifications);
+        setUnreadCount(page.unreadCount);
+        setNextCursor(page.nextCursor);
+        setHasMore(page.hasMore);
+      } catch {
+        // Keep existing state on transient error
+      } finally {
+        if (!options?.silent) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [user, activeTab, category]
+  );
 
   const loadPreferencesAndPush = useCallback(async () => {
     if (!user) return;
@@ -236,24 +245,30 @@ export default function NotificationsPage() {
       // keep defaults
     }
 
-    if (
-      typeof window !== 'undefined' &&
-      'Notification' in window &&
-      'serviceWorker' in navigator &&
-      'PushManager' in window
-    ) {
-      setPushSupported(true);
-      try {
-        const res = await fetch('/api/notifications/push', { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
-          setPushSubscribed(Boolean(data.subscribed));
-          setPushDeviceCount(Number(data.deviceCount || 0));
-          setPushVapidKey(typeof data.vapidPublicKey === 'string' ? data.vapidPublicKey : null);
-          setPushDeliveryConfigured(Boolean(data.deliveryConfigured));
+    if (typeof window !== 'undefined') {
+      const ua = window.navigator.userAgent;
+      const isIos = /iPhone|iPad|iPod/i.test(ua);
+      const isStandalone =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+
+      if ('Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window) {
+        setPushSupported(true);
+        setIosNeedsHomeScreenForPush(false);
+        try {
+          const res = await fetch('/api/notifications/push', { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            setPushSubscribed(Boolean(data.subscribed));
+            setPushDeviceCount(Number(data.deviceCount || 0));
+            setPushVapidKey(typeof data.vapidPublicKey === 'string' ? data.vapidPublicKey : null);
+            setPushDeliveryConfigured(Boolean(data.deliveryConfigured));
+          }
+        } catch {
+          // non-blocking
         }
-      } catch {
-        // non-blocking
+      } else if (isIos && !isStandalone) {
+        setIosNeedsHomeScreenForPush(true);
       }
     }
   }, [user]);
@@ -265,6 +280,20 @@ export default function NotificationsPage() {
   useEffect(() => {
     void loadPreferencesAndPush();
   }, [loadPreferencesAndPush]);
+
+  useCampusSync({
+    tags: ['notifications'],
+    enabled: Boolean(user),
+    pollIntervalMs: 25000,
+    pauseWhen: Boolean(savingPrefKey || pushBusy),
+    onSync: async () => {
+      if (activeTab === 'preferences') {
+        await loadPreferencesAndPush();
+      } else {
+        await loadNotifications({ silent: true });
+      }
+    },
+  });
 
   const handleLoadMore = async () => {
     if (!user || !nextCursor || isLoadingMore) return;
@@ -654,7 +683,9 @@ export default function NotificationsPage() {
                   </h2>
                   <p className="text-[13px] text-[var(--ll-ink-muted)] mt-0.5">
                     {!pushSupported
-                      ? 'This browser does not support Web Push alerts. In-app notifications remain active.'
+                      ? iosNeedsHomeScreenForPush
+                        ? 'On iPhone and iPad, add LostLink to your Home Screen from Safari Share to enable browser push alerts on iOS 16.4+. Email and in-app alerts remain active.'
+                        : 'This browser does not support Web Push alerts. In-app notifications remain active.'
                       : !pushVapidKey
                       ? 'Browser push keys are not configured on this deployment yet. In-app and email alerts remain active.'
                       : pushSubscribed

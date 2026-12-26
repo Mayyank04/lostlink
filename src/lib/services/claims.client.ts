@@ -2,6 +2,7 @@ import { ClaimRequest, ClaimStatus, SupplementalProofItem } from '@/types/claim'
 import { ItemCategory } from '@/types/report';
 import { getStoredClaims, saveClaim } from '@/lib/storage/localStore';
 import { ReportService } from './items.client';
+import { dedupedFetch, invalidateSyncTags } from '@/lib/sync/clientSync';
 
 const IS_DEMO_ALLOWED =
   process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
@@ -199,22 +200,33 @@ export const ClaimService = {
       if (filter?.collegeId && filter.collegeId !== 'all') {
         params.append('collegeId', filter.collegeId);
       }
-      const res = await fetch(`/api/claims?${params.toString()}`, { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.claims)) {
-          let mapped = data.claims.map(mapServerClaim);
-          if (filter?.claimantId) {
-            mapped = mapped.filter((c: ClaimRequest) => c.claimantId === filter.claimantId);
+      const qs = params.toString();
+      const rawClaims = await dedupedFetch(
+        `claims:list:${qs}`,
+        async () => {
+          const res = await fetch(`/api/claims?${qs}`, { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.claims)) {
+              return data.claims.map(mapServerClaim) as ClaimRequest[];
+            }
           }
-          if (filter?.finderId) {
-            mapped = mapped.filter((c: ClaimRequest) => c.finderId === filter.finderId);
-          }
-          if (filter?.status) {
-            mapped = mapped.filter((c: ClaimRequest) => c.status === filter.status);
-          }
-          return mapped;
+          return null;
+        },
+        { ttlMs: 2500, tags: ['claims'] }
+      );
+      if (rawClaims) {
+        let mapped = rawClaims;
+        if (filter?.claimantId) {
+          mapped = mapped.filter((c: ClaimRequest) => c.claimantId === filter.claimantId);
         }
+        if (filter?.finderId) {
+          mapped = mapped.filter((c: ClaimRequest) => c.finderId === filter.finderId);
+        }
+        if (filter?.status) {
+          mapped = mapped.filter((c: ClaimRequest) => c.status === filter.status);
+        }
+        return mapped;
       }
       if (!IS_DEMO_ALLOWED) return [];
     } catch {
@@ -241,14 +253,21 @@ export const ClaimService = {
 
   async getClaimById(id: string): Promise<ClaimRequest | null> {
     try {
-      const res = await fetch(`/api/claims/${encodeURIComponent(id)}`, { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.claim) {
-          return mapServerClaim(data.claim);
-        }
-      }
-      if (!IS_DEMO_ALLOWED) return null;
+      const serverClaim = await dedupedFetch(
+        `claims:detail:${id}`,
+        async () => {
+          const res = await fetch(`/api/claims/${encodeURIComponent(id)}`, { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.claim) {
+              return mapServerClaim(data.claim);
+            }
+          }
+          return null;
+        },
+        { ttlMs: 1200, tags: ['claims'] }
+      );
+      if (serverClaim || !IS_DEMO_ALLOWED) return serverClaim;
     } catch {
       if (!IS_DEMO_ALLOWED) return null;
     }
@@ -282,6 +301,7 @@ export const ClaimService = {
         claim.referenceNumber = data.claim.referenceNumber;
       }
 
+      invalidateSyncTags(['claims', 'items', 'matches', 'notifications']);
       return claim;
     } catch (e: unknown) {
       if (!IS_DEMO_ALLOWED) {
@@ -326,6 +346,7 @@ export const ClaimService = {
       throw new Error(data.error || 'Failed to update claim status');
     }
 
+    invalidateSyncTags(['claims', 'items', 'matches', 'notifications']);
     return this.getClaimById(claimId);
   },
 
@@ -343,6 +364,7 @@ export const ClaimService = {
       if (!res.ok) {
         return { success: false, error: data.error || 'Unable to request additional proof.' };
       }
+      invalidateSyncTags(['claims', 'notifications']);
       return { success: true };
     } catch {
       return { success: false, error: 'Network error requesting additional proof.' };
@@ -363,6 +385,7 @@ export const ClaimService = {
       if (!res.ok) {
         return { success: false, error: data.error || 'Unable to record supplemental proof.' };
       }
+      invalidateSyncTags(['claims', 'notifications']);
       return { success: true };
     } catch {
       return { success: false, error: 'Network error submitting supplemental proof.' };
@@ -383,6 +406,7 @@ export const ClaimService = {
       if (!res.ok) {
         return { success: false, error: data.error || 'Unable to raise dispute.' };
       }
+      invalidateSyncTags(['claims', 'notifications']);
       return { success: true };
     } catch {
       return { success: false, error: 'Network error raising claim dispute.' };
@@ -403,6 +427,7 @@ export const ClaimService = {
       if (!res.ok) {
         return { success: false, error: data.error || 'Unable to withdraw claim.' };
       }
+      invalidateSyncTags(['claims', 'items', 'matches', 'notifications']);
       return { success: true };
     } catch {
       return { success: false, error: 'Network error withdrawing claim.' };
@@ -426,6 +451,7 @@ export const ClaimService = {
       if (!res.ok) {
         return { success: false, error: data.error || 'Unable to generate handover code' };
       }
+      invalidateSyncTags(['claims', 'notifications']);
       return {
         success: true,
         code: data.handover?.exchangeOtp || data.handoverCode || data.code,
@@ -450,6 +476,7 @@ export const ClaimService = {
       if (!res.ok) {
         return { success: false, error: data.error || 'Unable to regenerate handover code' };
       }
+      invalidateSyncTags(['claims', 'notifications']);
       return {
         success: true,
         code: data.handover?.exchangeOtp || data.handoverCode || data.code,
@@ -490,6 +517,7 @@ export const ClaimService = {
         };
       }
 
+      invalidateSyncTags(['claims', 'items', 'matches', 'notifications']);
       const updated = await this.getClaimById(claimId);
       return {
         success: true,
