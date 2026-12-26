@@ -7,6 +7,7 @@ import {
   requireCollegeMembership,
   errorResponse,
 } from '@/lib/auth/tenant';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,6 +15,14 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: Request) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `notif-read-all:${user.id}:${getClientIp(req)}`,
+      20,
+      5 * 60 * 1000,
+      { failClosed: false }
+    );
+    if (rateLimited) return rateLimited;
+
     const { searchParams } = new URL(req.url);
     const requestedCollegeId = searchParams.get('collegeId')?.trim() || undefined;
     if (requestedCollegeId) {

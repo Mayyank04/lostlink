@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { getAppBaseUrl } from '@/lib/config/env';
 import { sendAdminInvitationEmail } from '@/lib/email/provider';
 import { hashInvitationToken } from '@/lib/auth/invitation';
@@ -28,6 +29,12 @@ export async function POST(
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
+    const rateLimited = await enforceRateLimit(
+      `admin-mutate:${user.id}:${getClientIp(req)}`,
+      60,
+      5 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
     requireRecentAdminReauth(req, user);
     const { id } = await params;
 

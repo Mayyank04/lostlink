@@ -3,9 +3,11 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
 import { destroySession, revokeAllUserSessions, SESSION_COOKIE_NAME } from '@/lib/auth/session';
+import { SUDO_COOKIE_NAME } from '@/lib/auth/reauth';
 import { verifyPassword } from '@/lib/auth/password';
 import { deleteStoredObject } from '@/lib/storage/objectStorage';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
+import { ClaimStatus, ItemReportType, ItemStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -253,6 +255,43 @@ export async function DELETE(req: Request) {
       }
     }
 
+    // Custody & active handover safeguard (S10-05): Prevent deleting an account while an approved
+    // physical handover or disputed custody claim is actively in progress.
+    const [activeFoundHandovers, activeClaimantHandovers] = await Promise.all([
+      prisma.item.count({
+        where: {
+          reporterId: user.id,
+          type: ItemReportType.FOUND,
+          isArchived: false,
+          status: { notIn: [ItemStatus.RETURNED, ItemStatus.CLOSED, ItemStatus.RESOLVED] },
+          claims: {
+            some: {
+              status: {
+                in: [ClaimStatus.APPROVED, ClaimStatus.HANDOVER_PENDING, ClaimStatus.DISPUTED],
+              },
+            },
+          },
+        },
+      }),
+      prisma.claim.count({
+        where: {
+          claimantId: user.id,
+          status: { in: [ClaimStatus.HANDOVER_PENDING, ClaimStatus.DISPUTED] },
+        },
+      }),
+    ]);
+
+    if (activeFoundHandovers > 0 || activeClaimantHandovers > 0) {
+      return NextResponse.json(
+        {
+          error:
+            'Cannot delete account while an approved item handover or disputed custody claim is in progress. Complete or cancel active handovers first.',
+          code: 'ACTIVE_HANDOVER_IN_PROGRESS',
+        },
+        { status: 409 }
+      );
+    }
+
     // Collect user-uploaded StoredFile objects for storage cleanup (closes M-12 orphan leak)
     const userStoredFiles = await prisma.storedFile.findMany({
       where: { uploaderId: user.id, status: { not: 'DELETED' } },
@@ -294,14 +333,16 @@ export async function DELETE(req: Request) {
       message: 'Your account and associated personal data have been permanently deleted.',
     });
 
-    response.cookies.set(SESSION_COOKIE_NAME, '', {
+    const expiredCookieOptions = {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
+      sameSite: 'lax' as const,
       path: '/',
       expires: new Date(0),
       maxAge: 0,
-    });
+    };
+    response.cookies.set(SESSION_COOKIE_NAME, '', expiredCookieOptions);
+    response.cookies.set(SUDO_COOKIE_NAME, '', expiredCookieOptions);
 
     return response;
   } catch (error) {

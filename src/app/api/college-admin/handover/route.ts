@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, isCampusCustodyStaffFor, errorResponse } from '@/lib/auth/tenant';
+import { requireAuth, requireCampusCustodyStaff, errorResponse } from '@/lib/auth/tenant';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { handoverService } from '@/server/services/handover.service';
 import { HandoverStatus } from '@prisma/client';
@@ -63,15 +63,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Claim record not found' }, { status: 404 });
     }
 
-    if (!isCampusCustodyStaffFor(user, claimRecord.item.collegeId)) {
-      return NextResponse.json(
-        {
-          error:
-            'Verified campus security or administrative privileges for this institution are required.',
-        },
-        { status: 403 }
-      );
-    }
+    requireCampusCustodyStaff(user, claimRecord.item.collegeId);
 
     const confirmed = await handoverService.confirmHandover(user, {
       claimIdOrChallengeId: claimRecord.id,

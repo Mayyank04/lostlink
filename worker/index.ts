@@ -2,7 +2,8 @@ import http from 'http';
 import { prisma } from '../src/lib/db';
 import { triggerMatchingEngineForItem, recalculateMatchesForCollege, evaluateItemMatch, MATCH_CONFIG } from '../src/lib/matching/matchEngine';
 import { leaseMatchingJob, completeMatchingJob } from '../src/lib/hybrid/queue';
-import { HandoverStatus, WorkerType } from '@prisma/client';
+import { sendTransactionalEmail } from '../src/lib/email/provider';
+import { HandoverStatus, ItemReportType, WorkerType } from '@prisma/client';
 
 const WORKER_PORT = parseInt(process.env.WORKER_HEALTH_PORT || '3001', 10);
 const POLL_INTERVAL_MS = parseInt(process.env.WORKER_POLL_INTERVAL_MS || '3000', 10);
@@ -100,8 +101,14 @@ async function processOutboxBatch(): Promise<number> {
           break;
 
         case 'EMAIL':
-          // Log or integrate with email provider
-          console.log(`[Worker Email] Dispatched to ${payload.to}: "${payload.subject}"`);
+          if (payload.to && payload.subject && (payload.html || payload.text)) {
+            await sendTransactionalEmail({
+              to: String(payload.to),
+              subject: String(payload.subject),
+              html: String(payload.html || payload.text),
+              text: String(payload.text || payload.subject),
+            });
+          }
           break;
 
         default:
@@ -202,6 +209,7 @@ async function processFallbackMatchingJobs(): Promise<number> {
 
       const evalLost = {
         id: lostItem.id,
+        type: ItemReportType.LOST,
         name: lostItem.title,
         description: lostItem.description,
         category: lostItem.category,
@@ -209,12 +217,15 @@ async function processFallbackMatchingJobs(): Promise<number> {
         secondaryColor: lostItem.secondaryColor || null,
         brand: lostItem.brand || null,
         occurredAt: new Date(lostItem.occurredAt),
+        collegeId: lostItem.collegeId || leasedJob.collegeId,
         campusId: lostItem.campusId,
+        locationBuilding: lostItem.locationBuilding || '',
         locationId: lostItem.locationId,
       };
 
       const evalFound = {
         id: foundItem.id,
+        type: ItemReportType.FOUND,
         name: foundItem.title,
         description: foundItem.description,
         category: foundItem.category,
@@ -222,7 +233,9 @@ async function processFallbackMatchingJobs(): Promise<number> {
         secondaryColor: foundItem.secondaryColor || null,
         brand: foundItem.brand || null,
         occurredAt: new Date(foundItem.occurredAt),
+        collegeId: foundItem.collegeId || leasedJob.collegeId,
         campusId: foundItem.campusId,
+        locationBuilding: foundItem.locationBuilding || '',
         locationId: foundItem.locationId,
       };
 

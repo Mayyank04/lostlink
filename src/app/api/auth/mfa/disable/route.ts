@@ -1,11 +1,19 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { requireAuth, isAdminMfaRequired, errorResponse } from '@/lib/auth/tenant';
+import {
+  requireAuth,
+  isAdminMfaRequired,
+  userHasExecutiveAdminRole,
+  errorResponse,
+} from '@/lib/auth/tenant';
 import { revokeOtherUserSessions } from '@/lib/auth/session';
-import { UserRole } from '@prisma/client';
 import { verifyPassword } from '@/lib/auth/password';
-import { verifyTotp, verifyRecoveryCode } from '@/lib/auth/mfa';
+import { verifyTotp } from '@/lib/auth/mfa';
+import {
+  consumeLoginTotpStepAtomically,
+  consumeRecoveryCodeAtomically,
+} from '@/lib/auth/mfaGuard';
 import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
 import { checkDistributedRateLimit } from '@/lib/auth/rateLimit';
 
@@ -21,11 +29,9 @@ export async function POST(req: Request) {
   try {
     const user = await requireAuth(req);
 
-    // Security fix (H-4): Prevent administrators from disabling mandatory MFA in production
-    if (
-      isAdminMfaRequired() &&
-      (user.role === UserRole.PLATFORM_ADMIN || user.role === UserRole.COLLEGE_ADMIN)
-    ) {
+    // Security fix (H-4 & S10-01): Prevent executive administrators (global or per-membership)
+    // from disabling mandatory MFA in production
+    if (isAdminMfaRequired() && userHasExecutiveAdminRole(user)) {
       return NextResponse.json(
         {
           error:
@@ -72,9 +78,22 @@ export async function POST(req: Request) {
     }
 
     const decrypted = decryptEvidence(dbUser.mfaSecret) as { secret?: string };
-    const codeValid =
-      Boolean(decrypted?.secret && verifyTotp(parsed.data.code, decrypted.secret).valid) ||
-      verifyRecoveryCode(parsed.data.code, dbUser.mfaRecoveryCodes).valid;
+    const totpResult = decrypted?.secret
+      ? verifyTotp(parsed.data.code, decrypted.secret)
+      : { valid: false as const };
+
+    let codeValid = false;
+    if (totpResult.valid && typeof totpResult.matchedStep === 'number') {
+      codeValid = await consumeLoginTotpStepAtomically(user.id, totpResult.matchedStep);
+      if (!codeValid) {
+        return NextResponse.json(
+          { error: 'This authenticator code was already used. Wait for the next 30-second code.' },
+          { status: 400 }
+        );
+      }
+    } else if (dbUser.mfaRecoveryCodes.length > 0) {
+      codeValid = await consumeRecoveryCodeAtomically(user.id, parsed.data.code);
+    }
 
     if (!codeValid) {
       return NextResponse.json({ error: 'Invalid MFA code or recovery code.' }, { status: 400 });

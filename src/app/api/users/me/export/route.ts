@@ -22,7 +22,16 @@ export async function GET(req: Request) {
       );
     }
 
-    const [profile, memberships, items, claims, notifications, preferences] = await Promise.all([
+    const [
+      profile,
+      memberships,
+      items,
+      claims,
+      sentMessages,
+      notifications,
+      preferences,
+      pushDevices,
+    ] = await Promise.all([
       prisma.user.findUnique({
         where: { id: user.id },
         select: {
@@ -96,6 +105,19 @@ export async function GET(req: Request) {
         },
         orderBy: { createdAt: 'desc' },
       }),
+      prisma.message.findMany({
+        where: { senderId: user.id },
+        take: 200,
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          conversationId: true,
+          content: true,
+          attachmentMimeType: true,
+          attachmentSize: true,
+          createdAt: true,
+        },
+      }),
       prisma.notification.findMany({
         where: { userId: user.id },
         take: 100,
@@ -120,6 +142,16 @@ export async function GET(req: Request) {
           pushEnabled: true,
         },
       }),
+      prisma.pushSubscription.findMany({
+        where: { userId: user.id },
+        orderBy: { updatedAt: 'desc' },
+        select: {
+          id: true,
+          userAgent: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
     ]);
 
     await prisma.auditLog.create({
@@ -138,8 +170,18 @@ export async function GET(req: Request) {
       memberships,
       reports: items,
       claims,
+      sentMessages: sentMessages.map((m) => ({
+        id: m.id,
+        conversationId: m.conversationId,
+        content: m.content,
+        hasAttachment: Boolean(m.attachmentMimeType),
+        attachmentMimeType: m.attachmentMimeType,
+        attachmentSize: m.attachmentSize,
+        createdAt: m.createdAt,
+      })),
       notifications,
       notificationPreferences: preferences,
+      pushDevices,
     };
 
     return new NextResponse(JSON.stringify(payload, null, 2), {

@@ -209,7 +209,9 @@ export default async function HomePage() {
     <div className="bg-[var(--ll-bg)] text-[var(--ll-ink)]">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c'),
+        }}
       />
 
       {/* Hero: Full First-Screen Warm Cream Editorial Split */}

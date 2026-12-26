@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { claimService, serializeClaimForViewer } from '@/server/services/claim.service';
 
 export const runtime = 'nodejs';
@@ -37,6 +38,13 @@ export async function PATCH(
 ) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `claim-review:${user.id}:${getClientIp(req)}`,
+      20,
+      10 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
+
     const { id } = await params;
 
     const body = await req.json().catch(() => null);

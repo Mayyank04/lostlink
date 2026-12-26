@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requireStrictCollegeAdmin, errorResponse } from '@/lib/auth/tenant';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
@@ -18,6 +19,13 @@ const createLocationSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `admin-mutate:${user.id}:${getClientIp(req)}`,
+      60,
+      5 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
+
     const body = await req.json().catch(() => null);
     const parsed = createLocationSchema.safeParse(body);
     if (!parsed.success) {

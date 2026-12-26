@@ -140,6 +140,7 @@ async function pollAndProcessJob(): Promise<boolean> {
       // Adapt sanitized candidate representation to evaluator input
       const evalLost = {
         id: lostItem.id,
+        type: 'LOST' as const,
         name: lostItem.title,
         description: lostItem.description,
         category: lostItem.category,
@@ -147,12 +148,15 @@ async function pollAndProcessJob(): Promise<boolean> {
         secondaryColor: lostItem.secondaryColor || null,
         brand: lostItem.brand || null,
         occurredAt: new Date(lostItem.occurredAt),
+        collegeId: lostItem.collegeId || job.collegeId,
         campusId: lostItem.campusId,
+        locationBuilding: lostItem.locationBuilding || '',
         locationId: lostItem.locationId,
       };
 
       const evalFound = {
         id: foundItem.id,
+        type: 'FOUND' as const,
         name: foundItem.title,
         description: foundItem.description,
         category: foundItem.category,
@@ -160,7 +164,9 @@ async function pollAndProcessJob(): Promise<boolean> {
         secondaryColor: foundItem.secondaryColor || null,
         brand: foundItem.brand || null,
         occurredAt: new Date(foundItem.occurredAt),
+        collegeId: foundItem.collegeId || job.collegeId,
         campusId: foundItem.campusId,
+        locationBuilding: foundItem.locationBuilding || '',
         locationId: foundItem.locationId,
       };
 

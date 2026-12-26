@@ -22,6 +22,7 @@ import {
   ItemReportType,
   ItemStatus,
   JobStatus,
+  Prisma,
   WorkerType,
 } from '@prisma/client';
 import { prisma } from '@/lib/db';
@@ -65,6 +66,21 @@ export function extractTimeIncident(occurredAt: Date): string | null {
     return occurredAt.toISOString().slice(11, 16);
   }
   return null;
+}
+
+/**
+ * Safely parses stored JSON string arrays (e.g. finderQuestions) without throwing on malformed rows.
+ */
+export function safeParseStringArray(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((v): v is string => typeof v === 'string')
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 export interface ReportImageInput {
@@ -264,11 +280,18 @@ export const itemService = {
       );
     }
 
-    // 1b. Idempotency check (prevents duplicate reports on reconnect / accidental double submit)
-    const cleanIdempotencyKey = input.idempotencyKey?.trim().slice(0, 128) || null;
-    if (cleanIdempotencyKey) {
+    // 1b. User-scoped idempotency check (prevents duplicate reports on reconnect / accidental double submit
+    // AND prevents cross-user global unique-key collisions or existence probing — S10-03 / L-4).
+    const rawIdempotencyKey = input.idempotencyKey?.trim().slice(0, 128) || null;
+    const scopedIdempotencyKey = rawIdempotencyKey
+      ? `${user.id}:${rawIdempotencyKey}`
+      : null;
+    if (scopedIdempotencyKey && rawIdempotencyKey) {
       const duplicate = await prisma.item.findFirst({
-        where: { idempotencyKey: cleanIdempotencyKey, reporterId: user.id },
+        where: {
+          reporterId: user.id,
+          idempotencyKey: { in: [scopedIdempotencyKey, rawIdempotencyKey] },
+        },
       });
       if (duplicate) {
         return duplicate;
@@ -371,7 +394,9 @@ export const itemService = {
 
     const expiresAt = new Date(Date.now() + quotas.reportExpiryDays * 24 * 60 * 60 * 1000);
 
-    const createdItem = await prisma.$transaction(async (tx) => {
+    let createdItem;
+    try {
+      createdItem = await prisma.$transaction(async (tx) => {
       const item = await tx.item.create({
         data: {
           reportNumber,
@@ -395,7 +420,7 @@ export const itemService = {
             resolvedCustodyStatus === CustodyStatus.DEPOSITED_LOST_FOUND_OFFICE,
           officeLocationNotes: input.officeLocationNotes?.trim() || null,
           finderQuestions: sanitizedFinderQuestions,
-          idempotencyKey: cleanIdempotencyKey,
+          idempotencyKey: scopedIdempotencyKey,
           expiresAt,
           reporterId: user.id,
           status: ItemStatus.OPEN,
@@ -463,6 +488,21 @@ export const itemService = {
 
       return item;
     });
+    } catch (err) {
+      if (
+        scopedIdempotencyKey &&
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        const existing = await prisma.item.findFirst({
+          where: { reporterId: user.id, idempotencyKey: scopedIdempotencyKey },
+        });
+        if (existing) {
+          return existing;
+        }
+      }
+      throw err;
+    }
 
     // SERVERLESS-SAFE BOUNDED MATCHING: Await synchronous bounded deterministic matching directly
     // so serverless containers never drop work upon response return.

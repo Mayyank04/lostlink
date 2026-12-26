@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { prisma } from '@/lib/db';
-import { cleanupExpiredRateLimitBuckets } from '@/lib/auth/rateLimit';
+import {
+  checkDistributedRateLimit,
+  cleanupExpiredRateLimitBuckets,
+  getClientIp,
+} from '@/lib/auth/rateLimit';
 import { cleanupOrphanedUploads } from '@/lib/storage/objectStorage';
 import { processQueuedMatchingJobsServerless, sweepStaleMatchingJobs } from '@/lib/hybrid/queue';
 import { HandoverStatus, ItemStatus } from '@prisma/client';
@@ -34,6 +38,16 @@ function isAuthorizedCron(req: Request): boolean {
  */
 export async function GET(req: Request) {
   if (!isAuthorizedCron(req)) {
+    const ip = getClientIp(req);
+    const rate = await checkDistributedRateLimit(`cron-unauth:${ip}`, 10, 15 * 60 * 1000, {
+      failClosed: false,
+    });
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: 'Too many unauthorized requests.' },
+        { status: 429 }
+      );
+    }
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

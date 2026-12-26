@@ -1,7 +1,13 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { requireAuth, isCollegeAdminFor, isStrictCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
+import {
+  requireAuth,
+  requireCollegeAdmin,
+  isStrictCollegeAdminFor,
+  errorResponse,
+} from '@/lib/auth/tenant';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { revokeAllUserSessions, syncUserHighestStaffRole } from '@/lib/auth/session';
 import {
   recordInAppNotification,
@@ -23,6 +29,13 @@ export async function PATCH(
 ) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `admin-mutate:${user.id}:${getClientIp(req)}`,
+      60,
+      5 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
+
     const { id } = await params;
 
     const membership = await prisma.collegeMembership.findUnique({
@@ -37,12 +50,7 @@ export async function PATCH(
       return NextResponse.json({ error: 'Membership not found' }, { status: 404 });
     }
 
-    if (!isCollegeAdminFor(user, membership.collegeId)) {
-      return NextResponse.json(
-        { error: 'Verified administrative privileges required for this institution.' },
-        { status: 403 }
-      );
-    }
+    requireCollegeAdmin(user, membership.collegeId);
 
     // Prevent self-modification and enforce M-1 / C-2 role hierarchy protection
     if (membership.userId === user.id && user.role !== UserRole.PLATFORM_ADMIN) {

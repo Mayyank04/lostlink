@@ -9,6 +9,7 @@ import {
   errorResponse,
 } from '@/lib/auth/tenant';
 import { createSignedPrivateDownloadUrl } from '@/lib/storage/objectStorage';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { UserRole } from '@prisma/client';
 
 export const runtime = 'nodejs';
@@ -22,6 +23,14 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `private-media:${user.id}:${getClientIp(req)}`,
+      60,
+      5 * 60 * 1000,
+      { failClosed: false }
+    );
+    if (rateLimited) return rateLimited;
+
     const { searchParams } = new URL(req.url);
     const rawKey = searchParams.get('key')?.trim();
 

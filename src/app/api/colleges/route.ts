@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { CollegeStatus, ItemStatus, MembershipStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
@@ -7,6 +8,11 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
   try {
+    const rateLimited = await enforceRateLimit(`colleges-list:${getClientIp(req)}`, 60, 60 * 1000, {
+      failClosed: false,
+    });
+    if (rateLimited) return rateLimited;
+
     const searchParams = new URL(req.url).searchParams;
     const rawLimit = parseInt(searchParams.get('limit') || '50', 10);
     const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 50;

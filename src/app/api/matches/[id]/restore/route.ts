@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
+import {
+  requireAuth,
+  hasCollegeMembership,
+  isCollegeAdminFor,
+  errorResponse,
+} from '@/lib/auth/tenant';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { ItemStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
@@ -18,6 +24,13 @@ export async function POST(
 ) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `match-mutate:${user.id}:${getClientIp(req)}`,
+      30,
+      10 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
+
     const { id } = await params;
 
     const match = await prisma.match.findUnique({
@@ -33,9 +46,10 @@ export async function POST(
     }
 
     const isParty = match.lostItem.reporterId === user.id || match.foundItem.reporterId === user.id;
+    const hasActiveMembership = hasCollegeMembership(user, match.lostItem.collegeId);
     const isAdmin = isCollegeAdminFor(user, match.lostItem.collegeId);
 
-    if (!isParty && !isAdmin) {
+    if ((!isParty || !hasActiveMembership) && !isAdmin) {
       return NextResponse.json(
         { error: 'You are not authorized to restore this match.' },
         { status: 403 }

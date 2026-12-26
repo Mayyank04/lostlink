@@ -1,6 +1,11 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, getAdminCollegeIds, errorResponse } from '@/lib/auth/tenant';
+import {
+  requireAuth,
+  getAdminCollegeIds,
+  getVerifiedCollegeIds,
+  errorResponse,
+} from '@/lib/auth/tenant';
 import { ClaimStatus, UserRole } from '@prisma/client';
 
 export const runtime = 'nodejs';
@@ -37,8 +42,9 @@ export async function GET(req: Request) {
     const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 50;
 
     const isPlatformAdmin = user.role === UserRole.PLATFORM_ADMIN;
-    const isCollegeAdmin =
-      user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.COLLEGE_MODERATOR;
+    const adminCollegeIds = getAdminCollegeIds(user);
+    const isCollegeAdmin = adminCollegeIds.length > 0;
+    const verifiedCollegeIds = getVerifiedCollegeIds(user);
 
     const whereClause: Record<string, unknown> = {};
     if (statusParam === 'DISMISSED') {
@@ -54,10 +60,6 @@ export async function GET(req: Request) {
     if (isPlatformAdmin) {
       if (collegeId && collegeId !== 'all') whereClause.lostItem = { collegeId };
     } else if (isCollegeAdmin) {
-      const adminCollegeIds = getAdminCollegeIds(user);
-      if (adminCollegeIds.length === 0) {
-        return NextResponse.json({ matches: [] });
-      }
       if (collegeId && collegeId !== 'all') {
         if (!adminCollegeIds.includes(collegeId)) {
           return NextResponse.json(
@@ -67,12 +69,23 @@ export async function GET(req: Request) {
         }
         whereClause.lostItem = { collegeId };
       } else {
-        whereClause.lostItem = { collegeId: { in: adminCollegeIds } };
+        whereClause.OR = [
+          { lostItem: { collegeId: { in: adminCollegeIds } } },
+          ...(verifiedCollegeIds.length > 0
+            ? [
+                { lostItem: { reporterId: user.id, collegeId: { in: verifiedCollegeIds } } },
+                { foundItem: { reporterId: user.id, collegeId: { in: verifiedCollegeIds } } },
+              ]
+            : []),
+        ];
       }
     } else {
+      if (verifiedCollegeIds.length === 0) {
+        return NextResponse.json({ matches: [] });
+      }
       whereClause.OR = [
-        { lostItem: { reporterId: user.id } },
-        { foundItem: { reporterId: user.id } },
+        { lostItem: { reporterId: user.id, collegeId: { in: verifiedCollegeIds } } },
+        { foundItem: { reporterId: user.id, collegeId: { in: verifiedCollegeIds } } },
       ];
     }
 

@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { prisma } from '@/lib/db';
-import { getClientIp } from '@/lib/auth/rateLimit';
+import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { CollegeStatus } from '@prisma/client';
 
 export interface AuthorizedCampusWorker {
@@ -29,6 +29,20 @@ export async function validateCampusWorkerRequest(
   | { authorized: true; worker: AuthorizedCampusWorker }
   | { authorized: false; error: string; status: number }
 > {
+  const clientIp = getClientIp(request);
+
+  // Per-IP burst protection against unauthenticated bearer-token stuffing (S10-04)
+  const ipRate = await checkDistributedRateLimit(`hybrid-worker-ip:${clientIp}`, 120, 60 * 1000, {
+    failClosed: false,
+  });
+  if (!ipRate.allowed) {
+    return {
+      authorized: false,
+      error: 'Too many worker requests.',
+      status: 429,
+    };
+  }
+
   let rawKey: string | null = null;
   const authHeader = request.headers.get('authorization');
   const customHeader = request.headers.get('x-campus-worker-key');
@@ -44,6 +58,14 @@ export async function validateCampusWorkerRequest(
       authorized: false,
       error: 'Missing campus worker credentials.',
       status: 401,
+    };
+  }
+
+  if (rawKey.length > 256) {
+    return {
+      authorized: false,
+      error: 'Invalid or revoked campus worker credentials.',
+      status: 403,
     };
   }
 
@@ -79,8 +101,6 @@ export async function validateCampusWorkerRequest(
       status: 403,
     };
   }
-
-  const clientIp = getClientIp(request);
 
   // Awaited update so serverless functions do not terminate mid-query
   await prisma.campusWorkerKey

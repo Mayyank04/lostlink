@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { authorizeConversationAccess } from '@/server/services/messaging.service';
 import { broadcastConversationPing } from '@/lib/realtime/supabaseRealtime';
 
@@ -13,6 +14,14 @@ export async function POST(
 ) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `conv-read:${user.id}:${getClientIp(req)}`,
+      120,
+      60 * 1000,
+      { failClosed: false }
+    );
+    if (rateLimited) return rateLimited;
+
     const { id } = await params;
 
     const conversation = await prisma.conversation.findUnique({

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getAppBaseUrl } from '@/lib/config/env';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,6 +14,14 @@ const OAUTH_STATE_COOKIE = 'lostlink_google_oauth';
  * Institutional membership validation is strictly enforced in /api/auth/google/callback.
  */
 export async function GET(req: Request) {
+  const rateLimited = await enforceRateLimit(
+    `google-oauth-init:${getClientIp(req)}`,
+    20,
+    5 * 60 * 1000,
+    { failClosed: false }
+  );
+  if (rateLimited) return rateLimited;
+
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
 

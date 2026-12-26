@@ -145,6 +145,15 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
+function isSafeInternalPath(candidate) {
+  return (
+    typeof candidate === 'string' &&
+    candidate.startsWith('/') &&
+    !candidate.startsWith('//') &&
+    !candidate.startsWith('/\\')
+  );
+}
+
 // Privacy-safe Web Push listener (never renders sensitive ownership details on lock screens)
 self.addEventListener('push', (event) => {
   let payload = {
@@ -157,7 +166,7 @@ self.addEventListener('push', (event) => {
       const parsed = event.data.json();
       if (parsed && typeof parsed.title === 'string') payload.title = parsed.title.slice(0, 80);
       if (parsed && typeof parsed.body === 'string') payload.body = parsed.body.slice(0, 140);
-      if (parsed && typeof parsed.url === 'string' && parsed.url.startsWith('/')) {
+      if (parsed && isSafeInternalPath(parsed.url)) {
         payload.url = parsed.url;
       }
     }
@@ -177,12 +186,8 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl =
-    (event.notification.data &&
-      typeof event.notification.data.url === 'string' &&
-      event.notification.data.url.startsWith('/') &&
-      event.notification.data.url) ||
-    '/notifications';
+  const rawUrl = event.notification.data && event.notification.data.url;
+  const targetUrl = isSafeInternalPath(rawUrl) ? rawUrl : '/notifications';
 
   event.waitUntil(
     self.clients
