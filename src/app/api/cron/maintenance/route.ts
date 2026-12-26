@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db';
 import { cleanupExpiredRateLimitBuckets } from '@/lib/auth/rateLimit';
 import { cleanupOrphanedUploads } from '@/lib/storage/objectStorage';
 import { processQueuedMatchingJobsServerless, sweepStaleMatchingJobs } from '@/lib/hybrid/queue';
-import { HandoverStatus } from '@prisma/client';
+import { HandoverStatus, ItemStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -45,6 +45,8 @@ export async function GET(req: Request) {
       expiredResets,
       expiredRateLimits,
       expiredHandovers,
+      expiredInvitations,
+      expiredItems,
       staleJobs,
       orphanedUploads,
       drainedJobs,
@@ -56,6 +58,19 @@ export async function GET(req: Request) {
       prisma.handoverChallenge.updateMany({
         where: { status: HandoverStatus.PENDING, expiresAt: { lt: now } },
         data: { status: HandoverStatus.EXPIRED },
+      }),
+      prisma.collegeAdminInvitation.updateMany({
+        where: { status: 'PENDING', expiresAt: { lt: now } },
+        data: { status: 'EXPIRED' },
+      }),
+      // Expire open unclaimed items past expiresAt while preserving active claims & evidence
+      prisma.item.updateMany({
+        where: {
+          status: ItemStatus.OPEN,
+          isArchived: false,
+          expiresAt: { lt: now },
+        },
+        data: { status: ItemStatus.CLOSED },
       }),
       sweepStaleMatchingJobs(),
       cleanupOrphanedUploads(24),
@@ -71,6 +86,8 @@ export async function GET(req: Request) {
         expiredPasswordResetsDeleted: expiredResets.count,
         expiredRateLimitBucketsDeleted: expiredRateLimits,
         expiredHandoversMarked: expiredHandovers.count,
+        expiredInvitationsMarked: expiredInvitations.count,
+        expiredItemsClosed: expiredItems.count,
         staleMatchingJobsFailed: staleJobs,
         orphanedUploadsDeleted: orphanedUploads,
         matchingJobsProcessed: drainedJobs.processed,

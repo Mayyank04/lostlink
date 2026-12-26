@@ -123,7 +123,7 @@ model College {
   country      String        @default("United States")
   primaryColor String        @default("#0F766E")
   status       CollegeStatus @default(PENDING)
-  domainVerificationStatus String    @default("PENDING") // PENDING, UNDER_REVIEW, VERIFIED, REJECTED
+  domainVerificationStatus String    @default("PENDING_VERIFICATION") // PENDING_VERIFICATION, PENDING, UNDER_REVIEW, VERIFIED, REJECTED
   pendingDomains String[]             @default([])
   domainMetadata String?
   institutionType String?    @default("University")
@@ -353,13 +353,17 @@ model Item {
   conversations       Conversation[]
   matchingJobs        MatchingJob[]
 
+  // Additional migration-managed trigram GIN indexes: Item_name_trgm_idx, Item_description_trgm_idx
   @@index([collegeId])
   @@index([campusId])
+  @@index([locationId])
   @@index([reporterId])
   @@index([type])
   @@index([status])
+  @@index([custodyStatus])
   @@index([category])
   @@index([occurredAt])
+  @@index([expiresAt])
   @@index([reportNumber])
   @@index([collegeId, type, status, isArchived])
   @@index([collegeId, createdAt])
@@ -447,9 +451,14 @@ model Claim {
   handoverChallenge        HandoverChallenge?
   conversations            Conversation[]
 
+  // Additional migration-managed partial unique concurrency indexes:
+  // - Claim_one_open_claim_per_user_item_idx (itemId, claimantId) WHERE active
+  // - Claim_one_active_approval_per_item_idx (itemId) WHERE approved/handover/returned/completed
   @@index([itemId])
   @@index([claimantId])
+  @@index([linkedLostItemId])
   @@index([status])
+  @@index([createdAt])
   @@index([itemId, status])
   @@index([claimantId, status])
 }
@@ -569,6 +578,7 @@ model MessageReport {
 
   @@index([messageId])
   @@index([reporterId])
+  @@index([status, createdAt])
 }
 
 // ------------------------------------------------------------------------------
@@ -620,6 +630,7 @@ model OutboxEvent {
   @@index([status])
   @@index([eventType])
   @@index([createdAt])
+  @@index([status, createdAt])
 }
 
 // ------------------------------------------------------------------------------
@@ -836,6 +847,7 @@ model CollegeAdminInvitation {
   @@index([email])
   @@index([token])
   @@index([status])
+  @@index([expiresAt])
 }
 
 model PlatformSetting {

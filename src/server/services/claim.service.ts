@@ -9,7 +9,7 @@ import {
 import { encryptEvidence } from '@/lib/crypto/evidenceEncryption';
 import { validateSafeUrl } from '@/lib/security/ssrf';
 import { NotFoundError, AuthorizationError, ConflictError, ValidationError } from '@/lib/errors';
-import { ClaimStatus, ItemStatus, UserRole } from '@prisma/client';
+import { ClaimStatus, ItemStatus, Prisma, UserRole } from '@prisma/client';
 import { prisma } from '@/lib/db';
 
 const ACTIVE_CLAIM_STATUSES: ClaimStatus[] = [
@@ -144,110 +144,136 @@ export const claimService = {
       ...(safeEvidenceFileUrl ? { evidenceFileUrl: safeEvidenceFileUrl } : {}),
     });
 
-    return prisma.$transaction(async (tx) => {
-      const existingActiveClaim = await tx.claim.findFirst({
-        where: {
-          itemId: input.itemId,
-          claimantId: user.id,
-          status: { in: ACTIVE_CLAIM_STATUSES },
-        },
-        select: { id: true },
-      });
+    try {
+      return await prisma.$transaction(async (tx) => {
+        // Acquire row-level lock on parent Item to serialize concurrent claim submissions
+        const lockedRows = await tx.$queryRaw<Array<{ id: string; status: string; isArchived: boolean }>>`
+          SELECT "id", "status"::text, "isArchived"
+          FROM "Item"
+          WHERE "id" = ${input.itemId}
+          FOR UPDATE
+        `;
+        const lockedItem = lockedRows[0];
+        if (!lockedItem || lockedItem.isArchived) {
+          throw new NotFoundError('Item not found');
+        }
+        if (
+          lockedItem.status === ItemStatus.RETURNED ||
+          lockedItem.status === ItemStatus.CLOSED ||
+          lockedItem.status === ItemStatus.RESOLVED
+        ) {
+          throw new ValidationError('This item has already been returned or closed.');
+        }
 
-      if (existingActiveClaim) {
+        const existingActiveClaim = await tx.claim.findFirst({
+          where: {
+            itemId: input.itemId,
+            claimantId: user.id,
+            status: { in: ACTIVE_CLAIM_STATUSES },
+          },
+          select: { id: true },
+        });
+
+        if (existingActiveClaim) {
+          throw new ConflictError('You already have an active claim pending review for this item.');
+        }
+
+        const studentActiveCount = await tx.claim.count({
+          where: {
+            claimantId: user.id,
+            status: { in: ACTIVE_CLAIM_STATUSES },
+          },
+        });
+        if (studentActiveCount >= maxActiveClaims) {
+          throw new ValidationError(
+            `You have reached the maximum of ${maxActiveClaims} concurrent active claims.`
+          );
+        }
+
+        const claim = await tx.claim.create({
+          data: {
+            referenceNumber,
+            itemId: input.itemId,
+            claimantId: user.id,
+            linkedLostItemId: input.linkedLostItemId || null,
+            additionalProofNotes: input.verificationNotes.trim(),
+            privateEvidenceReference: encryptedProofPayload,
+            status: ClaimStatus.PENDING,
+          },
+        });
+
+        // Attach any private StoredFile reference to this claim for access-control enforcement
+        if (safeEvidenceFileUrl && safeEvidenceFileUrl.includes('key=')) {
+          try {
+            const parsedUrl = new URL(safeEvidenceFileUrl, 'http://localhost');
+            const key = parsedUrl.searchParams.get('key');
+            if (key) {
+              await tx.storedFile.updateMany({
+                where: { objectKey: key, uploaderId: user.id },
+                data: { claimId: claim.id, status: 'ATTACHED' },
+              });
+            }
+          } catch {
+            // Non-fatal
+          }
+        }
+
+        await tx.claimStatusHistory.create({
+          data: {
+            claimId: claim.id,
+            fromStatus: ClaimStatus.PENDING,
+            toStatus: ClaimStatus.PENDING,
+            actorId: user.id,
+            notes: 'Claim initiated by student with encrypted ownership evidence.',
+          },
+        });
+
+        await tx.item.update({
+          where: { id: input.itemId },
+          data: { status: ItemStatus.CLAIM_PENDING },
+        });
+
+        await tx.notification.create({
+          data: {
+            userId: item.reporterId,
+            type: 'claim_received',
+            title: 'Ownership Claim Submitted',
+            message: `A student submitted an ownership claim for "${item.name}". Please review verification details.`,
+            resourceId: claim.id,
+            linkUrl: `/claims/${claim.id}`,
+          },
+        });
+
+        await tx.notification.create({
+          data: {
+            userId: user.id,
+            type: 'claim_received',
+            title: `Claim Submitted (${referenceNumber})`,
+            message: `Your ownership claim for "${item.name}" has been logged and is awaiting review.`,
+            resourceId: claim.id,
+            linkUrl: `/claims/${claim.id}`,
+          },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            actorId: user.id,
+            collegeId: item.collegeId,
+            action: 'CREATE_CLAIM',
+            resourceType: 'CLAIM',
+            resourceId: claim.id,
+            metadata: JSON.stringify({ itemId: input.itemId, referenceNumber }),
+          },
+        });
+
+        return claim;
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
         throw new ConflictError('You already have an active claim pending review for this item.');
       }
-
-      const studentActiveCount = await tx.claim.count({
-        where: {
-          claimantId: user.id,
-          status: { in: ACTIVE_CLAIM_STATUSES },
-        },
-      });
-      if (studentActiveCount >= maxActiveClaims) {
-        throw new ValidationError(
-          `You have reached the maximum of ${maxActiveClaims} concurrent active claims.`
-        );
-      }
-
-      const claim = await tx.claim.create({
-        data: {
-          referenceNumber,
-          itemId: input.itemId,
-          claimantId: user.id,
-          linkedLostItemId: input.linkedLostItemId || null,
-          additionalProofNotes: input.verificationNotes.trim(),
-          privateEvidenceReference: encryptedProofPayload,
-          status: ClaimStatus.PENDING,
-        },
-      });
-
-      // Attach any private StoredFile reference to this claim for access-control enforcement
-      if (safeEvidenceFileUrl && safeEvidenceFileUrl.includes('key=')) {
-        try {
-          const parsedUrl = new URL(safeEvidenceFileUrl, 'http://localhost');
-          const key = parsedUrl.searchParams.get('key');
-          if (key) {
-            await tx.storedFile.updateMany({
-              where: { objectKey: key, uploaderId: user.id },
-              data: { claimId: claim.id, status: 'ATTACHED' },
-            });
-          }
-        } catch {
-          // Non-fatal
-        }
-      }
-
-      await tx.claimStatusHistory.create({
-        data: {
-          claimId: claim.id,
-          fromStatus: ClaimStatus.PENDING,
-          toStatus: ClaimStatus.PENDING,
-          actorId: user.id,
-          notes: 'Claim initiated by student with encrypted ownership evidence.',
-        },
-      });
-
-      await tx.item.update({
-        where: { id: input.itemId },
-        data: { status: ItemStatus.CLAIM_PENDING },
-      });
-
-      await tx.notification.create({
-        data: {
-          userId: item.reporterId,
-          type: 'claim_received',
-          title: 'Ownership Claim Submitted',
-          message: `A student submitted an ownership claim for "${item.name}". Please review verification details.`,
-          resourceId: claim.id,
-          linkUrl: `/claims/${claim.id}`,
-        },
-      });
-
-      await tx.notification.create({
-        data: {
-          userId: user.id,
-          type: 'claim_received',
-          title: `Claim Submitted (${referenceNumber})`,
-          message: `Your ownership claim for "${item.name}" has been logged and is awaiting review.`,
-          resourceId: claim.id,
-          linkUrl: `/claims/${claim.id}`,
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          actorId: user.id,
-          collegeId: item.collegeId,
-          action: 'CREATE_CLAIM',
-          resourceType: 'CLAIM',
-          resourceId: claim.id,
-          metadata: JSON.stringify({ itemId: input.itemId, referenceNumber }),
-        },
-      });
-
-      return claim;
-    });
+      throw err;
+    }
   },
 
   async reviewClaim(
@@ -276,76 +302,119 @@ export const claimService = {
     const newClaimStatus =
       decision.status === 'APPROVED' ? ClaimStatus.APPROVED : ClaimStatus.REJECTED;
 
-    return prisma.$transaction(async (tx) => {
-      const updated = await tx.claim.update({
-        where: { id: claimId },
-        data: {
-          status: newClaimStatus,
-          reviewedBy: user.id,
-          reviewedAt: new Date(),
-          rejectionReason: decision.status === 'REJECTED' ? decision.reviewNotes || null : null,
-          statusHistory: {
-            create: {
-              fromStatus: claim.status,
-              toStatus: newClaimStatus,
-              actorId: user.id,
-              notes: decision.reviewNotes || `Claim ${decision.status.toLowerCase()} by reviewer.`,
+    try {
+      return await prisma.$transaction(async (tx) => {
+        // Lock parent Item row to serialize concurrent claim approvals on the same item
+        await tx.$queryRaw`SELECT "id" FROM "Item" WHERE "id" = ${claim.itemId} FOR UPDATE`;
+
+        const freshClaim = await tx.claim.findUnique({
+          where: { id: claimId },
+          select: { id: true, status: true },
+        });
+        if (!freshClaim || !REVIEWABLE_CLAIM_STATUSES.has(freshClaim.status)) {
+          throw new ConflictError('Claim state changed concurrently. Please refresh and try again.');
+        }
+
+        if (decision.status === 'APPROVED') {
+          const conflictingApproved = await tx.claim.findFirst({
+            where: {
+              itemId: claim.itemId,
+              id: { not: claimId },
+              status: {
+                in: [
+                  ClaimStatus.APPROVED,
+                  ClaimStatus.HANDOVER_PENDING,
+                  ClaimStatus.RETURNED,
+                  ClaimStatus.COMPLETED,
+                ],
+              },
+            },
+            select: { id: true },
+          });
+          if (conflictingApproved) {
+            throw new ConflictError(
+              'Another claim for this item has already been approved for handover.'
+            );
+          }
+        }
+
+        const updated = await tx.claim.update({
+          where: { id: claimId },
+          data: {
+            status: newClaimStatus,
+            reviewedBy: user.id,
+            reviewedAt: new Date(),
+            rejectionReason: decision.status === 'REJECTED' ? decision.reviewNotes || null : null,
+            statusHistory: {
+              create: {
+                fromStatus: freshClaim.status,
+                toStatus: newClaimStatus,
+                actorId: user.id,
+                notes: decision.reviewNotes || `Claim ${decision.status.toLowerCase()} by reviewer.`,
+              },
             },
           },
-        },
-      });
-
-      if (decision.status === 'APPROVED') {
-        await tx.item.update({
-          where: { id: claim.itemId },
-          data: { status: ItemStatus.CLAIM_PENDING },
         });
-      } else {
-        const remainingActive = await tx.claim.count({
-          where: {
-            itemId: claim.itemId,
-            id: { not: claimId },
-            status: { in: ACTIVE_CLAIM_STATUSES },
+
+        if (decision.status === 'APPROVED') {
+          await tx.item.update({
+            where: { id: claim.itemId },
+            data: { status: ItemStatus.CLAIM_PENDING },
+          });
+        } else {
+          const remainingActive = await tx.claim.count({
+            where: {
+              itemId: claim.itemId,
+              id: { not: claimId },
+              status: { in: ACTIVE_CLAIM_STATUSES },
+            },
+          });
+
+          if (
+            remainingActive === 0 &&
+            claim.item.status !== ItemStatus.RETURNED &&
+            claim.item.status !== ItemStatus.CLOSED
+          ) {
+            await tx.item.update({
+              where: { id: claim.itemId },
+              data: { status: ItemStatus.OPEN },
+            });
+          }
+        }
+
+        await tx.notification.create({
+          data: {
+            userId: claim.claimantId,
+            type: decision.status === 'APPROVED' ? 'claim_approved' : 'claim_rejected',
+            title: `Claim ${decision.status === 'APPROVED' ? 'Approved' : 'Declined'}`,
+            message:
+              decision.reviewNotes ||
+              `Your claim for "${claim.item.name}" was ${decision.status.toLowerCase()}.`,
+            resourceId: claim.id,
+            linkUrl: `/claims/${claim.id}`,
           },
         });
 
-        if (
-          remainingActive === 0 &&
-          claim.item.status !== ItemStatus.RETURNED &&
-          claim.item.status !== ItemStatus.CLOSED
-        ) {
-          await tx.item.update({
-            where: { id: claim.itemId },
-            data: { status: ItemStatus.OPEN },
-          });
-        }
+        await tx.auditLog.create({
+          data: {
+            actorId: user.id,
+            collegeId: claim.item.collegeId,
+            action: `CLAIM_${decision.status}`,
+            resourceType: 'CLAIM',
+            resourceId: claim.id,
+            metadata: JSON.stringify({ fromStatus: freshClaim.status, toStatus: newClaimStatus }),
+          },
+        });
+
+        return updated;
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new ConflictError(
+          'Another claim for this item has already been approved for handover.'
+        );
       }
-
-      await tx.notification.create({
-        data: {
-          userId: claim.claimantId,
-          type: decision.status === 'APPROVED' ? 'claim_approved' : 'claim_rejected',
-          title: `Claim ${decision.status === 'APPROVED' ? 'Approved' : 'Declined'}`,
-          message:
-            decision.reviewNotes ||
-            `Your claim for "${claim.item.name}" was ${decision.status.toLowerCase()}.`,
-          resourceId: claim.id,
-          linkUrl: `/claims/${claim.id}`,
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          actorId: user.id,
-          collegeId: claim.item.collegeId,
-          action: `CLAIM_${decision.status}`,
-          resourceType: 'CLAIM',
-          resourceId: claim.id,
-          metadata: JSON.stringify({ fromStatus: claim.status, toStatus: newClaimStatus }),
-        },
-      });
-
-      return updated;
-    });
+      throw err;
+    }
   },
 };

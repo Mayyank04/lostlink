@@ -88,7 +88,7 @@ function buildIilmSpec(approveDomains: boolean): ApprovedCollegeSeedSpec {
     city: 'Greater Noida',
     state: 'Uttar Pradesh',
     country: 'India',
-    primaryColor: '#2563EB',
+    primaryColor: '#163D30',
     institutionType: 'University',
     website: 'https://iilm.edu',
     address: 'Knowledge Park II, Greater Noida, Uttar Pradesh, India',
@@ -333,8 +333,16 @@ async function upsertIilmInstitution(spec: ApprovedCollegeSeedSpec) {
     }
   }
 
+  const [campusCount, locationCount, verifiedDomainCount] = await Promise.all([
+    prisma.campus.count({ where: { collegeId: college.id, status: 'ACTIVE' } }),
+    prisma.campusLocation.count({ where: { campus: { collegeId: college.id }, active: true } }),
+    prisma.collegeEmailDomain.count({
+      where: { collegeId: college.id, verificationStatus: DomainStatus.VERIFIED },
+    }),
+  ]);
+
   console.log(
-    `[db:init] Verified college "${college.name}" (${college.slug}) — domain approval mode: ${
+    `[db:init] Verified college "${college.name}" (${college.slug}) — campuses=${campusCount}, locations=${locationCount}, verifiedDomains=${verifiedDomainCount}, domain approval mode: ${
       spec.approveDomains ? 'VERIFIED (authorized)' : 'PENDING_VERIFICATION (candidate only)'
     }.`
   );

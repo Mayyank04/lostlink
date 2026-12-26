@@ -37,6 +37,7 @@ type ConfigLoadStatus =
   | 'institution_not_initialized'
   | 'database_unavailable'
   | 'schema_not_migrated'
+  | 'verification_unavailable'
   | 'registration_closed'
   | 'network_error';
 
@@ -48,6 +49,10 @@ interface PublicConfigResponse {
   multiUniversityEnabled?: boolean;
   configuredInstitutionSlug?: string;
   registrationOpen?: boolean;
+  registrationReady?: boolean;
+  emailConfigured?: boolean;
+  verificationAvailable?: boolean;
+  googleOAuthEnabled?: boolean;
   turnstileEnabled?: boolean;
   turnstileMisconfigured?: boolean;
   defaultInstitution?: {
@@ -136,6 +141,7 @@ function RegisterForm() {
     Boolean(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim())
   );
   const [turnstileMisconfigured, setTurnstileMisconfigured] = useState(false);
+  const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(false);
   const [defaultInstitution, setDefaultInstitution] =
     useState<PublicConfigResponse['defaultInstitution']>(null);
 
@@ -178,6 +184,7 @@ function RegisterForm() {
       setMultiUniversityEnabled(isMulti);
       setTurnstileEnabled(Boolean(data.turnstileEnabled));
       setTurnstileMisconfigured(Boolean(data.turnstileMisconfigured));
+      setGoogleOAuthEnabled(Boolean(data.googleOAuthEnabled));
       setDefaultInstitution(data.defaultInstitution || null);
       setConfigRequestId(data.requestId || null);
 
@@ -338,6 +345,9 @@ function RegisterForm() {
     if (configStatus === 'registration_closed') {
       return 'Student registration is temporarily paused.';
     }
+    if (configStatus === 'verification_unavailable') {
+      return 'Email verification is temporarily unavailable. Tap Try again above shortly.';
+    }
     if (configStatus !== 'ready') {
       return "We're getting things ready. Tap Try again above shortly.";
     }
@@ -494,11 +504,15 @@ function RegisterForm() {
           title={
             configStatus === 'registration_closed'
               ? 'Registrations are currently paused.'
+              : configStatus === 'verification_unavailable'
+              ? 'Email verification is temporarily unavailable.'
               : "We're getting things ready."
           }
           message={
             configStatus === 'registration_closed'
               ? 'New student sign-ups are temporarily paused by campus administrators. Check back soon or reach out to support.'
+              : configStatus === 'verification_unavailable' && googleOAuthEnabled
+              ? `${configUserMessage || 'Email verification is temporarily unavailable.'} You can still sign in with Google on the Sign in page.`
               : configUserMessage || 'Please try again shortly.'
           }
           requestId={configRequestId}

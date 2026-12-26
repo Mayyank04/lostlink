@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { inspectDatabaseConnectionConfig } from '@/lib/db';
 
 const PLACEHOLDER_FRAGMENTS = [
   'dev_secret',
@@ -53,12 +54,17 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === 'true' || v === '1'),
+  NEXT_PUBLIC_TIMEZONE: z.string().default('Asia/Kolkata'),
 
   // Bot Protection (Cloudflare Turnstile) & Optional OAuth / Web Push
   NEXT_PUBLIC_TURNSTILE_SITE_KEY: z.string().optional(),
   TURNSTILE_SECRET_KEY: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
+  NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true' || v === '1'),
   NEXT_PUBLIC_SUPABASE_URL: z.string().optional(),
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: z.string().optional(),
   NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().optional(),
@@ -66,13 +72,17 @@ const envSchema = z.object({
   VAPID_PRIVATE_KEY: z.string().optional(),
   VAPID_SUBJECT: z.string().optional(),
 
-  // Cryptographic Secrets
+  // Cryptographic Secrets & Admin MFA Policy
   AUTH_SECRET: z.string().optional(),
   SESSION_SECRET: z.string().optional(),
   NEXTAUTH_SECRET: z.string().optional(),
   EVIDENCE_ENCRYPTION_KEY: z.string().optional(),
   OTP_HMAC_SECRET: z.string().optional(),
   CRON_SECRET: z.string().optional(),
+  REQUIRE_ADMIN_MFA: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v === '' ? undefined : v === 'true' || v === '1')),
   SESSION_EXPIRY_DAYS: z.coerce.number().int().min(1).max(30).default(7),
 
   // Email Delivery
@@ -100,9 +110,13 @@ const envSchema = z.object({
   STORAGE_SECRET_ACCESS_KEY: z.string().optional(),
   STORAGE_PUBLIC_URL: z.string().optional(),
 
-  // Matching Engine Thresholds
+  // Matching Engine Thresholds & Free-Tier Quotas
   MIN_MATCH_THRESHOLD: z.coerce.number().int().min(20).max(90).default(55),
   HIGH_CONFIDENCE_THRESHOLD: z.coerce.number().int().min(50).max(99).default(80),
+  MAX_ACTIVE_REPORTS_PER_USER: z.coerce.number().int().min(1).max(100).default(10),
+  MAX_IMAGES_PER_REPORT: z.coerce.number().int().min(1).max(5).default(3),
+  MAX_ACTIVE_CLAIMS_PER_USER: z.coerce.number().int().min(1).max(50).default(5),
+  REPORT_EXPIRY_DAYS: z.coerce.number().int().min(14).max(365).default(90),
 
   // Local-only testing flags (always forced false in production)
   AUTH_SANDBOX_MODE: z
@@ -156,12 +170,29 @@ export function validateProductionEnv(rawEnv: NodeJS.ProcessEnv = process.env): 
   }
 
   const emailProvider = (rawEnv.EMAIL_PROVIDER || '').toLowerCase();
+  const emailFrom = (rawEnv.EMAIL_FROM || 'LostLink <noreply@mail.lostlink.cv>').trim();
+  const emailFromLower = emailFrom.toLowerCase();
+  const hasInvalidProdSender =
+    !emailFrom.includes('@') ||
+    emailFromLower.includes('.local') ||
+    emailFromLower.includes('@example.com') ||
+    emailFromLower.includes('@localhost');
+
   if (!emailProvider || emailProvider === 'test') {
     errors.push('EMAIL_PROVIDER must be set to "resend" or "smtp" in production (never "test").');
   } else if (emailProvider === 'resend' && !rawEnv.RESEND_API_KEY) {
     errors.push('RESEND_API_KEY is required when EMAIL_PROVIDER=resend.');
   } else if (emailProvider === 'smtp' && (!rawEnv.SMTP_HOST || !rawEnv.SMTP_USER || !rawEnv.SMTP_PASSWORD)) {
     errors.push('SMTP_HOST, SMTP_USER, and SMTP_PASSWORD are required when EMAIL_PROVIDER=smtp.');
+  }
+
+  if (hasInvalidProdSender) {
+    errors.push('EMAIL_FROM must specify a verified non-local sender address in production.');
+  }
+
+  const dbDiag = inspectDatabaseConnectionConfig(rawEnv.DATABASE_URL, rawEnv.DIRECT_URL);
+  for (const w of dbDiag.warnings) {
+    warnings.push(w);
   }
 
   const storageProvider = (rawEnv.STORAGE_PROVIDER || '').toLowerCase();

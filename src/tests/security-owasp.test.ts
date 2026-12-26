@@ -155,7 +155,23 @@ describe('OWASP ASVS 5.0 Security & Vulnerability Test Suite', () => {
     it('prevents IDOR: unauthorized student cannot access or modify claims of another user', async () => {
       const uniqueSuffix = Date.now().toString(36);
       const testItem = await prisma.item.findFirst({
-        where: { collegeId: TEST_COLLEGE_ID, type: ItemReportType.FOUND },
+        where: {
+          collegeId: TEST_COLLEGE_ID,
+          type: ItemReportType.FOUND,
+          claims: {
+            none: {
+              claimantId: testUserAId,
+              status: {
+                in: [
+                  ClaimStatus.PENDING,
+                  ClaimStatus.UNDER_REVIEW,
+                  ClaimStatus.APPROVED,
+                  ClaimStatus.HANDOVER_PENDING,
+                ],
+              },
+            },
+          },
+        },
       });
 
       if (testItem) {

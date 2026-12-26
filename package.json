@@ -23,6 +23,8 @@
     "prisma:validate": "prisma validate",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:migrate:status": "prisma migrate status",
+    "db:backup": "bash scripts/backup-database.sh",
+    "db:restore:verify": "bash scripts/restore-test.sh",
     "db:init": "tsx prisma/init-production.ts",
     "db:repair-iilm": "tsx prisma/init-production.ts --iilm",
     "db:seed": "tsx prisma/seed.ts",
