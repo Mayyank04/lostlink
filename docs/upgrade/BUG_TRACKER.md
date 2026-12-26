@@ -1,0 +1,78 @@
+# LostLink 3.0 — Prioritized Persistent Bug Tracker (`final/00-baseline-audit`)
+
+Tracks all confirmed non-security architectural, runtime, UI, contract, integration, accessibility, and infrastructure defects verified against `origin/main` (`6ff886ded3831581c579ab62baebcbd4b009da1d`, `2026-12-26`). Security vulnerabilities are tracked separately in [`SECURITY_FINDINGS.md`](./SECURITY_FINDINGS.md).
+
+**Allowed Status Values:** `PENDING` | `IN_PROGRESS` | `AUDITING` | `TESTING` | `BLOCKED` | `READY_FOR_REVIEW` | `COMPLETE`
+
+---
+
+## Summary Counts on `origin/main` (`6ff886d`)
+
+| Priority / Status | Open (`PENDING`) | Completed (`COMPLETE`) | Total |
+| --- | --- | --- | --- |
+| **CRITICAL** | 5 (`A-1`, `A-2`, `A-3`, `A-4`, `A-5`) | 0 | 5 |
+| **HIGH** | 8 (`A-6`, `A-7`, `A-8`, `A-9`, `A-10`, `A-11`, `A-13`, `B-9`) | 2 (`A-12`, `B-1`) | 10 |
+| **MEDIUM** | 7 (`A-14`, `A-15` rem., `A-16`, `A-18`, `B-7`, `B-8`, `B-10`) | 5 (`A-17`, `B-2`, `B-3`, `B-4`, `B-5`) | 12 |
+| **LOW** | 2 (`A-19`, `B-11`) | 1 (`B-6`) | 3 |
+| **Total** | **22 open on `main`** | **8 merged on `main`** | **30** |
+
+---
+
+## 1. Open Prioritized Bugs on `origin/main` (`6ff886d`)
+
+### CRITICAL (5)
+
+| ID | File Path & Lines | Severity | Defect & Reproduction Evidence | Status | Assigned Phase |
+| --- | --- | --- | --- | --- | --- |
+| **A-1** | `src/components/matching/MatchComparison.tsx:35-42,167`, `src/app/matches/page.tsx:96-98` | **CRITICAL** | **Runtime crash on `/matches`:** Component reads `breakdown.timePlausibility` (undefined; `matchEngine.ts:442-449` emits `breakdown.chronology` and `breakdown.description`), causing a runtime `TypeError` when opening match comparisons. Page confidence filter checks `high`/`medium` instead of server values `strong`/`possible`/`low`. | `PENDING` | Phase 08 |
+| **A-2** | `src/app/api/college-admin/claims/[id]/route.ts:47-55` | **CRITICAL** | **Guaranteed HTTP 500 on admin claim detail:** `GET` selects non-existent Prisma fields `attempts`, `maxAttempts`, `completedAt` on `HandoverChallenge`. Calling `GET /api/college-admin/claims/<id>` throws Prisma validation error at runtime. | `PENDING` | Phase 09 |
+| **A-3** | `src/lib/services/claims.client.ts:251-255`, `src/components/claims/HandoverModal.tsx:53` | **CRITICAL** | **Handover OTP modal always fails in UI:** `ClaimService.initiateHandover()` reads `data.handoverCode` instead of `data.handover.exchangeOtp` returned by `POST /api/handovers:181-194`, displaying an error even after rotating the OTP in PostgreSQL. | `PENDING` | Phase 09 |
+| **A-4** | `src/middleware.ts:154`, `src/app/college-admin/page.tsx:66`, `src/lib/auth/tenant.ts:183-197` | **CRITICAL** | **`CAMPUS_SECURITY` 403 lockout:** Middleware routes `CAMPUS_SECURITY` into `/college-admin`, whose page fires 8 `GET /api/college-admin/*` requests gated by `requireCollegeAdmin()` — all return `403 Forbidden`, rendering the security desk unusable. | `PENDING` | Phase 11 |
+| **A-5** | `worker/index.ts:99,183-210`, `worker/campusWorker.ts:132-160` | **CRITICAL** | **Optional hybrid workers always score 0:** Both worker loops omit `type` and `locationBuilding` when calling `evaluateItemMatch()`, failing eligibility so every pair scores `0`; `worker/index.ts:99` `EMAIL` handler is a `console.log` stub. | `PENDING` | Phase 15 |
+
+### HIGH (8)
+
+| ID | File Path & Lines | Severity | Defect & Reproduction Evidence | Status | Assigned Phase |
+| --- | --- | --- | --- | --- | --- |
+| **B-9** | `src/lib/services/matches.client.ts:89`, `src/app/matches/page.tsx`, `src/lib/services/items.client.ts:110`, `src/app/discover/page.tsx`, `src/app/items/[id]/page.tsx` | **HIGH** | **Broken frontend-to-API contracts:** (1) `matches.client.ts:89` calls `PATCH /api/matches/${id}` → `405 Method Not Allowed` (`route.ts` exports `GET` only; actual route is `POST /api/matches/[id]/dismiss`); (2) `recalculate` UI reads `matchesFound`, API returns `matchesCreated`; (3) `items.client.ts:110` reads wrong pagination total field; (4) `/discover` `"Potential Match"` filter sends invalid `status=MATCHED`; (5) `/items/[id]` listing flag posts to `/api/support/contact` instead of a moderation record. | `PENDING` | Phases 07 & 08 |
+| **A-6** | `src/app/api/platform-admin/matching/route.ts:91` | **HIGH** | **Runtime Prisma crash on `retryFailed`:** Updates non-existent column `MatchingJob.errorMessage` (schema column at `prisma/schema.prisma:554` is `error`). | `PENDING` | Phase 08 / 11 |
+| **A-7** | `src/app/api/college-admin/overview/route.ts:84-90` | **HIGH** | **Reported-message counter permanently reads `0`:** Queries `messageReport` where `status: 'OPEN'`, while `POST /api/messages/[id]/report:81` inserts `status: 'PENDING'`. | `PENDING` | Phase 11 |
+| **A-8** | `src/components/platform-admin/StudentsSection.tsx:135,194` | **HIGH** | **Wrong item count & HTTP 500 on user status update:** Renders `u._count?.items` (API returns `_count.reportedItems`); status dropdown sends invalid `UserStatus` enum `PENDING_VERIFICATION` directly to Prisma → `500`. | `PENDING` | Phase 11 |
+| **A-9** | `src/components/platform-admin/SettingsSection.tsx:200` | **HIGH** | **Match threshold scale mismatch (100× error):** UI restricts `defaultMatchThreshold` to `0.1–1.0`, while `matchEngine.ts:474` and `init-production.ts:144` operate on `25–95` integer percentages (`55`). Saving from UI corrupts matching sensitivity. | `PENDING` | Phase 11 |
+| **A-10** | `src/app/api/items/route.ts:15-56`, `src/components/reports/MultiStepReportForm.tsx`, `src/components/claims/ClaimForm.tsx` | **HIGH** | **Silent data loss on reporting & claims:** Form collects `secondaryColor`, `locationRoomOrSpecifics`, `timeOccurred`, `officeLocationNotes`, and `finderQuestions`, but `POST /api/items` Zod schema strips the first 4 fields and `ClaimForm.tsx` never renders `finderQuestions`. | `PENDING` | Phases 07 & 09 |
+| **A-11** | `public/sw.js:21,62,90-103`, `src/app/offline/page.tsx` | **HIGH** | **Broken offline fallback & SW update race:** `/offline` is a `'use client'` page requiring `/_next/static/*` CSS/JS chunks that `sw.js` excludes from caching, yielding unstyled HTML and a dead `"Try Again"` button offline. Unconditional `self.skipWaiting()` bypasses `PwaManager`'s safe update prompt. | `PENDING` | Phase 12 |
+| **A-13** | `.github/workflows/production-deploy.yml`, `.github/workflows/staging-deploy.yml` | **HIGH** | **Broken legacy deploy workflows:** `production-deploy.yml` pins Node 20, omits `DIRECT_URL`, hardcodes Vultr IP `108.61.202.125`, and curls unauthenticated `/api/items?limit=1` (`401`). `staging-deploy.yml` references missing `docker/Dockerfile` and dead `event_name == 'push'` check on `workflow_dispatch`. | `PENDING` | Phase 15 |
+
+### MEDIUM (7)
+
+| ID | File Path & Lines | Severity | Defect & Reproduction Evidence | Status | Assigned Phase |
+| --- | --- | --- | --- | --- | --- |
+| **B-7** | `src/components/auth/StudentLoginForm.tsx` | **MEDIUM** | **Generic OAuth redirect errors:** Query params `error=admin_password_mfa_required`, `error=registration_closed`, and `error=membership_pending_approval` fall through to a generic Google sign-in failure message on `main` (`6ff886d`). *(Fix staged on unmerged `origin/upgrade/03-auth-otp` `b40f443`.)* | `PENDING` | Phase 03 |
+| **B-8** | `src/app/robots.ts`, `src/app/sitemap.ts`, Vercel Domain Settings (`lostlink.cv` ↔ `www.lostlink.cv`) | **MEDIUM** | **Canonical domain redirect mismatch:** Live check (`2026-12-26`) confirmed `https://lostlink.cv` returns `HTTP 308` → `https://www.lostlink.cv/`, while `robots.txt` (`Sitemap: https://lostlink.cv/sitemap.xml`) and `APP_URL` emit apex `https://lostlink.cv` URLs. | `PENDING` | Phase 05 / 15 + Operator |
+| **B-10** | `src/app/api/notifications/{preferences,push}/route.ts`, `src/components/reports/MultiStepReportForm.tsx`, `src/app/claims/[id]/page.tsx`, `src/app/api/cron/maintenance/route.ts` | **MEDIUM** | **Unwired code-level integrations:** (1) Saved email/Web Push notification preferences never trigger delivery (`web-push` not installed); (2) `/api/campuses/[id]/locations` never fetched by report form; (3) claim `cancel`/`dispute`/`evidence`/`request-evidence` and handover `regenerate` APIs have zero UI buttons in `/claims/[id]`; (4) `/api/cron/maintenance` never archives items past `Item.expiresAt`. | `PENDING` | Phases 07, 09, 10, 15 |
+| **A-14** | `src/data/colleges.ts`, `src/data/mockData.ts`, `src/lib/storage/localStore.ts`, `src/context/AuthContext.tsx` | **MEDIUM** | **1,126+ lines of mock demo data bundled into production client JS:** Imported at top level by `AuthContext.tsx`, `colleges.client.ts`, `localStore.ts`, and `RoleSwitcher.tsx`. | `PENDING` | Phase 01 / 06 |
+| **A-15** | `src/components/{common/Pagination,ui/Badge,ui/Card}.tsx`, `src/lib/services/{index,analytics.client}.ts`, `src/server/{repositories,services}/*`, `src/lib/matching/engine.ts`, `Dockerfile`, `k8s/` | **MEDIUM** | **Remaining dead code & duplicate manifests:** 6 dead files were removed in PR #3 (`ef3ec86`); 11+ unused modules (`Pagination.tsx`, `Badge.tsx`, `Card.tsx`, `analytics.client.ts`, `lib/services/index.ts`, `server/repositories/*`, `server/services/{index,handover.service}.ts`, `lib/matching/engine.ts`), legacy `/api/admin/*` + `/api/dashboard/*` duplicates, and duplicate Docker/K8s manifests remain. | `PENDING` *(partial in PR #3)* | Phases 01, 08, 15 |
+| **A-16** | `prisma/schema.prisma`, `prisma/init-production.ts:217`, `src/app/api/college-admin/{campuses,locations}/route.ts` | **MEDIUM** | **Schema/migration drift & incomplete campus CRUD:** Migration `20261213000000` creates 4 indexes undeclared in `schema.prisma`; `init-production.ts:217` writes `'PENDING_VERIFICATION'` vs `schema.prisma:106` `'PENDING'`; campuses/locations lack `PATCH`/`DELETE` routes to edit or remove placeholders. | `PENDING` | Phase 04 |
+| **A-18** | `src/app/messages/page.tsx`, `src/app/api/conversations/[id]/messages/route.ts:56-65` | **MEDIUM** | **Permanent truncation after 50 messages & broken deep links:** Messages query orders ascending with `take: 50` and zero pagination UI (messages #51+ unreachable); `?conversationId=` query param ignored; read receipts & unread counts not rendered; blocked-party message incorrect. | `PENDING` | Phase 10 |
+
+### LOW (2)
+
+| ID | File Path & Lines | Severity | Defect & Reproduction Evidence | Status | Assigned Phase |
+| --- | --- | --- | --- | --- | --- |
+| **A-19** | `src/app/campus/[slug]/dashboard/page.tsx` + 14 legacy pages/admin hooks | **LOW** | **Lint warnings, duplicate dashboard & micro-copy:** `15` `react-hooks/exhaustive-deps` warnings observed in fresh `npm run lint` (`2026-12-26`); divergent `/dashboard` vs `/campus/[slug]/dashboard`; sub-12px (`text-[9px]`/`text-[10px]`) badges in legacy views. | `PENDING` | Phases 06 & 11 |
+| **B-11** | Root `*.md` historical docs (`IILM_LAUNCH_GUIDE.md` etc.) & `src/lib/matching/engine.test.ts` | **LOW** | **Stale historical docs & legacy unit test:** 130 tracked `.md` files include obsolete v1/v2 reports referencing outdated commands/colors; `engine.test.ts` tests superseded `src/lib/matching/engine.ts` instead of `matchEngine.ts`. | `PENDING` | Phases 08 & 15 |
+
+---
+
+## 2. Completed & Merged Bugs on `origin/main` (`6ff886d`)
+
+| ID | Severity | File Path(s) | Defect Resolved | Merged In | Status |
+| --- | --- | --- | --- | --- | --- |
+| **A-12** | HIGH | `src/components/ui/Modal.tsx`, `src/components/common/MobileBottomNav.tsx` | Added Tab/Shift+Tab focus traps, `Escape` dismissal, body scroll lock, and focus restoration on close. | PR #4 (`48174d9`) | `COMPLETE` |
+| **A-17** | MEDIUM | `src/components/common/Footer.tsx` | Added `pb-24 md:pb-0` clearance so fixed 64px mobile bottom nav no longer overlaps footer links. | PR #4 (`48174d9`) | `COMPLETE` |
+| **B-1** | HIGH | `src/app/auth/register/page.tsx`, `src/components/feedback/ServiceStatusNotice.tsx` | Replaced raw DB schema errors on `503` with calm student-friendly `ServiceStatusNotice` + retry & reference ID. | PR #5 (`794222a`) | `COMPLETE` |
+| **B-2** | MEDIUM | `src/components/ui/OtpInput.tsx` | Fixed non-existent Tailwind v3 `h-13` class to `h-[52px] sm:h-14` for mobile touch targets. | PR #5 (`794222a`) | `COMPLETE` |
+| **B-3** | MEDIUM | `src/styles/tokens.css` | Darkened subtle ink token from `4.3:1` to `#53655A` light / `#93A79A` dark (`>=5.4:1` WCAG AA). | PR #5 (`794222a`) | `COMPLETE` |
+| **B-4** | MEDIUM | `src/components/auth/AuthSplitShell.tsx` | Changed split-aside panel to `lg:sticky lg:top-0 lg:h-screen` to prevent clipping on tall `/register` form. | PR #5 (`794222a`) | `COMPLETE` |
+| **B-5** | MEDIUM | `src/tests/admin-onboarding-auth.test.ts` | Eliminated cross-file `Claim` fixture order flake in `Scenario M` on fresh seeded databases. | PR #5 (`794222a`) | `COMPLETE` |
+| **B-6** | LOW | `src/components/common/MobileBottomNav.tsx` | Copied `triggerRef.current` inside `useEffect` cleanup to resolve hook lint warning. | PR #5 (`794222a`) | `COMPLETE` |
