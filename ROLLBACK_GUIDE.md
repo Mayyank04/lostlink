@@ -1,5 +1,7 @@
 # LostLink — Safe Deployment & Rollback Guide
 
+> **LostLink 3.0 Release Guide:** See [`docs/release/ROLLBACK_GUIDE.md`](./docs/release/ROLLBACK_GUIDE.md) and [`docs/release/DATABASE_RECOVERY_GUIDE.md`](./docs/release/DATABASE_RECOVERY_GUIDE.md) for the authoritative v3.0.0 rollback and 7-migration compatibility runbooks.
+
 This guide documents safe release promotion, rapid Vercel application rollback, database migration safety rules, and PostgreSQL backup restoration for `maya-0a99/lostlink` (`https://lostlink.cv`).
 
 ---
@@ -47,7 +49,7 @@ Never rewrite or force-push `main`.
 ## 3. Database Migration Rollback Rules
 
 - **NEVER run `prisma migrate reset` or `prisma db push --force-reset` against production** — these drop tables and permanently destroy student reports, claims, and custody audit logs.
-- **Do NOT blindly undo applied migrations during an application rollback.** Because LostLink's migrations (`20261105000000_init`, `20261212000000_production_serverless_sync`, `20261213000000_university_first_pwa_mfa_custody`) are additive and forward-compatible, rolling back the Next.js deployment while keeping the migrated schema preserves 100% of existing student data.
+- **Do NOT blindly undo applied migrations during an application rollback.** Because LostLink's 7 forward migrations (`20261105000000_init` through `20261226210000_phase08_membership_scoped_roles`) are additive and forward-compatible, rolling back the Next.js deployment while keeping the migrated schema preserves 100% of existing student data.
 - If a future migration ever introduces a data corruption defect, fix forward with a new corrective migration tested first against a restored staging database copy.
 
 ---

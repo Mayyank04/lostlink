@@ -27,12 +27,13 @@ This document is the authoritative reference for every environment variable read
 | `SESSION_EXPIRY_DAYS` | Server | Optional | `7` (integer `1–30`) | Session cookie lifetime in days |
 | `EMAIL_PROVIDER` | Server | Yes | `resend` (or `smtp`) | Active transactional email provider (`test` is blocked in production) |
 | `RESEND_API_KEY` | Server | If `resend` | `re_...` (sending-only key) | Resend API authentication |
-| `EMAIL_FROM` | Server | Yes | `LostLink <no-reply@mail.lostlink.cv>` | Must match verified sending domain in Resend/SMTP |
+| `EMAIL_FROM` | Server | Yes | `LostLink <noreply@mail.lostlink.cv>` | Must match verified sending domain in Resend/SMTP |
 | `STORAGE_PROVIDER` | Server | Yes | `supabase` (or `s3` / `r2`) | Active object storage driver (`local` is blocked in production) |
 | `SUPABASE_URL` | Server | If `supabase` | `https://<project-ref>.supabase.co` | Supabase Storage & Realtime server API base URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server | If `supabase` | Secret service-role key | Issues short-lived signed upload/download URLs after server authorization |
-| `STORAGE_BUCKET_NAME` | Server | Yes | `lostlink-public` | Report photos bucket (legacy alias `STORAGE_PUBLIC_BUCKET` also accepted) |
-| `STORAGE_PRIVATE_BUCKET_NAME` | Server | Yes | `lostlink-private` | Strictly private ownership evidence bucket (legacy alias `STORAGE_PRIVATE_BUCKET` also accepted) |
+| `STORAGE_BUCKET_NAME` | Server | Yes | `lostlink-media` | Report photos bucket (legacy alias `STORAGE_PUBLIC_BUCKET` also accepted) |
+| `STORAGE_PRIVATE_BUCKET_NAME` | Server | Yes | `lostlink-private-evidence` | Strictly private ownership evidence & chat attachment bucket (legacy alias `STORAGE_PRIVATE_BUCKET` also accepted) |
+| `REQUIRE_ADMIN_MFA` | Server | Yes | `true` | Enforces mandatory TOTP MFA on `PLATFORM_ADMIN` and `COLLEGE_ADMIN` API routes in production (enroll TOTP MFA on `/profile` first) |
 | `AUTH_SANDBOX_MODE` | Server | Yes | `false` | Forcibly disabled in production; explicitly set `false` for audit clarity |
 | `NEXT_PUBLIC_AUTH_SANDBOX_MODE` | Client | Yes | `false` | Disables local sandbox OTP banner |
 | `NEXT_PUBLIC_DEMO_MODE` | Client | Yes | `false` | Disables local demo controls |

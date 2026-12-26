@@ -22,13 +22,13 @@ LostLink is a free, privacy-first university lost-and-found Progressive Web App 
 
 | Layer | Technology |
 | --- | --- |
-| Frontend & API | Next.js 15.5 (App Router), React 19, TypeScript 5, Tailwind CSS |
+| Frontend & API | Next.js 15.5 (App Router), React 18.3, TypeScript 6.0, Tailwind CSS 3.4 |
 | Hosting | Vercel Serverless Functions (Node.js 24.x runtime) |
-| Database & ORM | Supabase PostgreSQL (or Neon PostgreSQL) + Prisma 6.12 + Deny-by-Default RLS SQL |
-| Object Storage | Supabase Storage (separate public & private buckets; S3/R2 adapter retained) |
+| Database & ORM | Supabase PostgreSQL (or Neon PostgreSQL) + Prisma 6.12 (`7` forward migrations) + 35-table Deny-by-Default RLS SQL |
+| Object Storage | Supabase Storage (`lostlink-media` + `lostlink-private-evidence`; S3/R2 adapter retained) |
 | Transactional Email | Resend API over verified sending subdomain (`mail.lostlink.cv`) or SMTP |
 | Abuse Protection | Atomic PostgreSQL `RateLimitBucket` + optional Cloudflare Turnstile |
-| Testing | Vitest 4.1 (29 suites / 330 tests) + Playwright 1.66 (Desktop & Mobile Chrome E2E, 20 tests) |
+| Testing | Vitest 4.1 (`42` suites / `420+` tests) + Playwright 1.66 (Desktop, Tablet & Mobile E2E, `30` active tests) |
 
 ---
 
@@ -73,17 +73,32 @@ npm run dev
 | `npm run lint` | Run ESLint checks (`next lint`) |
 | `npm run test` | Run all Vitest unit & integration suites |
 | `npm run test:e2e` | Run Playwright browser E2E suite |
-| `npm run db:migrate:deploy` | Apply pending forward Prisma migrations safely |
+| `npm run db:migrate:deploy` | Apply pending forward Prisma migrations safely (`7` migrations) |
 | `npm run db:migrate:status` | Verify Prisma migration state against target database |
+| `npm run db:backup` | Create a compressed non-destructive `pg_dump` archive using `DIRECT_URL` |
+| `npm run db:restore:verify` | Run an isolated backup restore drill into a disposable verification database |
 | `npm run db:init` | Safe, idempotent production initialization (requires `INIT_COLLEGES=iilm`) |
 | `npm run db:repair-iilm` | Idempotent IILM University initialization & slug alias reconciliation (`iilm-greater-noida`) |
 | `npm run admin:bootstrap` | Interactive masked-password CLI to create, promote, reset, or revoke a `PLATFORM_ADMIN` |
 | `npm run admin:college` | Authorized CLI to provision/assign `COLLEGE_ADMIN`, `COLLEGE_MODERATOR`, or `CAMPUS_SECURITY` |
-| `npm run doctor` | Read-only production readiness diagnostic (config, DB, migrations, IILM setup, admin count) |
+| `npm run doctor` | Read-only production readiness diagnostic (config, DB, migrations, 35-table RLS, MFA, IILM setup, admin count) |
 
 ---
 
-## Documentation Index
+## Authoritative Release & Operational Runbooks (`docs/release/`)
+
+Use the Phase 12 release runbooks below for the LostLink 3.0 launch at IILM University, Greater Noida:
+
+- [Final Production Readiness Report](./docs/release/FINAL_PRODUCTION_READINESS_REPORT.md): 16-domain readiness audit, live vs. staging evidence, and controlled campus pilot protocol.
+- [Operator Action Checklist](./docs/upgrade/OPERATOR_ACTIONS.md): Required manual actions needing personal account credentials, external dashboards, or IILM University approval.
+- [Deployment Instructions](./docs/release/DEPLOYMENT_INSTRUCTIONS.md): Staging-first verification, PR merge order, Vercel Node 24 + env setup, migrations, and `v3.0.0` tagging.
+- [Rollback Guide](./docs/release/ROLLBACK_GUIDE.md): Vercel Instant Rollback, Git forward reverts, and additive 7-migration compatibility matrix.
+- [Database Recovery Guide](./docs/release/DATABASE_RECOVERY_GUIDE.md): `DIRECT_URL` backups, isolated `db:restore:verify` drills, 35-table RLS verification, and emergency restore steps.
+- [Administrator Setup Guide](./docs/release/ADMINISTRATOR_SETUP_GUIDE.md): CLI bootstrap, mandatory TOTP MFA rollout, 15-minute Sudo Mode, domain approval, and custody desk operations.
+- [Student Onboarding Guide](./docs/release/STUDENT_ONBOARDING_GUIDE.md): Registration paths, 6-digit OTP verification, reporting, matching, claiming, messaging, and safe desk handover.
+- [Incident Response Guide](./docs/release/INCIDENT_RESPONSE_GUIDE.md): Severity playbooks, `maintenanceMode` write freeze, secret rotation, and `X-Request-Id` / `AuditLog` forensics.
+
+## Historical & Supplemental Documentation Index
 
 - [PRODUCTION_INCIDENT_REPORT.md](./PRODUCTION_INCIDENT_REPORT.md) — Root-cause postmortem of failed deployment `dpl_8n7AvEKGj5JabEu3piDA2eCNvTg4`, live DB runtime logs, and GitHub CI vs. Vercel comparison.
 - [VERCEL_DEPLOYMENT_RECOVERY.md](./VERCEL_DEPLOYMENT_RECOVERY.md) — Step-by-step Vercel project recovery, Node.js `24.x` alignment, DB migration, and post-deploy verification.

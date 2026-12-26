@@ -413,6 +413,46 @@ async function runDoctor() {
             platformAdmins === 0 ? ' — run "npm run admin:bootstrap"' : ''
           }`
         );
+
+        // Executive Administrator MFA Policy & Enrollment Check (NO emails or secrets printed)
+        const mfaEnvRaw = (process.env.REQUIRE_ADMIN_MFA || '').trim().toLowerCase();
+        const mfaPolicyActive =
+          mfaEnvRaw === 'true' ||
+          mfaEnvRaw === '1' ||
+          (isProdTarget && mfaEnvRaw !== 'false' && mfaEnvRaw !== '0');
+
+        const executiveWhere = {
+          status: UserStatus.ACTIVE,
+          OR: [
+            { role: { in: [UserRole.PLATFORM_ADMIN, UserRole.COLLEGE_ADMIN] } },
+            {
+              memberships: {
+                some: {
+                  role: UserRole.COLLEGE_ADMIN,
+                  status: 'VERIFIED' as const,
+                },
+              },
+            },
+          ],
+        };
+
+        const [executiveTotal, executiveWithMfa] = await Promise.all([
+          prisma.user.count({ where: executiveWhere }),
+          prisma.user.count({ where: { ...executiveWhere, mfaEnabled: true } }),
+        ]);
+
+        const mfaAllEnrolled = executiveTotal > 0 && executiveWithMfa === executiveTotal;
+        record(
+          'Administrator MFA Policy',
+          mfaPolicyActive && mfaAllEnrolled ? 'PASS' : 'WARN',
+          `REQUIRE_ADMIN_MFA=${mfaPolicyActive ? 'enforced' : 'disabled'}, enrolled=${executiveWithMfa}/${executiveTotal} active executive admin(s)${
+            !mfaAllEnrolled && executiveTotal > 0
+              ? ' — enroll TOTP MFA under /profile before enabling REQUIRE_ADMIN_MFA=true'
+              : !mfaPolicyActive && isProdTarget
+              ? ' — set REQUIRE_ADMIN_MFA=true in production once admin TOTP enrollment is complete'
+              : ''
+          }`
+        );
       } catch {
         record('Administrator Accounts', 'FAIL', 'User table unreadable (run migrations first)');
       }

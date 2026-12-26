@@ -1,17 +1,23 @@
-name: LostLink Production Deployment Pipeline
+name: LostLink Production Release Verification & Migration Pipeline
 run-name: LostLink production release ${{ inputs.release_ref || github.sha }}
 
 on:
   workflow_dispatch:
     inputs:
       confirm_production:
-        description: 'Type "DEPLOY" to confirm production release rollout'
+        description: 'Type "DEPLOY" to confirm authorized production release verification'
         required: true
         default: 'NO'
+        type: string
       release_ref:
-        description: 'Full 40-character commit SHA on main to release'
+        description: 'Full 40-character commit SHA on main to verify and release'
         required: true
         type: string
+      apply_migrations:
+        description: 'Run non-destructive prisma migrate deploy and idempotent IILM init using protected production environment secrets'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -22,17 +28,19 @@ concurrency:
 
 jobs:
   preflight-audit:
-    name: Production Preflight Quality & Security Gate
+    name: Production Preflight Quality, Security & Serverless Build Gate
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       release_sha: ${{ steps.release.outputs.sha }}
+
     services:
       postgres:
         image: postgres:16
         env:
           POSTGRES_DB: lostlink_ci
           POSTGRES_USER: lostlink_ci
-          POSTGRES_PASSWORD: lostlink_ci
+          POSTGRES_PASSWORD: lostlink_ci_password
         ports:
           - 5432/tcp
         options: >-
@@ -40,8 +48,10 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
+
     env:
-      NODE_ENV: test
+      NEXT_TELEMETRY_DISABLED: '1'
+
     steps:
       - name: Check out the release controller ref
         uses: actions/checkout@v4
@@ -49,7 +59,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Validate confirmation and select the exact release commit
+      - name: Validate operator confirmation and exact main commit SHA
         id: release
         env:
           CONFIRM_PRODUCTION: ${{ inputs.confirm_production }}
@@ -57,171 +67,154 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" != refs/heads/main || "$CONFIRM_PRODUCTION" != DEPLOY ]]; then
-            echo "Run this workflow from main with DEPLOY and the full release SHA." >&2
+            echo "Run this workflow from main with confirm_production=DEPLOY and the full 40-char release SHA." >&2
             exit 1
           fi
           release_sha="$RELEASE_REF"
           if [[ ! "$release_sha" =~ ^[a-f0-9]{40}$ ]] ||
              [[ "$(git cat-file -t "$release_sha" 2>/dev/null)" != commit ]] ||
              ! git merge-base --is-ancestor "$release_sha" refs/remotes/origin/main; then
-            echo "The release SHA must identify a commit on main." >&2
+            echo "The release_ref input must identify a 40-character commit on origin/main." >&2
             exit 1
           fi
           git checkout --detach "$release_sha"
           printf 'sha=%s\n' "$release_sha" >> "$GITHUB_OUTPUT"
-          printf 'Testing release commit %s\n' "$release_sha"
+          printf 'Verified release commit %s\n' "$release_sha"
 
-      - name: Configure the isolated test database
+      - name: Configure isolated preflight PostgreSQL URLs
         env:
           TEST_POSTGRES_PORT: ${{ job.services.postgres.ports[5432] }}
         run: |
           set -euo pipefail
           [[ "$TEST_POSTGRES_PORT" =~ ^[0-9]+$ ]]
-          printf 'DATABASE_URL=postgresql://lostlink_ci:lostlink_ci@127.0.0.1:%s/lostlink_ci?schema=public\n' \
-            "$TEST_POSTGRES_PORT" >> "$GITHUB_ENV"
+          db_uri="postgresql://lostlink_ci:lostlink_ci_password@127.0.0.1:${TEST_POSTGRES_PORT}/lostlink_ci?schema=public"
+          printf 'DATABASE_URL=%s\n' "$db_uri" >> "$GITHUB_ENV"
+          printf 'DIRECT_URL=%s\n' "$db_uri" >> "$GITHUB_ENV"
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: npm
+          node-version: '24'
+          cache: 'npm'
 
       - name: Install Dependencies
         run: npm ci
 
-      - name: Generate Prisma Client
-        run: npx prisma generate
+      - name: Verify Dependency Security Audit
+        run: npm audit --audit-level=moderate
 
-      - name: Migrate and seed isolated PostgreSQL
+      - name: Generate & Validate Prisma Client
+        run: |
+          npx prisma generate
+          npx prisma validate
+
+      - name: Verify Forward Migrations & Idempotent IILM Initialization
+        env:
+          INIT_COLLEGES: iilm
         run: |
           npx prisma migrate deploy
-          npm run db:seed
+          npx prisma migrate status
+          npm run db:repair-iilm
+          npm run db:repair-iilm
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Seed Isolated Preflight Test Database
+        env:
+          NODE_ENV: test
+          ALLOW_DESTRUCTIVE_SEED: 'true'
+        run: npm run db:seed
 
-      - name: Execute Full Test Suite
+      - name: Typecheck & Lint
+        run: |
+          npm run typecheck
+          npm run lint
+
+      - name: Execute Full Vitest Suite
+        env:
+          NODE_ENV: test
+          EMAIL_PROVIDER: test
+          STORAGE_PROVIDER: local
+          AUTH_SECRET: ci_release_auth_secret_0123456789abcdef0123456789abcdef
+          EVIDENCE_ENCRYPTION_KEY: ci_release_evidence_key_0123456789abcdef0123456789
+          OTP_HMAC_SECRET: ci_release_otp_hmac_key_0123456789abcdef0123456789ab
         run: npm test
 
-      - name: Validate Kustomize Overlays
-        run: |
-          kubectl kustomize k8s/overlays/production > /dev/null
-          kubectl kustomize k8s/overlays/vultr > /dev/null
-          echo "Production and Vultr Kustomize manifests are valid."
+      - name: Verify Next.js Production Build (Serverless Mode)
+        env:
+          NODE_ENV: production
+          APP_URL: https://lostlink.cv
+          NEXT_PUBLIC_APP_URL: https://lostlink.cv
+          ENABLE_MULTI_UNIVERSITY: 'false'
+          NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY: 'false'
+        run: npm run build
 
-  publish-immutable-images:
-    name: Build & Push Immutable linux/amd64 Images
+  production-verification:
+    name: Authorized Production Migration & Live Readiness Verification
     needs: preflight-audit
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
     permissions:
       contents: read
-      packages: write
+
     steps:
-      - name: Check out the tested release commit
+      - name: Check out the verified release commit
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.preflight-audit.outputs.release_sha }}
           persist-credentials: false
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          node-version: '24'
+          cache: 'npm'
 
-      - name: Generate exact commit image tags
-        id: meta
+      - name: Install Dependencies & Generate Prisma Client
+        if: inputs.apply_migrations == true
+        run: |
+          npm ci
+          npx prisma generate
+
+      - name: Apply Authorized Forward Migrations & Idempotent IILM Init
+        if: inputs.apply_migrations == true
         env:
-          RELEASE_SHA: ${{ needs.preflight-audit.outputs.release_sha }}
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.PRODUCTION_DIRECT_URL }}
+          DEFAULT_INSTITUTION_SLUG: iilm-greater-noida
+          ENABLE_MULTI_UNIVERSITY: 'false'
         run: |
           set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$RELEASE_SHA" ]]
-          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
-          {
-            printf 'web_tag=%s/lostlink-web:%s\n' "$repository" "$RELEASE_SHA"
-            printf 'worker_tag=%s/lostlink-worker:%s\n' "$repository" "$RELEASE_SHA"
-            printf 'campus_tag=%s/lostlink-campus-worker:%s\n' "$repository" "$RELEASE_SHA"
-          } >> "$GITHUB_OUTPUT"
+          : "${DATABASE_URL:?Configure PRODUCTION_DATABASE_URL in the GitHub production environment.}"
+          : "${DIRECT_URL:?Configure PRODUCTION_DIRECT_URL in the GitHub production environment.}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client
 
-      - name: Build & Push Production Web Image (linux/amd64)
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: docker/Dockerfile.web
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.web_tag }}
-          labels: org.opencontainers.image.revision=${{ needs.preflight-audit.outputs.release_sha }}
+          # Verify non-destructive pg_dump succeeds before applying migrations; never upload dumps as CI artifacts.
+          tmp_backup_dir="$(mktemp -d "$RUNNER_TEMP/lostlink-pre-migrate.XXXXXX")"
+          trap 'rm -rf "$tmp_backup_dir"' EXIT
+          BACKUP_DIR="$tmp_backup_dir" npm run db:backup
 
-      - name: Build & Push Production Cloud Worker Image (linux/amd64)
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: docker/Dockerfile.worker
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.worker_tag }}
-          labels: org.opencontainers.image.revision=${{ needs.preflight-audit.outputs.release_sha }}
+          npx prisma migrate deploy
+          npx prisma migrate status
+          npm run db:repair-iilm
 
-      - name: Build & Push Production Campus Worker Image (linux/amd64)
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: docker/Dockerfile.campus-worker
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.campus_tag }}
-          labels: org.opencontainers.image.revision=${{ needs.preflight-audit.outputs.release_sha }}
-
-  deploy-production:
-    name: Zero-Downtime Rollout to Kubernetes VPS
-    needs: [preflight-audit, publish-immutable-images]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment: production
-    permissions: {}
-    steps:
-      - name: Verify K3s API is private
+      - name: Verify Live Production Health, Readiness & Public Config
+        env:
+          PRODUCTION_APP_URL: ${{ vars.PRODUCTION_APP_URL }}
         run: |
-          if timeout 5 bash -c 'exec 3<>/dev/tcp/108.61.202.125/6443' 2>/dev/null; then
-            echo "The K3s API is reachable from the public runner." >&2
+          set -euo pipefail
+          base_url="${PRODUCTION_APP_URL:-https://lostlink.cv}"
+          base_url="${base_url%/}"
+          if [[ ! "$base_url" =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?$ ]]; then
+            echo "PRODUCTION_APP_URL must be a valid https:// origin." >&2
             exit 1
           fi
-          echo "The public runner cannot reach the K3s API."
-
-      - name: Deploy and verify through the VPS release command
-        env:
-          RELEASE_SHA: ${{ needs.preflight-audit.outputs.release_sha }}
-          VULTR_DEPLOY_SSH_KEY: ${{ secrets.VULTR_DEPLOY_SSH_KEY }}
-          VULTR_DEPLOY_KNOWN_HOSTS: ${{ secrets.VULTR_DEPLOY_KNOWN_HOSTS }}
-        run: |
-          set -euo pipefail
-          : "${VULTR_DEPLOY_SSH_KEY:?Configure VULTR_DEPLOY_SSH_KEY in the production environment.}"
-          : "${VULTR_DEPLOY_KNOWN_HOSTS:?Configure VULTR_DEPLOY_KNOWN_HOSTS in the production environment.}"
-          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]
-          umask 077
-          ssh_dir="$(mktemp -d "$RUNNER_TEMP/lostlink-ssh.XXXXXX")"
-          trap 'rm -f -- "$ssh_dir/key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
-          printf '%s\n' "$VULTR_DEPLOY_SSH_KEY" > "$ssh_dir/key"
-          printf '%s\n' "$VULTR_DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
-          unset VULTR_DEPLOY_SSH_KEY VULTR_DEPLOY_KNOWN_HOSTS
-          ssh -nT -F /dev/null -i "$ssh_dir/key" \
-            -o BatchMode=yes -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
-            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
-            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 \
-            -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
-            lostlink-ci@108.61.202.125 "deploy $RELEASE_SHA"
-
-      - name: Verify public website and database-backed item list
-        run: |
-          set -euo pipefail
-          base_url=https://lostlink-demo.duckdns.org
-          curl -fsS --retry 4 --retry-all-errors --max-time 15 "$base_url/api/health/ready" |
-            jq -e '.status == "ready" and .database == "connected"' > /dev/null
-          curl -fsS --retry 4 --retry-all-errors --max-time 15 "$base_url/api/items?limit=1" |
-            jq -e '.items | type == "array"' > /dev/null
-          echo "Public readiness and database-backed item list passed."
+          curl -fsSL --retry 4 --retry-all-errors --max-time 15 "$base_url/api/health/live" |
+            jq -e '.status == "alive"' > /dev/null
+          curl -fsSL --retry 4 --retry-all-errors --max-time 15 "$base_url/api/health" |
+            jq -e '.status == "healthy" and .database.status == "connected"' > /dev/null
+          curl -fsSL --retry 4 --retry-all-errors --max-time 15 "$base_url/api/health/ready" |
+            jq -e '.status == "ready" and .database == "connected" and .schemaReady == true and .registrationReady == true' > /dev/null
+          curl -fsSL --retry 4 --retry-all-errors --max-time 15 "$base_url/api/config/public" |
+            jq -e '.status == "ready" and .configuredInstitutionSlug == "iilm-greater-noida"' > /dev/null
+          echo "Production health, readiness, and IILM public config checks passed for ${base_url}."

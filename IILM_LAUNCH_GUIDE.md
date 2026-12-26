@@ -2,6 +2,8 @@
 
 This guide provides beginner-friendly, step-by-step instructions to deploy and responsibly pilot **LostLink** for **IILM University, Greater Noida, India** on `https://lostlink.cv` with zero additional monthly expenditure during an eligible pilot.
 
+> **Authoritative Release Docs:** For LostLink 3.0 release verification, operator credentials, and deployment checklists, see [`docs/release/FINAL_PRODUCTION_READINESS_REPORT.md`](./docs/release/FINAL_PRODUCTION_READINESS_REPORT.md), [`docs/release/DEPLOYMENT_INSTRUCTIONS.md`](./docs/release/DEPLOYMENT_INSTRUCTIONS.md), and [`docs/upgrade/OPERATOR_ACTIONS.md`](./docs/upgrade/OPERATOR_ACTIONS.md).
+
 > **Important Pre-Launch Rule:** Do not represent LostLink as an officially endorsed IILM University service and do not invite real students until formal institutional approval has been granted.
 
 ---
@@ -45,17 +47,17 @@ npx prisma generate
 npx prisma migrate deploy
 npx prisma migrate status
 ```
-Confirm `Database schema is up to date!` with all 3 migrations applied (including `pg_trgm` trigram search indexes).
+Confirm `Database schema is up to date!` with all 7 forward migrations applied (including `pg_trgm` trigram search indexes, 35-table RLS lockdown, handover attempt lockout, messaging attachments, and membership-scoped roles).
 
-### 4. Apply Deny-by-Default Supabase Row-Level Security (RLS)
-Open **Supabase Dashboard -> SQL Editor**, paste the complete contents of [`prisma/supabase-rls.sql`](./prisma/supabase-rls.sql), and click **Run**.
-- This enables and forces Row-Level Security across all 33 application tables and revokes `anon` and `authenticated` PostgREST table grants so no browser client can ever bypass LostLink's Next.js API authorization layer.
+### 4. Verify Deny-by-Default Supabase Row-Level Security (RLS)
+Forward migration `20261226000000_phase01_db_integrity_indexes_rls_sync` automatically enables and forces RLS across all 35 application tables. As defense in depth, you can also run [`prisma/supabase-rls.sql`](./prisma/supabase-rls.sql) in **Supabase Dashboard -> SQL Editor**:
+- This enables and forces Row-Level Security across all 35 public tables (including `OutboxEvent` and `_prisma_migrations`) and revokes `anon` and `authenticated` PostgREST table grants so no browser client can ever bypass LostLink's Next.js API authorization layer.
 
 ### 5. Create Supabase Storage Buckets
-1. In **Supabase Dashboard -> Storage**, create two buckets:
-   - **`lostlink-public`** — set to **Private** (recommended so report images remain access-controlled to verified campus members via authenticated signed URLs) OR **Public** only if explicitly approved for non-sensitive report thumbnails. LostLink automatically supports private signed URLs when `STORAGE_PUBLIC_URL` is omitted.
-   - **`lostlink-private`** — MUST be **Private** (holds encrypted/restricted ownership evidence such as receipts and proof documents; served exclusively via short-lived signed URLs after server-side ownership/claim authorization).
-2. Keep RLS enabled on `storage.objects` with zero public `SELECT`/`INSERT` policies for `lostlink-private`; server routes authorize requests using `SUPABASE_SERVICE_ROLE_KEY` exclusively on the backend.
+1. In **Supabase Dashboard -> Storage**, create two buckets matching the application defaults:
+   - **`lostlink-media`** — set to **Private** (recommended so report images remain access-controlled to verified campus members via authenticated signed URLs) OR **Public** only if explicitly approved for non-sensitive report thumbnails. LostLink automatically supports private signed URLs when `STORAGE_PUBLIC_URL` is omitted.
+   - **`lostlink-private-evidence`** — MUST be **Private** (holds encrypted/restricted ownership evidence such as receipts, proof documents, and private chat attachments; served exclusively via short-lived signed URLs after server-side ownership/claim/conversation authorization).
+2. Keep RLS enabled on `storage.objects` with zero public `SELECT`/`INSERT` policies for `lostlink-private-evidence`; server routes authorize requests using `SUPABASE_SERVICE_ROLE_KEY` exclusively on the backend.
 
 ### 6. Configure Authentication Strategy (and Optional Google OAuth)
 LostLink uses a single authoritative database-backed authentication system (Argon2id passwords, HMAC-SHA256 email OTPs, HTTP-only signed sessions, and RFC 6238 TOTP MFA).
@@ -71,7 +73,7 @@ LostLink uses a single authoritative database-backed authentication system (Argo
 2. Copy the **exact** SPF (TXT/MX), DKIM (TXT), and DMARC (`_dmarc.mail.lostlink.cv`) DNS records displayed inside your Resend dashboard and add them at your DNS registrar for `lostlink.cv`. Do **not** overwrite existing root DNS records.
 3. Click **Verify DNS Records** in Resend until status turns **Verified**.
 4. Create an API key restricted to **Sending access** on `mail.lostlink.cv` -> save as `RESEND_API_KEY`.
-5. Set `EMAIL_FROM="LostLink <no-reply@mail.lostlink.cv>"`.
+5. Set `EMAIL_FROM="LostLink <noreply@mail.lostlink.cv>"`.
 
 ### 9. Configure Cloudflare Turnstile Bot Protection (Free)
 1. Sign in to [https://dash.cloudflare.com](https://dash.cloudflare.com) -> **Turnstile -> Add Widget**.
@@ -147,7 +149,7 @@ Add all required production environment variables in **Vercel -> Project Setting
 - `DEFAULT_INSTITUTION_SLUG=iilm-greater-noida`
 - `ENABLE_MULTI_UNIVERSITY=false`, `NEXT_PUBLIC_ENABLE_MULTI_UNIVERSITY=false`
 - `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `EMAIL_FROM`
-- `STORAGE_PROVIDER=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `STORAGE_BUCKET_NAME=lostlink-public`, `STORAGE_PRIVATE_BUCKET_NAME=lostlink-private` (legacy aliases `STORAGE_PUBLIC_BUCKET` / `STORAGE_PRIVATE_BUCKET` also work)
+- `STORAGE_PROVIDER=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `STORAGE_BUCKET_NAME=lostlink-media`, `STORAGE_PRIVATE_BUCKET_NAME=lostlink-private-evidence` (legacy aliases `STORAGE_PUBLIC_BUCKET` / `STORAGE_PRIVATE_BUCKET` also work)
 - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (optional, for Realtime broadcast messaging; legacy alias `NEXT_PUBLIC_SUPABASE_ANON_KEY` also supported)
 - `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`
 - `AUTH_SANDBOX_MODE=false`, `NEXT_PUBLIC_AUTH_SANDBOX_MODE=false`, `NEXT_PUBLIC_DEMO_MODE=false`

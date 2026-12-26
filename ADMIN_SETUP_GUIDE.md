@@ -1,5 +1,7 @@
 # LostLink — Administrator Setup, Access & Recovery Guide
 
+> **LostLink 3.0 Release Guide:** See [`docs/release/ADMINISTRATOR_SETUP_GUIDE.md`](./docs/release/ADMINISTRATOR_SETUP_GUIDE.md) for the complete v3.0.0 rollout guide including `REQUIRE_ADMIN_MFA=true`, 15-minute Sudo Mode step-up reauthentication, and `CAMPUS_SECURITY` custody desk operations.
+
 LostLink enforces strict least-privilege separation across three distinct portals:
 
 | Portal URL | Intended Roles | Purpose |
