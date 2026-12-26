@@ -6,7 +6,7 @@ import { resolveCollegeFromEmail } from '@/lib/college/resolve-college';
 import { createEmailVerificationOTP } from '@/lib/auth/emailVerification';
 import { isSandboxModeEnabled, SANDBOX_OTP } from '@/lib/auth/sandbox';
 import { errorResponse } from '@/lib/auth/tenant';
-import { UserRole, UserStatus } from '@prisma/client';
+import { MembershipStatus, UserRole, UserStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -63,10 +63,18 @@ export async function POST(req: Request) {
       );
     }
 
-    // 2. Prevent issuing student login OTPs for suspended accounts or privileged staff roles
+    // 2. Prevent issuing student login OTPs for suspended accounts, declined/suspended memberships, or privileged staff roles
     const existingUser = await prisma.user.findUnique({
       where: { email },
-      select: { id: true, role: true, status: true },
+      select: {
+        id: true,
+        role: true,
+        status: true,
+        memberships: {
+          where: { collegeId: resolution.collegeId },
+          select: { status: true },
+        },
+      },
     });
 
     if (
@@ -88,6 +96,20 @@ export async function POST(req: Request) {
     if (existingUser && existingUser.status !== UserStatus.ACTIVE) {
       return NextResponse.json(
         { error: 'This account is suspended or inactive. Please contact institutional support.' },
+        { status: 403 }
+      );
+    }
+
+    const existingMembershipStatus = existingUser?.memberships[0]?.status;
+    if (
+      existingMembershipStatus === MembershipStatus.SUSPENDED ||
+      existingMembershipStatus === MembershipStatus.REJECTED
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'Your campus membership has been suspended or declined by your institution. Please contact your campus administrator.',
+        },
         { status: 403 }
       );
     }

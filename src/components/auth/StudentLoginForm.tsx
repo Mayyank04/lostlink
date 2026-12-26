@@ -357,8 +357,14 @@ function StudentLoginFormContent() {
         >
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
-            {oauthError === 'membership_pending'
-              ? 'Your campus membership is still awaiting administrator review.'
+            {oauthError === 'admin_password_mfa_required'
+              ? 'Administrator and campus staff accounts must sign in with password and two-factor authentication.'
+              : oauthError === 'registration_closed'
+              ? 'New account registration is currently closed for this institution.'
+              : oauthError === 'membership_pending' || oauthError === 'membership_pending_approval'
+              ? 'Your campus membership is awaiting administrator review. You can access campus features once approved.'
+              : oauthError === 'membership_declined'
+              ? 'Your campus membership request was declined or suspended. Contact your campus administrator for assistance.'
               : oauthError === 'account_suspended'
               ? 'This account is currently suspended. Contact your campus administrator.'
               : 'Google sign-in could not be completed. Use your campus email or password below.'}
@@ -430,7 +436,7 @@ function StudentLoginFormContent() {
           <Input
             label="University email"
             type="email"
-            placeholder="name@iilm.edu"
+            placeholder="name@university.edu"
             value={email}
             onChange={(e) => {
               setEmail(e.target.value);
@@ -615,7 +621,7 @@ function StudentLoginFormContent() {
           <Input
             label="Email address"
             type="email"
-            placeholder="name@iilm.edu"
+            placeholder="you@example.com"
             value={email}
             onChange={(e) => {
               setEmail(e.target.value);

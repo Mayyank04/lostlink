@@ -3,7 +3,12 @@ import { prisma } from '@/lib/db';
 import { getAppBaseUrl } from '@/lib/config/env';
 import { resolveCollegeFromEmail } from '@/lib/college/resolve-college';
 import { getDefaultInstitution, isMultiUniversityEnabled } from '@/lib/config/institution';
-import { createSession, getSessionCookieOptions, SESSION_COOKIE_NAME } from '@/lib/auth/session';
+import {
+  createSession,
+  destroyRequestSessionRecord,
+  getSessionCookieOptions,
+  SESSION_COOKIE_NAME,
+} from '@/lib/auth/session';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { CollegeStatus, MembershipStatus, UserRole, UserStatus } from '@prisma/client';
 
@@ -152,8 +157,8 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      // Privileged accounts with MFA enabled must complete password + TOTP login
-      if (user.mfaEnabled || user.role === UserRole.PLATFORM_ADMIN) {
+      // Security fix (H-4): Block ALL non-STUDENT roles and MFA accounts from passwordless Google OAuth
+      if (user.mfaEnabled || user.role !== UserRole.STUDENT) {
         return clearOAuthCookie(
           NextResponse.redirect(`${appOrigin}/login?error=admin_password_mfa_required`)
         );
@@ -178,17 +183,37 @@ export async function GET(req: NextRequest) {
       );
 
       if (!verifiedMembership) {
+        const hasDeclinedOrSuspended = user.memberships.some(
+          (m) =>
+            m.status === MembershipStatus.SUSPENDED || m.status === MembershipStatus.REJECTED
+        );
         return clearOAuthCookie(
-          NextResponse.redirect(`${appOrigin}/login?error=membership_pending_approval`)
+          NextResponse.redirect(
+            `${appOrigin}/login?error=${
+              hasDeclinedOrSuspended ? 'membership_declined' : 'membership_pending_approval'
+            }`
+          )
         );
       }
 
+      await destroyRequestSessionRecord(req);
       const { token, expiresAt } = await createSession(user.id, req);
       const isOnboarded = Boolean(user.isOnboarded || user.studentProfile?.isOnboardingDone);
       const target = isOnboarded ? '/dashboard' : '/onboarding/student';
       const res = clearOAuthCookie(NextResponse.redirect(`${appOrigin}${target}`));
       res.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(expiresAt));
       return res;
+    }
+
+    // Security fix (M-8): Respect PlatformSetting.openRegistration before creating a new student account
+    const regSetting = await prisma.platformSetting.findUnique({
+      where: { key: 'openRegistration' },
+      select: { value: true },
+    });
+    if (regSetting && regSetting.value === 'false') {
+      return clearOAuthCookie(
+        NextResponse.redirect(`${appOrigin}/login?error=registration_closed`)
+      );
     }
 
     // 2. New user via Google OAuth: MUST match a verified institutional email domain!
@@ -260,6 +285,7 @@ export async function GET(req: NextRequest) {
       return created;
     });
 
+    await destroyRequestSessionRecord(req);
     const { token, expiresAt } = await createSession(user.id, req);
     const res = clearOAuthCookie(NextResponse.redirect(`${appOrigin}/onboarding/student`));
     res.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(expiresAt));

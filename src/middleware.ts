@@ -7,9 +7,13 @@ const SESSION_COOKIE_NAME = 'lostlink_session';
 
 const PLACEHOLDER_FRAGMENTS = [
   'dev_secret',
+  'dev_evidence',
   'generate_a_random',
   'change_me',
   'replace_with',
+  'your_',
+  'example',
+  'lostlink_default',
 ];
 
 function getMiddlewareSecretKey(): Uint8Array | null {
@@ -150,7 +154,7 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(new URL('/college-admin/login', req.url));
     }
     const loginUrl = new URL('/login', req.url);
-    if (pathname.startsWith('/') && !pathname.startsWith('//')) {
+    if (pathname.startsWith('/') && !pathname.startsWith('//') && !pathname.startsWith('/\\')) {
       loginUrl.searchParams.set('from', pathname);
     }
     return NextResponse.redirect(loginUrl);

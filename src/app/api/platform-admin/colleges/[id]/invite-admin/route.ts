@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
 import { getAppBaseUrl } from '@/lib/config/env';
 import { sendAdminInvitationEmail } from '@/lib/email/provider';
+import { hashInvitationToken } from '@/lib/auth/invitation';
 import { logger } from '@/lib/logger';
 import { UserRole, UserStatus, MembershipStatus, CollegeStatus } from '@prisma/client';
 import { z } from 'zod';
@@ -128,14 +129,15 @@ export async function POST(
         data: { status: 'REVOKED' },
       });
 
-      const token = `inv_${crypto.randomBytes(24).toString('hex')}`;
+      const rawToken = `inv_${crypto.randomBytes(24).toString('hex')}`;
+      const tokenHash = hashInvitationToken(rawToken);
       const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
 
       const invitation = await tx.collegeAdminInvitation.create({
         data: {
           collegeId: college.id,
           email: targetEmail,
-          token,
+          token: tokenHash,
           role: validated.role,
           invitedBy: user.email,
           status: 'PENDING',
@@ -162,6 +164,7 @@ export async function POST(
       return {
         kind: 'INVITED' as const,
         invitation,
+        rawToken,
       };
     });
 
@@ -177,7 +180,7 @@ export async function POST(
     let emailDispatched = false;
     try {
       const baseUrl = getAppBaseUrl(req);
-      const inviteUrl = `${baseUrl}/auth/accept-invite?token=${encodeURIComponent(result.invitation.token)}`;
+      const inviteUrl = `${baseUrl}/auth/accept-invite?token=${encodeURIComponent(result.rawToken)}`;
       await sendAdminInvitationEmail({
         to: targetEmail,
         collegeName: college.name,

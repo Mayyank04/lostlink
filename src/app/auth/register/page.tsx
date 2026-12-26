@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
@@ -148,6 +148,7 @@ function RegisterForm() {
   const [mode, setMode] = useState<'university_email' | 'manual_review'>(
     isManualQuery ? 'manual_review' : 'university_email'
   );
+  const userPickedModeRef = useRef(Boolean(isManualQuery));
   const [name, setName] = useState(searchParams.get('name') || '');
   const [email, setEmail] = useState(searchParams.get('email') || '');
   const [studentId, setStudentId] = useState('');
@@ -190,6 +191,15 @@ function RegisterForm() {
 
       if (data.defaultInstitution?.id && !isMulti) {
         setSelectedCollegeId(data.defaultInstitution.id);
+        const approvedCount =
+          data.defaultInstitution.approvedDomainsCount ??
+          data.defaultInstitution.emailDomains?.length ??
+          0;
+        // Never assume an unconfirmed domain (such as candidate iilm.edu) is approved:
+        // default students into admin-reviewed Enrollment Number registration until domains are confirmed.
+        if (approvedCount === 0) {
+          setMode((current) => (userPickedModeRef.current ? current : 'manual_review'));
+        }
       }
 
       if (!res.ok) {
@@ -567,6 +577,7 @@ function RegisterForm() {
           role="tab"
           aria-selected={mode === 'university_email'}
           onClick={() => {
+            userPickedModeRef.current = true;
             setMode('university_email');
             setSubmitError(null);
           }}
@@ -583,6 +594,7 @@ function RegisterForm() {
           role="tab"
           aria-selected={mode === 'manual_review'}
           onClick={() => {
+            userPickedModeRef.current = true;
             setMode('manual_review');
             setSubmitError(null);
           }}
@@ -595,6 +607,33 @@ function RegisterForm() {
           No University Email
         </button>
       </div>
+
+      {!multiUniversityEnabled &&
+        configStatus === 'ready' &&
+        mode === 'university_email' &&
+        defaultInstitution &&
+        (defaultInstitution.approvedDomainsCount ?? defaultInstitution.emailDomains.length) === 0 && (
+          <div className="p-3.5 rounded-xl bg-[#FEF3C7]/60 dark:bg-[#451A03]/35 border border-[#F59E0B]/40 text-[13px] text-[#92400E] dark:text-[#FDE68A] flex items-start gap-2.5">
+            <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="leading-relaxed">
+                Official student email domains for {defaultInstitution.name} are pending confirmation by campus administration. Use{' '}
+                <strong>No University Email</strong> to verify your email and submit your Enrollment Number for admin approval.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  userPickedModeRef.current = true;
+                  setMode('manual_review');
+                  setSubmitError(null);
+                }}
+                className="font-semibold underline"
+              >
+                Switch to &quot;No University Email&quot;
+              </button>
+            </div>
+          </div>
+        )}
 
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <Input
@@ -630,7 +669,7 @@ function RegisterForm() {
             mode === 'university_email'
               ? defaultInstitution?.emailDomains?.[0]
                 ? `name@${defaultInstitution.emailDomains[0]}`
-                : 'name@iilm.edu'
+                : 'name@university.edu'
               : 'you@example.com'
           }
           value={email}

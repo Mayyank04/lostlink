@@ -37,6 +37,14 @@ export async function POST(req: Request) {
       );
     }
 
+    const verifiedColleges = getVerifiedCollegeIds(user);
+    if (user.role !== 'PLATFORM_ADMIN' && verifiedColleges.length === 0) {
+      return NextResponse.json(
+        { error: 'Active verified campus membership is required before uploading files.' },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json().catch(() => null);
     const parsed = presignSchema.safeParse(body);
     if (!parsed.success) {
@@ -46,7 +54,6 @@ export async function POST(req: Request) {
       );
     }
 
-    const verifiedColleges = getVerifiedCollegeIds(user);
     let scopedCollegeId: string | null = verifiedColleges[0] || null;
     if (parsed.data.collegeId) {
       if (user.role !== 'PLATFORM_ADMIN' && !verifiedColleges.includes(parsed.data.collegeId)) {

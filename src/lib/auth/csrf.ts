@@ -6,8 +6,11 @@ function getAllowedHosts(req: Request | NextRequest): Set<string> {
   const host = req.headers.get('host')?.trim().toLowerCase();
   if (host) hosts.add(host);
 
-  const forwardedHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase();
-  if (forwardedHost) hosts.add(forwardedHost);
+  // Security fix (M-9): Only trust X-Forwarded-Host behind Vercel's trusted edge proxy or local dev
+  if (process.env.VERCEL === '1' || process.env.NODE_ENV !== 'production') {
+    const forwardedHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase();
+    if (forwardedHost) hosts.add(forwardedHost);
+  }
 
   const appUrls = [
     process.env.APP_URL,
@@ -88,13 +91,12 @@ export function validateCsrfOrigin(req: Request | NextRequest): { valid: boolean
     }
   }
 
-  // 4. In production, reject cookie-authenticated browser mutations missing both Origin and Referer
+  // 4. Security fix (M-9): In production, reject ANY cookie-authenticated mutation missing both Origin and Referer
   if (
     process.env.NODE_ENV === 'production' &&
-    req.headers.get('cookie')?.includes('lostlink_session=') &&
-    req.headers.get('sec-fetch-mode')
+    req.headers.get('cookie')?.includes('lostlink_session=')
   ) {
-    return { valid: false, reason: 'Missing Origin header on browser state-changing request' };
+    return { valid: false, reason: 'Missing Origin or Referer header on cookie-authenticated mutation' };
   }
 
   return { valid: true };

@@ -29,6 +29,22 @@ export async function POST(req: Request) {
       );
     }
 
+    // Security fix (H-3): Never silently disable or overwrite an already-enabled MFA configuration
+    const dbUser = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { mfaEnabled: true },
+    });
+    if (dbUser?.mfaEnabled) {
+      return NextResponse.json(
+        {
+          error:
+            'Multi-factor authentication is already active on this account. Disable MFA with your password and current authenticator code before re-enrolling.',
+          code: 'MFA_ALREADY_ENABLED',
+        },
+        { status: 409 }
+      );
+    }
+
     const secret = generateMfaSecret();
     const recoveryCodes = generateRecoveryCodes(8);
     const hashedCodes = recoveryCodes.map(hashRecoveryCode);

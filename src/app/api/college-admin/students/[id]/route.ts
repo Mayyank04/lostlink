@@ -29,7 +29,7 @@ export async function PATCH(
       where: { id: membershipId },
       include: {
         college: true,
-        user: { select: { id: true, name: true, email: true } },
+        user: { select: { id: true, name: true, email: true, role: true } },
       },
     });
 
@@ -38,6 +38,19 @@ export async function PATCH(
     }
 
     requireCollegeAdmin(user, membership.collegeId);
+
+    // Security fix (C-2 immediate guard): Non-platform administrators may never modify
+    // a PLATFORM_ADMIN or peer COLLEGE_ADMIN account/membership.
+    if (
+      user.role !== UserRole.PLATFORM_ADMIN &&
+      (membership.user.role === UserRole.PLATFORM_ADMIN ||
+        membership.user.role === UserRole.COLLEGE_ADMIN)
+    ) {
+      return NextResponse.json(
+        { error: 'Only a Platform Administrator may modify administrator memberships or roles.' },
+        { status: 403 }
+      );
+    }
 
     const body = await req.json();
     const parsed = updateMembershipSchema.safeParse(body);
@@ -95,6 +108,11 @@ export async function PATCH(
         await tx.session.deleteMany({ where: { userId: membership.userId } });
       }
 
+      // Immediately revoke active sessions when a student's campus membership is suspended or rejected
+      if (status === MembershipStatus.SUSPENDED || status === MembershipStatus.REJECTED) {
+        await tx.session.deleteMany({ where: { userId: membership.userId } });
+      }
+
       if (status === MembershipStatus.VERIFIED) {
         await tx.notification.create({
           data: {
@@ -103,6 +121,16 @@ export async function PATCH(
             title: 'Campus Membership Verified',
             message: `Your membership for ${membership.college.name} has been verified. You can now report and claim campus items.`,
             linkUrl: '/dashboard',
+          },
+        });
+      } else if (status === MembershipStatus.REJECTED) {
+        await tx.notification.create({
+          data: {
+            userId: membership.userId,
+            type: 'SYSTEM',
+            title: 'Campus Membership Request Declined',
+            message: `Your membership verification request for ${membership.college.name} could not be approved. Please contact campus administration if you believe this is an error.`,
+            linkUrl: '/contact',
           },
         });
       }

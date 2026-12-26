@@ -3,11 +3,20 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { verifyPassword } from '@/lib/auth/password';
-import { createSession, getSessionCookieOptions, SESSION_COOKIE_NAME } from '@/lib/auth/session';
+import {
+  createSession,
+  destroyRequestSessionRecord,
+  getSessionCookieOptions,
+  SESSION_COOKIE_NAME,
+} from '@/lib/auth/session';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { POST as postOtpLogin } from '@/app/api/auth/login-otp/route';
 import { verifyTurnstileToken } from '@/lib/security/turnstile';
-import { verifyTotp, verifyRecoveryCode } from '@/lib/auth/mfa';
+import { verifyTotp } from '@/lib/auth/mfa';
+import {
+  consumeLoginTotpStepAtomically,
+  consumeRecoveryCodeAtomically,
+} from '@/lib/auth/mfaGuard';
 import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
 import { authConfig } from '@/lib/config/auth';
 import { CollegeStatus, MembershipStatus, UserRole, UserStatus } from '@prisma/client';
@@ -227,35 +236,37 @@ export async function POST(req: Request) {
       }
 
       const decrypted = decryptEvidence(user.mfaSecret) as { secret?: string };
-      const totpValid = Boolean(
-        decrypted?.secret && verifyTotp(totpCode, decrypted.secret).valid
-      );
-      let recoveryMatchedIndex = -1;
+      const totpResult = decrypted?.secret
+        ? verifyTotp(totpCode, decrypted.secret)
+        : { valid: false as const };
 
-      if (!totpValid && user.mfaRecoveryCodes.length > 0) {
-        const recCheck = verifyRecoveryCode(totpCode, user.mfaRecoveryCodes);
-        if (recCheck.valid && typeof recCheck.matchedIndex === 'number') {
-          recoveryMatchedIndex = recCheck.matchedIndex;
+      let mfaVerified = false;
+      if (totpResult.valid && typeof totpResult.matchedStep === 'number') {
+        mfaVerified = await consumeLoginTotpStepAtomically(user.id, totpResult.matchedStep);
+        if (!mfaVerified) {
+          return NextResponse.json(
+            {
+              error:
+                'This authenticator code was already used. Wait for the next 30-second code or use a recovery code.',
+              mfaRequired: true,
+            },
+            { status: 401 }
+          );
         }
+      } else if (user.mfaRecoveryCodes.length > 0) {
+        mfaVerified = await consumeRecoveryCodeAtomically(user.id, totpCode);
       }
 
-      if (!totpValid && recoveryMatchedIndex === -1) {
+      if (!mfaVerified) {
         return NextResponse.json(
           { error: 'Invalid authenticator code or recovery code.', mfaRequired: true },
           { status: 401 }
         );
       }
-
-      // Consume used single-use recovery code atomically
-      if (recoveryMatchedIndex >= 0) {
-        const remaining = user.mfaRecoveryCodes.filter((_, idx) => idx !== recoveryMatchedIndex);
-        await prisma.user.update({
-          where: { id: user.id },
-          data: { mfaRecoveryCodes: remaining },
-        });
-      }
     }
 
+    // Rotate away any prior session cookie carried on the request (L-2)
+    await destroyRequestSessionRecord(req);
     const { token, expiresAt } = await createSession(user.id, req);
 
     await Promise.all([
@@ -299,14 +310,21 @@ export async function POST(req: Request) {
       }
     }
 
+    if (user.mustChangePassword) {
+      redirectTo = '/profile?passwordChangeRequired=1';
+    }
+
     const response = NextResponse.json({
       message: 'Logged in successfully',
       redirectTo,
+      mustChangePassword: Boolean(user.mustChangePassword),
       user: {
         id: user.id,
         name: user.name,
         email: user.email,
         role: user.role,
+        mfaEnabled: Boolean(user.mfaEnabled),
+        mustChangePassword: Boolean(user.mustChangePassword),
         image: user.image,
         emailVerified: user.emailVerified,
         isOnboarded: user.isOnboarded,

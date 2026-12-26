@@ -1,10 +1,10 @@
-# LostLink 3.0 — Master Implementation Tracker (`final/00-baseline-audit`)
+# LostLink 3.0 — Master Implementation Tracker (`final/02-auth-institutional-verification`)
 
 - **Repository:** `https://github.com/Mayyank04/lostlink`
 - **Live Deployments Verified (`2026-12-26`):** `https://lostlink.cv` (`308` → `https://www.lostlink.cv/`) and `https://lostlink-virid.vercel.app`
 - **Launch Institution:** IILM University, Greater Noida, Uttar Pradesh, India
 - **Approved Integration Baseline (`origin/main`):** `6ff886ded3831581c579ab62baebcbd4b009da1d` (Merged PRs #1–#5; GitHub Actions CI: **SUCCESS**)
-- **Active Phase Branch:** `final/01-database-infrastructure` (stacked on `final/00-baseline-audit` `4491bb5`)
+- **Active Phase Branch:** `final/02-auth-institutional-verification` (stacked on `final/01-database-infrastructure` `e1de574`)
 - **Allowed Status Values:** `PENDING` | `IN_PROGRESS` | `AUDITING` | `TESTING` | `BLOCKED` | `READY_FOR_REVIEW` | `COMPLETE`
 
 ---
@@ -46,9 +46,9 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 | Phase ID | Branch Name | Status | Commit Hash | Pull Request URL |
 | --- | --- | --- | --- | --- |
 | **Phase 00** | `final/00-baseline-audit` | `READY_FOR_REVIEW` | `4491bb5` | https://github.com/Mayyank04/lostlink/pull/new/final/00-baseline-audit |
-| **Phase 01** | `final/01-database-infrastructure` | `READY_FOR_REVIEW` | Branch HEAD (`final/01-database-infrastructure`) | https://github.com/Mayyank04/lostlink/pull/new/final/01-database-infrastructure |
-| **Phase 02** | `final/02-design-system-shell` | `PENDING` | — | Pending Phase 01 merge |
-| **Phase 03** | `final/03-auth-otp-security` | `PENDING` | *(Reuses/integrates `b40f443`)* | Pending Phase 02 merge |
+| **Phase 01** | `final/01-database-infrastructure` | `READY_FOR_REVIEW` | `e1de574` | https://github.com/Mayyank04/lostlink/pull/new/final/01-database-infrastructure |
+| **Phase 02** | `final/02-auth-institutional-verification` | `READY_FOR_REVIEW` | Branch HEAD (`final/02-auth-institutional-verification`) | https://github.com/Mayyank04/lostlink/pull/new/final/02-auth-institutional-verification |
+| **Phase 03** | `final/03-design-system-shell` | `PENDING` | — | Pending Phase 02 merge |
 | **Phase 04** | `final/04-iilm-campus-onboarding` | `PENDING` | — | Pending Phase 03 merge |
 | **Phase 05** | `final/05-public-pages-seo` | `PENDING` | — | Pending Phase 04 merge |
 | **Phase 06** | `final/06-student-dashboard` | `PENDING` | — | Pending Phase 05 merge |
@@ -93,18 +93,35 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 - **Test Results:** Freshly executed `2026-12-26`: `prisma:validate` PASS; `db:migrate:deploy` & `db:migrate:status` PASS (`4/4` migrations); idempotent `db:init` PASS (2×); live `anon` RLS denial PASS on `"User"` & `"OutboxEvent"`; `doctor -- --prod` PASS (`16 passed, 3 warnings, 0 failures`, `35/35` public tables RLS enabled) & incomplete-env check exits `1`; `db:backup` (`11K`, `gzip -t` valid) & `db:restore:verify` PASS (`Colleges: 1, Users: 1, Migrations: 4`); `typecheck` PASS (`0` errors); `lint` PASS (`0` errors, `0` warnings in changed files); Vitest **`31/31` suites (`347/347` tests in `6.92s`)**; `next build` PASS (`40/40` static pages, `4.8s`); Playwright E2E **`18` active passed / `2` skipped (`7.4s`)**; 4 desktop/mobile `/register` screenshots inspected (`verification_unavailable` & `ready`) with `0` console/page errors and `0` overflow.
 - **Security Findings:** Closes **`C-3`** (35/35 public tables including `OutboxEvent` & `_prisma_migrations` protected by RLS with automated parity test), enforces **`H-5`** DB-level partial unique claim indexes + `FOR UPDATE` row locks, hardens `EMAIL_FROM` & pooling checks in `validateProductionEnv`/`doctor.ts`, and prevents unconfigured verification paths from masquerading as `ready`.
 - **Completion Status:** `READY_FOR_REVIEW`
-- **Commit Hash:** Recorded on `origin/final/01-database-infrastructure` (see final push output)
+- **Commit Hash:** `e1de574`
 - **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/01-database-infrastructure
 - **Remaining Blockers:** Manual PR creation/merge (`gh` CLI unavailable); live production Supabase `db:migrate:deploy` + `db:repair-iilm`, Resend `mail.lostlink.cv` DNS + `RESEND_API_KEY`, Vercel canonical domain alignment (`B-8`), and live Supabase `pg_dump` backup require operator access (`OPERATOR_ACTIONS.md`).
 - **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>`; migration `20261226000000` is strictly additive (zero dropped tables/columns) and reversible via `DROP INDEX IF EXISTS` / `DROP CONSTRAINT IF EXISTS` without data loss.
 
 ---
 
-### Phase 02 — Shared App Shell & Component Library Completion
+### Phase 02 — Authentication, MFA, OAuth, Invitations & Institutional Verification (`final/02-auth-institutional-verification`)
 - **Phase ID:** `Phase 02`
-- **Branch Name:** `final/02-design-system-shell`
+- **Branch Name:** `final/02-auth-institutional-verification`
+- **Objective:** Complete and harden all LostLink authentication, OTP, MFA, Google OAuth, admin invitation, session security, CSRF, rate limiting, and institutional membership verification workflows without assuming `iilm.edu` is an approved student domain or simulating external email delivery.
+- **Dependencies:** Phase 01 (`final/01-database-infrastructure`, `e1de574`).
+- **Implementation Requirements:** Preserve merged OTP protections (`H-1`, `H-2`, `H-7`, `M-2`); enforce strict OTP institution binding; block `SUSPENDED`/`REJECTED` memberships on `send-otp`/`login-otp`/`verify-college`; add standalone per-IP & per-email rate limits (`M-3`); remove hardcoded `name@iilm.edu` placeholders and auto-default `/register` to `No University Email` (`manual_review`) when `approvedDomainsCount === 0`; add `H-3` active-MFA guard, `M-10` monotonic TOTP anti-replay + advisory-locked atomic recovery codes (`src/lib/auth/mfaGuard.ts`), `H-4` mandatory production admin MFA + staff OAuth block + admin MFA banners, `M-7` SHA-256 hashed invitation tokens (`src/lib/auth/invitation.ts`) + active-college/suspended-user/`PLATFORM_ADMIN`-preservation guards, `M-8` OAuth `openRegistration` check, `M-9` production CSRF absent-origin rejection, `M-4`/`C-2` immediate session revocation on suspension + upload membership gating + staff mutation guard, `L-2` session rotation / MFA sibling revocation / `mustChangePassword` redirect, `L-1` middleware secret/redirect parity, and `B-7` OAuth login alert messages.
+- **Acceptance Criteria:** Candidate domains (`PENDING_VERIFICATION`) rejected for auto-verified signup; unverified enrollment numbers stay `PENDING` post-OTP and receive `403` on `/api/items` & `/api/uploads*`; expired/invalid/replayed/cross-institution OTPs and concurrent 5-attempt lockouts pass; TOTP replay & 5-way recovery-code concurrency race pass; mandatory admin MFA, `H-3`, `M-7`, `M-8`, `M-9`, `L-1`, `L-2`, `M-3`, and production sandbox disablement pass; full Vitest, `typecheck`, `lint`, `next build`, Playwright E2E, and desktop/mobile visual screenshots pass.
+- **Test Results:** Freshly executed `2026-12-26`: `typecheck` PASS (`0` errors); `lint` PASS (`0` errors, `0` warnings in modified/added files); Vitest on isolated PostgreSQL 16 `lostlink_test` **`32/32` suites, `354/354` tests passed** (including new 7-case `src/tests/phase02-auth-institutional-verification.test.ts`); `next build` PASS (`15.5.29`, exit `0`, middleware `40.2 kB`); Playwright E2E (`e2e/lostlink.spec.ts` against `next start` + `lostlink_e2e`) **`18` active tests passed, `2` skipped (`6.9s`)**; desktop (`1440×900`) & mobile (`390×844`) visual QA on `lostlink_e2e_unapproved` (`0` approved domains) verified `/register` auto-defaults to `No University Email`, `/register` `"University Email"` tab shows unconfirmed-domain notice with `name@university.edu` placeholder, and `/login?error=membership_declined` renders distinct amber alert with `name@university.edu` placeholder, `0` console/page errors, and `0` horizontal overflow.
+- **Security Findings:** Remediates & regression-tests **`H-3`**, **`H-4`** (complete), **`M-3`** (rate limits), **`M-4`** (upload gating & immediate suspension session revocation), **`M-7`**, **`M-8`**, **`M-9`**, **`M-10`**, **`L-1`**, **`L-2`** (session rotation, MFA sibling revocation, `mustChangePassword`), and immediate **`C-2`** admin mutation guard on `college-admin/students/[id]`.
+- **Completion Status:** `READY_FOR_REVIEW`
+- **Commit Hash:** Recorded on `origin/final/02-auth-institutional-verification` (see push output)
+- **Pull Request URL:** https://github.com/Mayyank04/lostlink/pull/new/final/02-auth-institutional-verification
+- **Remaining Blockers:** External live Resend OTP delivery requires operator `RESEND_API_KEY` + verified `mail.lostlink.cv` SPF/DKIM/DMARC DNS records (`dig` confirmed empty on `2026-12-26`); IILM official student email domain authorization requires written IILM IT confirmation; manual PR creation/merge (`gh` CLI unavailable).
+- **Rollback Instructions:** Close PR before merge or `git revert -m 1 <merge-sha>` (zero destructive schema or data changes; invitation lookup maintains backward compatibility for any legacy pre-hash rows).
+
+---
+
+### Phase 03 — Shared App Shell & Component Library Completion (`final/03-design-system-shell`)
+- **Phase ID:** `Phase 03`
+- **Branch Name:** `final/03-design-system-shell`
 - **Objective:** Build on PR #4 (`48174d9`) and PR #5 (`6ff886d`) without redoing brand tokens/homepage/auth: create the remaining LostLink 3.0 shared primitives (status badges, skeleton loaders, empty/error states, confirmation dialogs, responsive desktop sidebar + unified `Navbar`, pagination, data-table shell) so Phases 04–11 share one cohesive Warm Forest & Lime component library.
-- **Dependencies:** Phase 01 merged.
+- **Dependencies:** Phase 02 (`final/02-auth-institutional-verification`) merged.
 - **Implementation Requirements:** Upgrade `Navbar.tsx` to Warm Forest & Lime tokens; build accessible reusable UI primitives with Light/Dark/System contrast `>= 4.5:1` and `prefers-reduced-motion` support; update `COMPONENT_MANIFEST.md`.
 - **Acceptance Criteria:** `typecheck`, `lint`, Vitest, `next build`, Playwright E2E, and Light/Dark multi-viewport screenshots pass with 0 contrast/overflow issues.
 - **Test Results:** Pending execution.
@@ -112,24 +129,7 @@ Verified directly against `origin` on `2026-12-26` so previously completed work 
 - **Completion Status:** `PENDING`
 - **Commit Hash:** —
 - **Pull Request URL:** —
-- **Remaining Blockers:** Waiting for Phase 01 merge.
-- **Rollback Instructions:** `git revert -m 1 <merge-sha>`
-
----
-
-### Phase 03 — Complete Auth, MFA, OAuth, CSRF, Rate-Limit & Session Hardening
-- **Phase ID:** `Phase 03`
-- **Branch Name:** `final/03-auth-otp-security`
-- **Objective:** Close every remaining Phase 03 auth & security defect on `main` (`H-3`, remainder of `H-4`, `M-3`, `M-8`, `M-9`, `M-10`, `L-1`, `L-2` session/MFA rotation, `B-7`) by cleanly integrating & verifying the staged commits from `origin/upgrade/03-auth-otp` (`b40f443`) plus normalization of pre-OTP account enumeration responses (`M-3`).
-- **Dependencies:** Phase 02 merged (or authorized standalone merge of `upgrade/03-auth-otp`).
-- **Implementation Requirements:** Guard `mfa/setup` (`H-3`), add atomic TOTP anti-replay & recovery-code locking (`M-10`), block non-`STUDENT` Google OAuth + enforce mandatory production Admin MFA (`H-4`), enforce `openRegistration` in OAuth (`M-8`), add standalone IP/email RL + enumeration-safe responses (`M-3`), harden CSRF (`M-9`), rotate sessions & revoke sibling sessions on MFA changes (`L-2`), sync middleware checks (`L-1`), wire OAuth error alerts (`B-7`).
-- **Acceptance Criteria:** All security regression tests in `phase03-auth-otp-security.test.ts` + full Vitest, build, Playwright E2E, and desktop/mobile visual checks pass.
-- **Test Results:** Pending execution on `final/03-auth-otp-security` (prior staged run on `b40f443` is not counted until re-verified on the new branch).
-- **Security Findings:** Closes `H-3`, `H-4` (complete), `M-3`, `M-8`, `M-9`, `M-10`, `L-1`, `L-2` (session/MFA).
-- **Completion Status:** `PENDING`
-- **Commit Hash:** —
-- **Pull Request URL:** —
-- **Remaining Blockers:** External live Resend OTP delivery requires `mail.lostlink.cv` DNS verification + `RESEND_API_KEY`.
+- **Remaining Blockers:** Waiting for Phases 00–02 merge.
 - **Rollback Instructions:** `git revert -m 1 <merge-sha>`
 
 ---
