@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { UserRole } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { requireAuth, getVerifiedCollegeIds, errorResponse } from '@/lib/auth/tenant';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { isMembershipNotificationType } from '@/server/services/notification.service';
 
 export const runtime = 'nodejs';
@@ -18,6 +19,14 @@ export async function PATCH(
 ) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `notif-read:${user.id}:${getClientIp(req)}`,
+      60,
+      60 * 1000,
+      { failClosed: false }
+    );
+    if (rateLimited) return rateLimited;
+
     const { id } = await params;
 
     let desiredRead = true;

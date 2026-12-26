@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { requireRecentAdminReauth } from '@/lib/auth/reauth';
 import {
   PLATFORM_SETTING_DEFAULTS,
@@ -53,6 +54,12 @@ export async function PATCH(req: NextRequest) {
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
+    const rateLimited = await enforceRateLimit(
+      `admin-mutate:${user.id}:${getClientIp(req)}`,
+      60,
+      5 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
 
     const body = await req.json().catch(() => null);
     const parsed = updateSettingsSchema.safeParse(body);

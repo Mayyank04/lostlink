@@ -1,3 +1,4 @@
+import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 
 interface RateLimitRecord {
@@ -137,6 +138,36 @@ export async function checkDistributedRateLimit(
     // Non-production fallback for unit tests without DB
     return checkRateLimit(identifier, maxAttempts, windowMs);
   }
+}
+
+/**
+ * Convenience helper for Next.js Route Handlers: enforces a distributed rate limit
+ * and returns a ready-to-send 429/503 NextResponse (with Retry-After) when blocked,
+ * or null when the request is allowed.
+ */
+export async function enforceRateLimit(
+  identifier: string,
+  maxAttempts: number,
+  windowMs: number,
+  options: DistributedRateLimitOptions & { message?: string } = {}
+): Promise<NextResponse | null> {
+  const rate = await checkDistributedRateLimit(identifier, maxAttempts, windowMs, {
+    failClosed: options.failClosed,
+  });
+  if (rate.allowed) return null;
+
+  const retryAfterSeconds = Math.max(1, Math.ceil(rate.resetInMs / 1000));
+  return NextResponse.json(
+    {
+      error: rate.unavailable
+        ? 'Service is temporarily unavailable. Please try again shortly.'
+        : options.message || 'Too many requests. Please wait a moment before trying again.',
+    },
+    {
+      status: rate.unavailable ? 503 : 429,
+      headers: rate.unavailable ? undefined : { 'Retry-After': String(retryAfterSeconds) },
+    }
+  );
 }
 
 /**

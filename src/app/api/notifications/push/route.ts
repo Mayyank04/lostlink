@@ -84,15 +84,11 @@ export async function POST(req: Request) {
 
     const existingEndpoint = await prisma.pushSubscription.findUnique({
       where: { endpoint: parsed.data.endpoint },
-      select: { id: true, userId: true, p256dh: true, auth: true },
+      select: { id: true, userId: true },
     });
 
-    if (
-      existingEndpoint &&
-      existingEndpoint.userId !== user.id &&
-      existingEndpoint.p256dh === parsed.data.keys.p256dh &&
-      existingEndpoint.auth === parsed.data.keys.auth
-    ) {
+    // Reject ANY cross-user overwrite of an active push endpoint (both identical and forged keys — S10-05)
+    if (existingEndpoint && existingEndpoint.userId !== user.id) {
       return NextResponse.json(
         { error: 'This browser push endpoint is already bound to another active session.' },
         { status: 409 }

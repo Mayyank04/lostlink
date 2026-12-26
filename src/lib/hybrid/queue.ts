@@ -231,7 +231,8 @@ export async function completeMatchingJob(
     matches: MatchEvaluationResult[];
     executionTimeMs: number;
     workerId: string;
-  }
+  },
+  workerCollegeId?: string | null
 ): Promise<{ success: boolean; error?: string; matchesRecorded: number }> {
   const job = await prisma.matchingJob.findUnique({
     where: { id: jobId },
@@ -239,6 +240,15 @@ export async function completeMatchingJob(
 
   if (!job) {
     return { success: false, error: 'Job not found', matchesRecorded: 0 };
+  }
+
+  // Explicit tenant-scoped worker defense-in-depth check (S10-04)
+  if (workerCollegeId && job.collegeId !== workerCollegeId) {
+    return {
+      success: false,
+      error: 'Cross-institution job completion is prohibited.',
+      matchesRecorded: 0,
+    };
   }
 
   if (job.status !== JobStatus.LEASED) {

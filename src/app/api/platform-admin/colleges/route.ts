@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { prisma } from '@/lib/db';
 import { requireAuth, requirePlatformAdmin, errorResponse } from '@/lib/auth/tenant';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { PUBLIC_EMAIL_PROVIDERS } from '@/lib/college/resolve-college';
 import { getAppBaseUrl } from '@/lib/config/env';
 import { sendAdminInvitationEmail } from '@/lib/email/provider';
@@ -189,6 +190,12 @@ export async function POST(req: NextRequest) {
   try {
     const user = await requireAuth(req);
     requirePlatformAdmin(user);
+    const rateLimited = await enforceRateLimit(
+      `admin-mutate:${user.id}:${getClientIp(req)}`,
+      60,
+      5 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
 
     const body = await req.json();
     const validated = createCollegeSchema.parse(body);

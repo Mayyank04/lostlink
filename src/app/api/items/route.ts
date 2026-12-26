@@ -7,7 +7,11 @@ import {
 } from '@/lib/auth/tenant';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { assertNotInMaintenanceMode } from '@/lib/config/platformSettings';
-import { itemService, extractTimeIncident } from '@/server/services/item.service';
+import {
+  itemService,
+  extractTimeIncident,
+  safeParseStringArray,
+} from '@/server/services/item.service';
 import { ItemSortOption } from '@/server/repositories/item.repository';
 import { ItemReportType, UserRole } from '@prisma/client';
 
@@ -255,7 +259,7 @@ export async function POST(req: Request) {
           custodyStatus: createdItem.custodyStatus,
           depositedWithOffice: createdItem.depositedWithOffice,
           officeLocationNotes: createdItem.officeLocationNotes,
-          finderQuestions: createdItem.finderQuestions ? JSON.parse(createdItem.finderQuestions) : [],
+          finderQuestions: safeParseStringArray(createdItem.finderQuestions),
           reporterId: createdItem.reporterId,
           createdAt: createdItem.createdAt.toISOString(),
           updatedAt: createdItem.updatedAt.toISOString(),

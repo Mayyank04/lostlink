@@ -8,6 +8,7 @@ import {
   AuthError,
 } from '@/lib/auth/tenant';
 import { safeOptionalHttpUrlSchema } from '@/lib/validation/url';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
@@ -79,6 +80,13 @@ export async function GET(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `admin-mutate:${user.id}:${getClientIp(req)}`,
+      60,
+      5 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
+
     const body = await req.json().catch(() => null);
     const parsed = updateCollegeSettingsSchema.safeParse(body);
     if (!parsed.success) {

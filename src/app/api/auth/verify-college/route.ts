@@ -101,12 +101,17 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    const hasStaffMembershipRole = Boolean(
+      targetUser?.memberships.some((m) => m.role != null && m.role !== UserRole.STUDENT)
+    );
+
     if (
       targetUser &&
       (targetUser.role === UserRole.PLATFORM_ADMIN ||
         targetUser.role === UserRole.COLLEGE_ADMIN ||
         targetUser.role === UserRole.COLLEGE_MODERATOR ||
-        targetUser.role === UserRole.CAMPUS_SECURITY)
+        targetUser.role === UserRole.CAMPUS_SECURITY ||
+        hasStaffMembershipRole)
     ) {
       return NextResponse.json(
         { error: 'Administrative and campus staff accounts cannot be verified through the student verification endpoint.' },
@@ -216,6 +221,7 @@ export async function POST(req: NextRequest) {
             data: {
               userId: targetUser.id,
               collegeId: college.id,
+              role: UserRole.STUDENT,
               status: MembershipStatus.VERIFIED,
               verifiedAt: new Date(),
               verificationMethod: otpResult.isSandbox ? 'SANDBOX_OTP' : 'EMAIL_OTP',

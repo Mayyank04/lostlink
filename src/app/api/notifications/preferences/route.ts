@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,6 +36,13 @@ export async function GET(req: Request) {
 export async function PATCH(req: Request) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `notif-prefs:${user.id}:${getClientIp(req)}`,
+      20,
+      5 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
+
     const body = await req.json().catch(() => null);
 
     const result = updatePrefSchema.safeParse(body);

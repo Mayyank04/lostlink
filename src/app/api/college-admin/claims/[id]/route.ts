@@ -9,6 +9,7 @@ import {
 } from '@/lib/auth/tenant';
 import { decryptEvidence, decryptHandoverCode } from '@/lib/crypto/evidenceEncryption';
 import { claimService } from '@/server/services/claim.service';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { ClaimStatus, HandoverStatus, UserRole } from '@prisma/client';
 import { z } from 'zod';
 
@@ -140,6 +141,13 @@ export async function PATCH(
 ) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `admin-mutate:${user.id}:${getClientIp(req)}`,
+      60,
+      5 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
+
     const { id } = await params;
 
     const existing = await prisma.claim.findUnique({

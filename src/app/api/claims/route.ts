@@ -4,6 +4,8 @@ import { prisma } from '@/lib/db';
 import {
   requireAuth,
   getAdminCollegeIds,
+  getVerifiedCollegeIds,
+  isCollegeAdminFor,
   errorResponse,
 } from '@/lib/auth/tenant';
 import { checkDistributedRateLimit, getClientIp } from '@/lib/auth/rateLimit';
@@ -36,6 +38,7 @@ export async function GET(req: Request) {
     const isPlatformAdmin = user.role === UserRole.PLATFORM_ADMIN;
     const adminCollegeIds = getAdminCollegeIds(user);
     const isCollegeAdmin = adminCollegeIds.length > 0;
+    const verifiedCollegeIds = getVerifiedCollegeIds(user);
 
     const whereClause: Record<string, unknown> = {};
 
@@ -53,14 +56,26 @@ export async function GET(req: Request) {
       } else {
         whereClause.OR = [
           { item: { collegeId: { in: adminCollegeIds } } },
-          { claimantId: user.id },
-          { item: { reporterId: user.id } },
+          ...(verifiedCollegeIds.length > 0
+            ? [
+                { claimantId: user.id, item: { collegeId: { in: verifiedCollegeIds } } },
+                { item: { reporterId: user.id, collegeId: { in: verifiedCollegeIds } } },
+              ]
+            : []),
         ];
       }
     } else {
-      whereClause.OR = [
-        { claimantId: user.id },
-        { item: { reporterId: user.id } },
+      if (verifiedCollegeIds.length === 0) {
+        return NextResponse.json({ claims: [] });
+      }
+      whereClause.AND = [
+        { item: { collegeId: { in: verifiedCollegeIds } } },
+        {
+          OR: [
+            { claimantId: user.id },
+            { item: { reporterId: user.id } },
+          ],
+        },
       ];
     }
 
@@ -86,32 +101,34 @@ export async function GET(req: Request) {
       take: limit,
     });
 
-    const isAdminViewer = isPlatformAdmin || isCollegeAdmin;
-
-    const formatted = claims.map((c) => ({
-      id: c.id,
-      referenceNumber: c.referenceNumber,
-      itemId: c.itemId,
-      itemReportNumber: c.item.reportNumber,
-      itemTitle: c.item.name,
-      itemCategory: c.item.category,
-      itemImageUrl: c.item.images[0]?.url || null,
-      collegeId: c.item.collegeId,
-      collegeName: c.item.college.name,
-      campusName: c.item.campus?.name || null,
-      locationBuilding: c.item.locationBuilding || null,
-      claimantId: c.claimantId,
-      claimantName: c.claimant.name,
-      claimantEmail: isAdminViewer || c.claimantId === user.id ? c.claimant.email : null,
-      reporterId: c.item.reporterId,
-      reporterName: c.item.reporter.name,
-      status: c.status,
-      verificationNotes: c.additionalProofNotes,
-      hasHandoverChallenge: Boolean(c.handoverChallenge),
-      handoverStatus: c.handoverChallenge?.status || null,
-      createdAt: c.createdAt.toISOString(),
-      updatedAt: c.updatedAt.toISOString(),
-    }));
+    const formatted = claims.map((c) => {
+      const canSeeClaimantEmail =
+        isPlatformAdmin || isCollegeAdminFor(user, c.item.collegeId) || c.claimantId === user.id;
+      return {
+        id: c.id,
+        referenceNumber: c.referenceNumber,
+        itemId: c.itemId,
+        itemReportNumber: c.item.reportNumber,
+        itemTitle: c.item.name,
+        itemCategory: c.item.category,
+        itemImageUrl: c.item.images[0]?.url || null,
+        collegeId: c.item.collegeId,
+        collegeName: c.item.college.name,
+        campusName: c.item.campus?.name || null,
+        locationBuilding: c.item.locationBuilding || null,
+        claimantId: c.claimantId,
+        claimantName: c.claimant.name,
+        claimantEmail: canSeeClaimantEmail ? c.claimant.email : null,
+        reporterId: c.item.reporterId,
+        reporterName: c.item.reporter.name,
+        status: c.status,
+        verificationNotes: c.additionalProofNotes,
+        hasHandoverChallenge: Boolean(c.handoverChallenge),
+        handoverStatus: c.handoverChallenge?.status || null,
+        createdAt: c.createdAt.toISOString(),
+        updatedAt: c.updatedAt.toISOString(),
+      };
+    });
 
     return NextResponse.json({ claims: formatted });
   } catch (error) {

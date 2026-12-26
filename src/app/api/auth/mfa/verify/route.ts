@@ -40,8 +40,18 @@ export async function POST(req: Request) {
 
     const dbUser = await prisma.user.findUnique({
       where: { id: user.id },
-      select: { id: true, mfaSecret: true },
+      select: { id: true, mfaEnabled: true, mfaSecret: true },
     });
+
+    if (dbUser?.mfaEnabled) {
+      return NextResponse.json(
+        {
+          error: 'Multi-factor authentication is already active on this account.',
+          code: 'MFA_ALREADY_ENABLED',
+        },
+        { status: 409 }
+      );
+    }
 
     if (!dbUser?.mfaSecret) {
       return NextResponse.json(
@@ -51,7 +61,10 @@ export async function POST(req: Request) {
     }
 
     const decrypted = decryptEvidence(dbUser.mfaSecret) as { secret?: string };
-    if (!decrypted?.secret || !verifyTotp(parsed.data.code, decrypted.secret).valid) {
+    const totpResult = decrypted?.secret
+      ? verifyTotp(parsed.data.code, decrypted.secret)
+      : { valid: false as const };
+    if (!totpResult.valid) {
       return NextResponse.json(
         { error: 'Invalid authenticator code. Please check your device clock and try again.' },
         { status: 400 }

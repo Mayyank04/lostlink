@@ -43,11 +43,16 @@ export async function POST(
       );
     }
 
-    const result = await completeMatchingJob(id, auth.worker.workerId, {
-      matches: parsed.data.matches,
-      executionTimeMs: parsed.data.executionTimeMs,
-      workerId: auth.worker.workerId,
-    });
+    const result = await completeMatchingJob(
+      id,
+      auth.worker.workerId,
+      {
+        matches: parsed.data.matches,
+        executionTimeMs: parsed.data.executionTimeMs,
+        workerId: auth.worker.workerId,
+      },
+      auth.worker.collegeId
+    );
 
     if (!result.success) {
       return NextResponse.json({ error: result.error }, { status: 400 });

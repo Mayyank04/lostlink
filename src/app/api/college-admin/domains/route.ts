@@ -8,6 +8,7 @@ import {
   AuthError,
 } from '@/lib/auth/tenant';
 import { PUBLIC_EMAIL_PROVIDERS } from '@/lib/college/resolve-college';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { DomainStatus } from '@prisma/client';
 import { z } from 'zod';
 
@@ -93,6 +94,13 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `admin-mutate:${user.id}:${getClientIp(req)}`,
+      60,
+      5 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
+
     const body = await req.json().catch(() => null);
     const parsed = requestDomainSchema.safeParse(body);
     if (!parsed.success) {

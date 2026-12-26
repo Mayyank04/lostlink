@@ -9,6 +9,7 @@ import {
 } from '@/lib/auth/tenant';
 import { syncUserHighestStaffRole } from '@/lib/auth/session';
 import { requireRecentAdminReauth } from '@/lib/auth/reauth';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import {
   recordInAppNotification,
   dispatchExternalAlerts,
@@ -41,6 +42,13 @@ export async function PATCH(
 ) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `admin-mutate:${user.id}:${getClientIp(req)}`,
+      60,
+      5 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
+
     const { id: membershipId } = await params;
 
     const membership = await prisma.collegeMembership.findUnique({

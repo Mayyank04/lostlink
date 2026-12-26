@@ -1,6 +1,11 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, isCollegeAdminFor, errorResponse } from '@/lib/auth/tenant';
+import {
+  requireAuth,
+  hasCollegeMembership,
+  isCollegeAdminFor,
+  errorResponse,
+} from '@/lib/auth/tenant';
 import { ClaimStatus } from '@prisma/client';
 
 export const runtime = 'nodejs';
@@ -49,9 +54,10 @@ export async function GET(
     }
 
     const isParty = match.lostItem.reporterId === user.id || match.foundItem.reporterId === user.id;
+    const hasActiveMembership = hasCollegeMembership(user, match.lostItem.collegeId);
     const isCollegeAdmin = isCollegeAdminFor(user, match.lostItem.collegeId);
 
-    if (!isParty && !isCollegeAdmin) {
+    if ((!isParty || !hasActiveMembership) && !isCollegeAdmin) {
       return NextResponse.json(
         { error: 'You are not authorized to view this match recommendation.' },
         { status: 403 }

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { requireAuth, errorResponse } from '@/lib/auth/tenant';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { authorizeConversationAccess } from '@/server/services/messaging.service';
 import { broadcastConversationPing } from '@/lib/realtime/supabaseRealtime';
 
@@ -127,6 +128,13 @@ export async function PATCH(
 ) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `conv-block:${user.id}:${getClientIp(req)}`,
+      20,
+      10 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
+
     const { id } = await params;
 
     const body = await req.json().catch(() => null);

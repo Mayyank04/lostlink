@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import {
   requireAuth,
+  requireCollegeAdmin,
   resolveAuthorizedAdminCollegeId,
-  isCollegeAdminFor,
   errorResponse,
 } from '@/lib/auth/tenant';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { UserRole } from '@prisma/client';
 
 export const runtime = 'nodejs';
@@ -68,6 +69,13 @@ export async function GET(req: Request) {
 export async function PATCH(req: Request) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `admin-mutate:${user.id}:${getClientIp(req)}`,
+      60,
+      5 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
+
     const body = await req.json().catch(() => null);
     const parsed = resolveReportSchema.safeParse(body);
     if (!parsed.success) {
@@ -98,14 +106,13 @@ export async function PATCH(req: Request) {
       report.message.conversation.collegeId ||
       report.message.conversation.claim?.item.collegeId ||
       report.message.conversation.item?.collegeId;
-    if (user.role !== UserRole.PLATFORM_ADMIN) {
-      if (!collegeId || !isCollegeAdminFor(user, collegeId)) {
-        return NextResponse.json(
-          { error: 'Unauthorized to moderate reports outside your institution.' },
-          { status: 403 }
-        );
-      }
+    if (user.role !== UserRole.PLATFORM_ADMIN && !collegeId) {
+      return NextResponse.json(
+        { error: 'Unauthorized to moderate reports outside your institution.' },
+        { status: 403 }
+      );
     }
+    requireCollegeAdmin(user, collegeId || undefined);
 
     const updated = await prisma.$transaction(async (tx) => {
       const r = await tx.messageReport.update({

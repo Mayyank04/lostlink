@@ -8,7 +8,12 @@ import {
   errorResponse,
 } from '@/lib/auth/tenant';
 import { decryptEvidence } from '@/lib/crypto/evidenceEncryption';
-import { itemService, extractTimeIncident } from '@/server/services/item.service';
+import {
+  itemService,
+  extractTimeIncident,
+  safeParseStringArray,
+} from '@/server/services/item.service';
+import { enforceRateLimit, getClientIp } from '@/lib/auth/rateLimit';
 import { assertNotInMaintenanceMode } from '@/lib/config/platformSettings';
 
 export const runtime = 'nodejs';
@@ -125,7 +130,7 @@ export async function GET(
         locationSpecifics: item.locationSpecifics,
         status: item.status,
         custodyStatus: item.custodyStatus,
-        finderQuestions: item.finderQuestions ? JSON.parse(item.finderQuestions) : [],
+        finderQuestions: safeParseStringArray(item.finderQuestions),
         depositedWithOffice: item.depositedWithOffice,
         officeLocationNotes: item.officeLocationNotes,
         collegeId: item.collegeId,
@@ -171,6 +176,13 @@ export async function PATCH(
 ) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `item-mutate:${user.id}:${getClientIp(req)}`,
+      30,
+      10 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
+
     await assertNotInMaintenanceMode(user);
     const { id } = await params;
 
@@ -208,7 +220,7 @@ export async function PATCH(
         custodyStatus: updated.custodyStatus,
         depositedWithOffice: updated.depositedWithOffice,
         officeLocationNotes: updated.officeLocationNotes,
-        finderQuestions: updated.finderQuestions ? JSON.parse(updated.finderQuestions) : [],
+        finderQuestions: safeParseStringArray(updated.finderQuestions),
         reporterId: updated.reporterId,
         createdAt: updated.createdAt.toISOString(),
         updatedAt: updated.updatedAt.toISOString(),
@@ -225,6 +237,13 @@ export async function DELETE(
 ) {
   try {
     const user = await requireAuth(req);
+    const rateLimited = await enforceRateLimit(
+      `item-mutate:${user.id}:${getClientIp(req)}`,
+      30,
+      10 * 60 * 1000
+    );
+    if (rateLimited) return rateLimited;
+
     const { id } = await params;
 
     await itemService.archiveItem(user, id);
